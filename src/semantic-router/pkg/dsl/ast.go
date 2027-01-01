@@ -150,16 +150,23 @@ type rawDecisionTreeItem struct {
 	Algorithm    *rawAlgoSpec         `parser:"| 'ALGORITHM' @@"`
 	Plugin       *rawPluginRef        `parser:"| 'PLUGIN' @@"`
 	CandidateFor *rawCandidateForDecl `parser:"| @@"`
-	Emit         *rawEmitDecl         `parser:"| @@"`
+	Retention    *rawRetentionDecl    `parser:"| @@"`
+	Output       *rawOutputDecl       `parser:"| @@"`
 }
 
-// rawEmitDecl: EMIT <kind> { fields... }. Currently only kind="retention" is
-// recognized by the validator, but the grammar accepts any identifier so the
-// validator can emit a friendly error rather than a parse error.
-type rawEmitDecl struct {
+// rawRetentionDecl: RETENTION { fields... }, the decision's retention. The
+// grammar accepts any field so the validator can name an unknown one.
+type rawRetentionDecl struct {
 	Pos    lexer.Position
-	Kind   string        `parser:"'EMIT' @Ident"`
-	Fields []*FieldEntry `parser:"'{' @@* '}'"`
+	Fields []*FieldEntry `parser:"'RETENTION' '{' @@* '}'"`
+}
+
+// rawOutputDecl: OUTPUT { kind: ..., action: ... }, the decision's output
+// contract. The grammar accepts any field so the validator can name an
+// unknown one.
+type rawOutputDecl struct {
+	Pos    lexer.Position
+	Fields []*FieldEntry `parser:"'OUTPUT' '{' @@* '}'"`
 }
 
 // rawModelDecl: MODEL <name> { fields... }
@@ -188,7 +195,8 @@ type rawRouteItem struct {
 	Description  *string              `parser:"| 'DESCRIPTION' @String"`
 	Action       *rawActionDecl       `parser:"| 'ACTION' @@"`
 	CandidateFor *rawCandidateForDecl `parser:"| @@"`
-	Emit         *rawEmitDecl         `parser:"| @@"`
+	Retention    *rawRetentionDecl    `parser:"| @@"`
+	Output       *rawOutputDecl       `parser:"| @@"`
 }
 
 // rawActionDecl: ACTION <type> <destination>, e.g. ACTION route "safe-model".
@@ -251,6 +259,7 @@ type rawModelRef struct {
 
 // ModelOpt: key = value inside model options
 type ModelOpt struct {
+	Pos   lexer.Position
 	Key   string `parser:"@Ident '='"`
 	Value *Val   `parser:"@@"`
 }
@@ -301,6 +310,14 @@ type FieldEntry struct {
 	Value *Val   `parser:"@@"`
 }
 
+// ObjectEntry represents a key-value entry inside a map literal, where keys
+// may be bare identifiers or quoted strings.
+type ObjectEntry struct {
+	Pos   lexer.Position
+	Key   string `parser:"','? @(Ident | String) ':'"`
+	Value *Val   `parser:"@@"`
+}
+
 // Val: value union (string, int, float, bool, array, object, bare ident)
 type Val struct {
 	Pos      lexer.Position
@@ -315,7 +332,7 @@ type Val struct {
 
 // ObjectVal preserves the presence of an empty object independently of its fields.
 type ObjectVal struct {
-	Fields []*FieldEntry `parser:"'{' @@* '}'"`
+	Fields []*ObjectEntry `parser:"'{' @@* '}'"`
 }
 
 // ArrayVal wraps array parsing to handle empty arrays.
@@ -328,27 +345,50 @@ type ArrayVal struct {
 
 // Program is the root AST node, representing a complete DSL file.
 type Program struct {
+	SessionNamespace      string
 	CandidateRequirements *config.CandidateRequirements
 	ModelBindings         map[string]config.ModelBinding
-	Strategy              string
-	Entrypoints           []*EntrypointDecl
-	Recipes               []*RecipeDecl
-	Signals               []*SignalDecl
-	ProjectionPartitions  []*ProjectionPartitionDecl
-	ProjectionScores      []*ProjectionScoreDecl
-	ProjectionMappings    []*ProjectionMappingDecl
-	Routes                []*RouteDecl
-	Models                []*ModelDecl
-	Plugins               []*PluginDecl
-	TestBlocks            []*TestBlockDecl
+	// RecipePlugins are ROUTING plugins: the plugins every decision of the
+	// scope's recipe defaults to.
+	RecipePlugins        []config.DecisionPlugin
+	Strategy             string
+	Entrypoints          []*EntrypointDecl
+	Recipes              []*RecipeDecl
+	Signals              []*SignalDecl
+	ProjectionPartitions []*ProjectionPartitionDecl
+	ProjectionScores     []*ProjectionScoreDecl
+	ProjectionMappings   []*ProjectionMappingDecl
+	Routes               []*RouteDecl
+	Models               []*ModelDecl
+	Plugins              []*PluginDecl
+	TestBlocks           []*TestBlockDecl
+}
+
+// EntrypointTargetDecl is one weighted recipe target inside EntrypointDecl.
+type EntrypointTargetDecl struct {
+	Recipe string
+	Weight int
 }
 
 // EntrypointDecl is the DSL form of one request-facing recipe binding.
+// Default marks the entrypoint of the default recipe.
 type EntrypointDecl struct {
-	API        string
-	ModelNames []string
-	Recipe     string
-	Pos        Position
+	API         string
+	ModelNames  []string
+	Recipe      string
+	Targets     []EntrypointTargetDecl
+	Default     bool
+	ClientAuth  *config.EntrypointClientAuth
+	ReviewModel string
+	MemoryModel string
+	Pos         Position
+
+	// AllowLossyTranslation is nil when the entrypoint takes the global
+	// accepted losses.
+	AllowLossyTranslation *[]string
+	// ReasoningEffortPolicy is empty when the entrypoint takes the global
+	// policy.
+	ReasoningEffortPolicy string
 }
 
 // RecipeDecl is an isolated routing scope. Program contains only recipe-local
@@ -385,11 +425,9 @@ type ProjectionScoreDecl struct {
 type ProjectionScoreInputDecl struct {
 	SignalType  string
 	SignalName  string
-	KB          string
-	Metric      string
 	Weight      float64
 	ValueSource string
-	Match       float64
+	Match       *float64
 	Miss        float64
 }
 
@@ -455,8 +493,20 @@ type RouteDecl struct {
 	Algorithm           *AlgoSpec
 	Plugins             []*PluginRef
 	CandidateIterations []*CandidateIterationDecl
-	Emits               []*EmitDecl
+	Retention           *RetentionDecl
+	Output              *OutputDecl
 	Pos                 Position
+}
+
+// OutputDecl is the resolved AST node for a route's OUTPUT block: the kinds
+// its answers carry and its action, as written.
+type OutputDecl struct {
+	Kind   []string
+	Action string
+	// RawFields keep the parsed entries, so the validator and compiler report
+	// an unknown or wrong-typed field instead of reading it as unset.
+	RawFields []*FieldEntry
+	Pos       Position
 }
 
 // ActionDecl is the resolved AST node for a route ACTION statement.
@@ -466,28 +516,21 @@ type ActionDecl struct {
 	Pos         Position
 }
 
-// EmitDecl is the resolved AST node for an EMIT block. The Retention pointer
-// is populated when Kind == "retention". Future Kind values (e.g. "log",
-// "metric") will add their own typed payload fields here.
-type EmitDecl struct {
-	Kind      string
-	Retention *RetentionDirective
-	// RawFields preserves the parsed EMIT payload for validation. The typed
-	// Retention field intentionally drops unknown or wrong-typed entries; the
-	// validator/compiler still need the raw entries so authoring mistakes are
-	// reported instead of being silently treated as an empty directive.
-	RawFields []*FieldEntry
-	Pos       Position
-}
-
-// RetentionDirective is the DSL-resolved form of an EMIT retention block.
+// RetentionDecl is the resolved AST node for a route's RETENTION block.
 // Pointer fields preserve tri-state semantics so we can tell "unset" apart
 // from "explicitly false / 0".
-type RetentionDirective struct {
+type RetentionDecl struct {
 	Drop                  *bool
 	TTLTurns              *int
 	KeepCurrentModel      *bool
 	PreferPrefixRetention *bool
+	Move                  string
+	// RawFields preserves the parsed payload for validation. The typed fields
+	// drop unknown or wrong-typed entries; the validator and compiler still
+	// need the raw entries so authoring mistakes are reported instead of being
+	// silently treated as an empty block.
+	RawFields []*FieldEntry
+	Pos       Position
 }
 
 // CandidateIterationDecl represents a bounded FOR ... IN block over candidate
@@ -584,14 +627,17 @@ func (s *SignalRefExpr) GetPos() Position { return s.Pos }
 
 // ModelRef represents a model reference in a ROUTE.
 type ModelRef struct {
-	Model     string
-	Reasoning *bool
-	Mode      string
-	Effort    string
-	LoRA      string
-	ParamSize string
-	Weight    float64
-	Pos       Position
+	Model                string
+	Reasoning            *bool
+	Mode                 string
+	Effort               string
+	ReasoningDescription string
+	LoRA                 string
+	ParamSize            string
+	Weight               float64
+	// Rung is the model's place on the route's ladder (RETENTION move).
+	Rung int
+	Pos  Position
 }
 
 // ---------- Algorithm Specification ----------

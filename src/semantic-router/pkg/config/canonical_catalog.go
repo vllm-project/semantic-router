@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -48,7 +49,11 @@ func applyEffectiveModelRegistry(
 	cfg.ProviderModelOrder = make([]string, 0, len(authoredModels))
 	authoredByAlias := make(map[string]*CanonicalProviderModel, len(authoredModels))
 	for _, model := range authoredModels {
-		authoredByAlias[model.Name] = cloneCanonicalProviderModel(&model)
+		authored := cloneCanonicalProviderModel(&model)
+		if authored.APIFormat != "" {
+			authored.APIFormat = CanonicalAPIFormat(authored.APIFormat)
+		}
+		authoredByAlias[model.Name] = authored
 		cfg.ProviderModelOrder = append(cfg.ProviderModelOrder, model.Name)
 	}
 
@@ -57,6 +62,15 @@ func applyEffectiveModelRegistry(
 		params.AuthoredModel = authoredByAlias[model.Alias]
 		if params.AuthoredModel != nil {
 			params.Deployment = params.AuthoredModel.Deployment
+			params.Schema = params.AuthoredModel.Schema
+			params.UnsupportedCapabilities = append([]string(nil), params.AuthoredModel.UnsupportedCapabilities...)
+			params.ReasoningHistory = params.AuthoredModel.ReasoningHistory
+			params.SystemMessages = params.AuthoredModel.SystemMessages
+			params.ReasoningEfforts = append([]string(nil), params.AuthoredModel.ReasoningEfforts...)
+			params.SealedReasoning = append([]string(nil), params.AuthoredModel.SealedReasoning...)
+			params.MaxTools = params.AuthoredModel.MaxTools
+			params.Tokenizer = params.AuthoredModel.Tokenizer
+			params.PromptCache = params.AuthoredModel.PromptCache
 		}
 		if model.BindingDefaults.Protocol != "" {
 			apiFormat, err := apiFormatForProtocol(model.BindingDefaults.Protocol)
@@ -70,6 +84,12 @@ func applyEffectiveModelRegistry(
 				return err
 			}
 		}
+		if params.AuthoredModel != nil && CanonicalAPIFormat(strings.ToLower(strings.TrimSpace(params.AuthoredModel.APIFormat))) == APIFormatImageEdits {
+			params.APIFormat = APIFormatImageEdits
+		}
+		if params.APIFormat == APIFormatSpeech && !slices.Contains(params.Capabilities, "speech_generation") {
+			params.Capabilities = append(params.Capabilities, "speech_generation")
+		}
 		cfg.ModelConfig[model.Alias] = params
 	}
 	if len(cfg.ProviderProfiles) == 0 {
@@ -80,10 +100,6 @@ func applyEffectiveModelRegistry(
 
 func modelParamsFromEffectiveModel(model modelcatalog.EffectiveModel, qualityIndex, reasoningEffort string) ModelParams {
 	card := model.Card.Card
-	modality := model.Card.RuntimeModality
-	if modality == "" {
-		modality = runtimeModalityFromCard(card)
-	}
 	indexResults := model.Indices
 	if effortResults, ok := model.IndicesByEffort[reasoningEffort]; ok {
 		indexResults = effortResults
@@ -92,13 +108,15 @@ func modelParamsFromEffectiveModel(model modelcatalog.EffectiveModel, qualityInd
 		Catalog:              model.Catalog,
 		ParamSize:            card.ParameterSize,
 		ContextWindowSize:    card.Limits.ContextWindowSize,
+		HubRepo:              hubRepoOf(card.Distribution),
 		MaxOutputTokens:      card.Limits.MaxOutputTokens,
 		Description:          card.Description,
 		Capabilities:         declaredCardCapabilities(model.Card),
 		LoRAs:                loraAdaptersFromEffectiveCard(model.Card),
 		Tags:                 append([]string(nil), card.Tags...),
 		ReasoningFamily:      card.ReasoningFamily,
-		Modality:             modality,
+		Publisher:            card.Publisher,
+		Modalities:           cloneModalities(card.Modalities),
 		IndexResults:         cloneCatalogIndexResults(indexResults),
 		IndexResultsByEffort: cloneCatalogIndexResultsByEffort(model.IndicesByEffort),
 		QualityIndex:         qualityIndex,
@@ -123,16 +141,11 @@ func declaredCardCapabilities(card modelcatalog.EffectiveModelCard) []string {
 	return append([]string(nil), card.Card.Capabilities...)
 }
 
-func runtimeModalityFromCard(card modelcatalog.ModelCard) string {
-	if stringSliceContains(card.Capabilities, "image_generation") {
-		return "diffusion"
+func cloneModalities(modalities modelcatalog.Modalities) modelcatalog.Modalities {
+	return modelcatalog.Modalities{
+		Input:  append([]string(nil), modalities.Input...),
+		Output: append([]string(nil), modalities.Output...),
 	}
-	for _, input := range card.Modalities.Input {
-		if input != "text" {
-			return "omni"
-		}
-	}
-	return "ar"
 }
 
 func appendEffectiveProviderBinding(
@@ -151,7 +164,7 @@ func appendEffectiveProviderBinding(
 	if err := applyBindingAPIFormat(model.Alias, bindingIndex, binding.Protocol, params); err != nil {
 		return err
 	}
-	credential, err := applyBindingMetadata(model.Alias, effective, params)
+	credential, err := applyBindingMetadata(model.Alias, effective, params, cfg.SkipExternalAssetValidation)
 	if err != nil {
 		return err
 	}
@@ -163,6 +176,30 @@ func appendEffectiveProviderBinding(
 		}
 	}
 	return nil
+}
+
+// declares reports whether a backend is said to take an extension of its API:
+// its provider's catalog entry or the model lists the capability.
+func declares(capability string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	return slices.Contains(effective.Provider.Definition.Capabilities, capability) || slices.Contains(params.Capabilities, capability)
+}
+
+// modelTakes reports whether a backend takes what only some of a provider's
+// models do: the provider declares it, and so does the model's card. Of anything
+// else, such as a gateway in front of the model, only the operator can say so.
+func modelTakes(capability string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	if authored := params.AuthoredModel; authored != nil && slices.Contains(authored.Capabilities, capability) {
+		return true
+	}
+	return slices.Contains(effective.Provider.Definition.Capabilities, capability) && slices.Contains(params.Capabilities, capability)
+}
+
+// takesExtension reports whether a backend takes an extension that came with a
+// family of models: it is declared, or the model is of the family. A gateway in
+// front of such a model can name it as it likes, but hardly without the family's
+// name.
+func takesExtension(capability, family string, effective modelcatalog.EffectiveModelProvider, params ModelParams) bool {
+	return declares(capability, effective, params) || strings.Contains(strings.ToLower(effective.Binding.ModelID), family)
 }
 
 func applyBindingAPIFormat(modelAlias string, bindingIndex int, protocol string, params *ModelParams) error {
@@ -184,14 +221,35 @@ func applyBindingMetadata(
 	modelAlias string,
 	effective modelcatalog.EffectiveModelProvider,
 	params *ModelParams,
+	skipKeyFile bool,
 ) (string, error) {
 	binding := effective.Binding
 	providerID := effective.Provider.Definition.ID
+	for _, capability := range effective.Provider.Definition.UnsupportedCapabilities {
+		if !slices.Contains(params.UnsupportedCapabilities, capability) {
+			params.UnsupportedCapabilities = append(params.UnsupportedCapabilities, capability)
+		}
+	}
+	params.CacheDirectives = takesExtension("cache_directives", "claude", effective, *params) || strings.EqualFold(params.Publisher, "Anthropic")
+	params.ThoughtSignatures = takesExtension("thought_signatures", "gemini", effective, *params)
+	params.ThinkingBlockBinding = declares("thinking_block_binding", effective, *params)
+	params.MidConversationChanges = declares("mid_conversation_changes", effective, *params)
+	params.DeferredTools = params.MidConversationChanges || declares("deferred_tools", effective, *params)
+	params.AdditionalTools = modelTakes("additional_tools", effective, *params)
+	params.MidConversationEffort = modelTakes("mid_conversation_effort", effective, *params)
+	params.ReasoningHistory = cmp.Or(params.ReasoningHistory, effective.Provider.Definition.ReasoningHistory)
+	params.SystemMessages = cmp.Or(params.SystemMessages, effective.Provider.Definition.SystemMessages)
 	params.ExternalModelIDs[providerID] = binding.ModelID
+	if params.HubRepo == "" && effective.Provider.Definition.SupportTier == selfHostedSupportTier {
+		params.HubRepo = hubRepoID(binding.ModelID)
+	}
 	for key, value := range binding.ExternalModelIDs {
 		params.ExternalModelIDs[key] = value
 	}
-	credential := resolveProviderCredential(effective.Provider.Instance.Credentials)
+	credential, err := resolveProviderCredential(effective.Provider.Instance.Credentials, skipKeyFile)
+	if err != nil {
+		return "", fmt.Errorf("providers.models[%s]: %w", modelAlias, err)
+	}
 	if existing := params.AccessKeys[providerID]; existing != "" && credential != "" && existing != credential {
 		return "", fmt.Errorf(
 			"providers.models[%s] uses multiple %q backends with different static credentials",
@@ -218,12 +276,54 @@ func applyBindingServiceMetadata(effective modelcatalog.EffectiveModelProvider, 
 	if pricing == (modelcatalog.Pricing{}) && effective.CatalogBinding != nil {
 		pricing = effective.CatalogBinding.Pricing
 	}
+	if pricing == (modelcatalog.Pricing{}) && params.AuthoredModel != nil && strings.TrimSpace(params.AuthoredModel.Catalog) == "" {
+		pricing = providerListPrice(effective.Provider, effective.Binding.ModelID)
+	}
 	if params.Pricing == (ModelPricing{}) {
 		params.Pricing = modelPricingFromCatalog(pricing)
 	}
 	if params.Reliability.IsZero() {
 		params.Reliability = providerReliabilityFromCatalog(effective.Binding.Reliability)
 	}
+}
+
+// providerListPrice is the list price a provider's catalog gives the model ID
+// a backend calls, for a model declared without catalog: a binding's price,
+// or a price list entry's for a model ID with no card. Only the backend's own
+// provider is read, and only on that provider's own hosts, so a vllm backend
+// or an OpenAI-compatible server serving a vendor's model ID is not priced as
+// the vendor.
+func providerListPrice(provider modelcatalog.EffectiveProvider, modelID string) modelcatalog.Pricing {
+	if !servedByProviderHosts(provider) {
+		return modelcatalog.Pricing{}
+	}
+	for _, binding := range provider.Definition.Models {
+		if binding.ID == modelID {
+			return binding.Pricing
+		}
+	}
+	for _, entry := range provider.Definition.PriceList {
+		if entry.ID == modelID {
+			return entry.Pricing
+		}
+	}
+	return modelcatalog.Pricing{}
+}
+
+// servedByProviderHosts reports whether every endpoint of a backend is on its
+// provider's default base URL host or a host that serves its logins.
+func servedByProviderHosts(provider modelcatalog.EffectiveProvider) bool {
+	hosts := slices.Clone(CallerCredentialHosts[provider.Definition.ID])
+	if host, _, _, err := endpointAddress(provider.Definition.DefaultBaseURL); err == nil {
+		hosts = append(hosts, host)
+	}
+	for _, endpoint := range effectiveProviderURLs(provider) {
+		host, _, _, err := endpointAddress(endpoint.url)
+		if err != nil || !slices.Contains(hosts, strings.ToLower(strings.TrimSuffix(host, "."))) {
+			return false
+		}
+	}
+	return true
 }
 
 func appendMaterializedEndpoint(
@@ -241,7 +341,7 @@ func appendMaterializedEndpoint(
 		modelAlias, provider.Instance.Name, endpointURL.name, bindingIndex, endpointIndex,
 	)
 	profile := materializedProviderProfile(effective, endpointURL.url)
-	if err := validateTrustedGatewayProfile(&profile); err != nil {
+	if err := validateDelegatedProfile(&profile); err != nil {
 		return fmt.Errorf("providers.models[%s].backend_refs[%d]: %w", modelAlias, bindingIndex, err)
 	}
 	cfg.ProviderProfiles[endpointName] = profile
@@ -258,10 +358,10 @@ func appendMaterializedEndpoint(
 	return nil
 }
 
-// validateTrustedGatewayProfile requires a trusted gateway to have a wire
+// validateDelegatedProfile requires a delegated backend to have a wire
 // header that can carry the request's credential.
-func validateTrustedGatewayProfile(profile *ProviderProfile) error {
-	if !profile.TrustedGateway {
+func validateDelegatedProfile(profile *ProviderProfile) error {
+	if !profile.Delegated() {
 		return nil
 	}
 	auth, err := profile.ResolveAuth()
@@ -270,7 +370,7 @@ func validateTrustedGatewayProfile(profile *ProviderProfile) error {
 	}
 	if auth.Strategy == "none" || strings.TrimSpace(auth.Header) == "" {
 		return fmt.Errorf(
-			"trusted_gateway needs an auth header to carry the gateway credential; provider %q sends none, set auth.header",
+			"auth.credential: delegated needs a header to carry the credential; provider %q sends none, set auth.header",
 			profile.Type,
 		)
 	}
@@ -286,6 +386,9 @@ func materializedProviderProfile(
 	var reasoningModes, reasoningEfforts []string
 	if effective.CatalogBinding != nil && effective.CatalogBinding.ReasoningTransport != "" {
 		reasoningTransport = effective.CatalogBinding.ReasoningTransport
+	}
+	if provider.Instance.ReasoningTransport != "" {
+		reasoningTransport = provider.Instance.ReasoningTransport
 	}
 	if effective.CatalogBinding != nil {
 		reasoningModes = append([]string(nil), effective.CatalogBinding.ReasoningModes...)
@@ -303,7 +406,8 @@ func materializedProviderProfile(
 		APIVersion:         provider.Instance.APIVersion, AuthHeader: provider.Instance.AuthHeader,
 		AuthPrefix: provider.Instance.AuthPrefix, AuthPrefixSet: provider.Instance.AuthPrefixSet,
 		ChatPath:       provider.Instance.ChatPath,
-		TrustedGateway: provider.Instance.TrustedGateway,
+		AuthCredential: provider.Instance.AuthCredential,
+		TLS:            deploymentTLSFromCatalog(provider.Instance.TLS),
 	}
 }
 
@@ -399,14 +503,22 @@ func endpointTemplateHostname(raw string) string {
 	return strings.Trim(authority, "[]")
 }
 
-func resolveProviderCredential(credentials modelcatalog.CredentialsRef) string {
-	if credentials.APIKey != "" {
-		return credentials.APIKey
+// resolveProviderCredential reads a backend's key at every load, so a hot
+// reload picks up a rotated key file. A validation that reads no external
+// asset leaves the file unread, as it leaves an unset variable empty: the
+// file may be mounted only where the Router serves the config.
+func resolveProviderCredential(credentials modelcatalog.CredentialsRef, skipKeyFile bool) (string, error) {
+	switch {
+	case credentials.APIKey != "":
+		return credentials.APIKey, nil
+	case credentials.APIKeyFile != "" && skipKeyFile:
+		return "", nil
+	case credentials.APIKeyFile != "":
+		return readKeyFile("auth.api_key_file", credentials.APIKeyFile)
+	case credentials.APIKeyEnv != "":
+		return os.Getenv(credentials.APIKeyEnv), nil
 	}
-	if credentials.APIKeyEnv != "" {
-		return os.Getenv(credentials.APIKeyEnv)
-	}
-	return ""
+	return "", nil
 }
 
 func apiFormatForProtocol(protocol string) (string, error) {
@@ -414,11 +526,17 @@ func apiFormatForProtocol(protocol string) (string, error) {
 	case "vllm-sr/systemone@1":
 		return APIFormatSystemOne, nil
 	case "openai/chat-completions@1":
-		return APIFormatOpenAI, nil
+		return APIFormatChatCompletions, nil
 	case "openai/responses@1":
 		return APIFormatResponses, nil
 	case "anthropic/messages@1":
-		return APIFormatAnthropic, nil
+		return APIFormatMessages, nil
+	case "openai/images@1":
+		return APIFormatImages, nil
+	case "openai/image-edits@1":
+		return APIFormatImageEdits, nil
+	case "openai/audio-speech@1":
+		return APIFormatSpeech, nil
 	default:
 		return "", fmt.Errorf("protocol %q has no runtime codec", protocol)
 	}
@@ -512,7 +630,7 @@ func validateEffectiveLoRAReferences(cfg *RouterConfig) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("routing.decisions[%s].modelRefs[%s].lora_name %q is not declared by model card %q", decision.Name, ref.Model, ref.LoRAName, params.Catalog)
+				return fmt.Errorf("%s.lora_name %q is not declared by model card %q", cfg.ScopePath(fmt.Sprintf("decisions[%s].modelRefs[%s]", decision.Name, ref.Model)), ref.LoRAName, params.Catalog)
 			}
 		}
 	}

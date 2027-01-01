@@ -19,7 +19,7 @@ func TestOfficialAnthropicTerminalReasonInventoryIsClosed(t *testing.T) {
 		{reason: "tool_use", neutral: llmprotocol.StopToolCall},
 		{reason: "pause_turn", neutral: llmprotocol.StopPaused, openAIClosed: true},
 		{reason: "refusal", neutral: llmprotocol.StopContentFilter},
-		{reason: "model_context_window_exceeded", neutral: llmprotocol.StopContextWindow, openAIClosed: true},
+		{reason: "model_context_window_exceeded", neutral: llmprotocol.StopContextWindow},
 	}
 	for _, test := range tests {
 		t.Run(test.reason, func(t *testing.T) { assertAnthropicTerminalReason(t, engine, test) })
@@ -44,8 +44,8 @@ type anthropicTerminalReasonCase struct {
 	// projectsToGenericStop marks terminals whose reply is complete and whose
 	// only unrepresentable detail is the matched stop string: for those the
 	// OpenAI targets receive the generic stop terminal with a dropped
-	// diagnostic. Terminals whose reply is not actually finished
-	// (pause_turn, context window) stay closed for OpenAI.
+	// diagnostic. A paused reply is not finished and stays closed for OpenAI.
+	// A full context window reaches OpenAI targets as a length stop.
 	projectsToGenericStop bool
 }
 
@@ -197,11 +197,12 @@ func assertResponsesUsageFields(t *testing.T, body json.RawMessage) {
 	if err := json.Unmarshal(body, &usage); err != nil {
 		t.Fatal(err)
 	}
-	if _, found := usage.InputDetails["cached_tokens"]; !found {
-		t.Error("Responses input usage omitted required cached_tokens")
+	// cached_tokens is a required integer. Cache writes are an optional
+	// extension: an unknown count is omitted, and a reported zero is an integer.
+	var cached *int64
+	if err := json.Unmarshal(usage.InputDetails["cached_tokens"], &cached); err != nil || cached == nil {
+		t.Errorf("Responses input usage needs an integer cached_tokens, got %s", usage.InputDetails["cached_tokens"])
 	}
-	// Cache writes are an optional extension: unknown counts must be omitted,
-	// while an explicitly reported zero is still a valid integer.
 	if value, found := usage.InputDetails["cache_write_tokens"]; found {
 		var count *int64
 		if err := json.Unmarshal(value, &count); err != nil || count == nil {
@@ -345,7 +346,7 @@ func assertOfficialAnthropicIdentityState(t *testing.T, engine *Engine) {
 	}
 }
 
-func TestOfficialProviderResponseShapesDecodeWithoutSilentLoss(t *testing.T) {
+func TestOfficialProviderResponseShapesDecodeWithoutLoss(t *testing.T) {
 	engine := NewBuiltinEngine()
 	assertOfficialResponsesProviderShape(t, engine)
 	assertOfficialAnthropicProviderShape(t, engine)
@@ -366,8 +367,8 @@ func assertOfficialResponsesProviderShape(t *testing.T, engine *Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Output) != 1 || response.Output[0].Content[0].Text != "done" || len(diagnostics) == 0 {
-		t.Fatalf("Responses output or explicit omission diagnostics missing: response=%+v diagnostics=%+v", response, diagnostics)
+	if len(response.Output) != 1 || response.Output[0].Content[0].Text != "done" || len(diagnostics) != 0 {
+		t.Fatalf("Responses output missing, or a loss reported that is none: response=%+v diagnostics=%+v", response, diagnostics)
 	}
 }
 
@@ -388,12 +389,12 @@ func assertOfficialAnthropicProviderShape(t *testing.T, engine *Engine) {
 	if tokenValue(response.Usage.InputUncached) != 10 || tokenValue(response.Usage.InputCacheWrite) != 3 ||
 		tokenValue(response.Usage.InputCacheRead) != 4 || tokenValue(response.Usage.InputTotal) != 17 ||
 		tokenValue(response.Usage.OutputReasoning) != 2 || tokenValue(response.Usage.OutputOther) != 4 ||
-		tokenValue(response.Usage.Total) != 23 || len(diagnostics) == 0 {
-		t.Fatalf("Anthropic accounting or explicit omission diagnostics missing: usage=%+v diagnostics=%+v", response.Usage, diagnostics)
+		tokenValue(response.Usage.Total) != 23 || len(diagnostics) != 0 {
+		t.Fatalf("Anthropic accounting wrong, or a loss reported that is none: usage=%+v diagnostics=%+v", response.Usage, diagnostics)
 	}
 }
 
-func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
+func TestOfficialResponseMetadataIsNoLoss(t *testing.T) {
 	engine := NewBuiltinEngine()
 	chatBody := []byte(`{
 		"id":"chatcmpl_1","object":"chat.completion","created":1,"model":"m",
@@ -405,7 +406,8 @@ func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiagnosticFields(t, diagnostics, "metadata", "moderation", "usage.compute_units")
+	assertDiagnosticFields(t, diagnostics, "moderation")
+	assertNotReported(t, diagnostics, "metadata", "usage.compute_units")
 
 	responsesBody := []byte(`{
 		"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m",
@@ -420,11 +422,23 @@ func TestOfficialResponseMetadataIsExplicitlyDiagnosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiagnosticFields(
-		t, diagnostics, "background", "conversation", "max_tool_calls", "moderation", "output.content.logprobs", "output.phase", "output_text",
+	assertDiagnosticFields(t, diagnostics, "moderation")
+	assertNotReported(
+		t, diagnostics, "background", "conversation", "max_tool_calls", "output.content.logprobs", "output_text",
 		"output.status", "prompt", "prompt_cache_key", "prompt_cache_options", "prompt_cache_retention",
 		"safety_identifier", "service_tier", "top_logprobs", "usage.compute_units",
 	)
+}
+
+// assertNotReported checks members that no client misses: they describe the
+// reply, or carry nothing.
+func assertNotReported(t *testing.T, diagnostics llmprotocol.Diagnostics, fields ...string) {
+	t.Helper()
+	for _, field := range fields {
+		if hasDiagnostic(diagnostics, field, llmprotocol.DiagnosticDropped) {
+			t.Errorf("%s was reported as a loss: %+v", field, diagnostics)
+		}
+	}
 }
 
 func assertDiagnosticFields(t *testing.T, diagnostics llmprotocol.Diagnostics, expected ...string) {

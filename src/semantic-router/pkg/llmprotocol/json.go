@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"unicode/utf8"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 // ValidateJSONObject validates protocol-neutral JSON values that are carried
@@ -13,6 +15,11 @@ import (
 // standard library accepts duplicate object members and replaces malformed
 // Unicode surrogates; both behaviors would make translation non-deterministic.
 func ValidateJSONObject(body []byte, maximumDepth int) error {
+	if opened := bytes.TrimLeft(body, jsonWhitespace); len(opened) > 0 && opened[0] == '{' &&
+		wirejson.Check(body, wirejson.Rules{Depth: maximumDepth}) {
+		return nil
+	}
+	// What is wrong with it, or that nothing is, is for the standard library to say.
 	if !utf8.Valid(body) {
 		return fmt.Errorf("JSON is not valid UTF-8")
 	}
@@ -84,7 +91,10 @@ func consumeJSONObject(decoder *json.Decoder, depth, maximumDepth int) error {
 		}
 	}
 	closing, err := decoder.Token()
-	if err != nil || closing != json.Delim('}') {
+	if err != nil {
+		return fmt.Errorf("unterminated JSON object: %w", err)
+	}
+	if closing != json.Delim('}') {
 		return fmt.Errorf("unterminated JSON object")
 	}
 	return nil
@@ -97,7 +107,10 @@ func consumeJSONArray(decoder *json.Decoder, depth, maximumDepth int) error {
 		}
 	}
 	closing, err := decoder.Token()
-	if err != nil || closing != json.Delim(']') {
+	if err != nil {
+		return fmt.Errorf("unterminated JSON array: %w", err)
+	}
+	if closing != json.Delim(']') {
 		return fmt.Errorf("unterminated JSON array")
 	}
 	return nil

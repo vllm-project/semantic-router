@@ -19,6 +19,8 @@ type topologySignalMapping struct {
 // convertRouterResponse converts Router API response to TestQueryResult.
 func convertRouterResponse(req TestQueryRequest, routerResp *RouterEvalResponse, configPath string) *TestQueryResult {
 	result := newTestQueryResult(req)
+	result.RequestedModel = routerResp.RequestedModel
+	result.Recipe = routerResp.Recipe
 	result.SignalErrorMatches = routerResp.SignalErrorMatches
 	result.EvalTrace = routerResp.EvalTrace
 	result.SignalErrors = routerResp.SignalErrors
@@ -84,22 +86,22 @@ func matchedRouterSignals(routerResp *RouterEvalResponse) *RouterMatchedSignals 
 func topologySignalMappings(matchedSignals *RouterMatchedSignals) []topologySignalMapping {
 	return []topologySignalMapping{
 		{signalType: "keyword", names: matchedSignals.Keywords, reason: "Keyword rule matched", addPath: true},
-		{signalType: "embedding", names: matchedSignals.Embeddings, reason: "Embedding similarity matched", addPath: true},
 		{signalType: "domain", names: matchedSignals.Domains, reason: "Domain classification matched", addPath: true},
 		{signalType: "fact_check", names: matchedSignals.FactCheck, reason: "Fact check signal matched"},
-		{signalType: "preference", names: matchedSignals.Preferences, reason: "User preference matched", addPath: true},
 		{signalType: "user_feedback", names: matchedSignals.UserFeedback, reason: "User feedback matched", addPath: true},
+		{signalType: "turn_relation", names: matchedSignals.TurnRelation, reason: "Turn relation matched", addPath: true},
 		{signalType: "language", names: matchedSignals.Language, reason: "Language detected", addPath: true},
 		{signalType: "context", names: matchedSignals.Context, reason: "Context token count matched", addPath: true},
-		{signalType: "structure", names: matchedSignals.Structure, reason: "Structure rule matched", addPath: true},
 		{signalType: "complexity", names: matchedSignals.Complexity, reason: "Complexity level matched", addPath: true},
 		{signalType: "modality", names: matchedSignals.Modality, reason: "Modality signal matched", addPath: true},
 		{signalType: "authz", names: matchedSignals.Authz, reason: "Authorization signal matched", addPath: true},
 		{signalType: "jailbreak", names: matchedSignals.Jailbreak, reason: "Jailbreak signal matched", addPath: true},
+		{signalType: "safety", names: matchedSignals.Safety, reason: "Safety signal matched", addPath: true},
 		{signalType: "pii", names: matchedSignals.PII, reason: "PII signal matched", addPath: true},
-		{signalType: "kb", names: matchedSignals.KB, reason: "Knowledge base signal matched", addPath: true},
 		{signalType: "conversation", names: matchedSignals.Conversation, reason: "Conversation structure signal matched", addPath: true},
-		{signalType: "event", names: matchedSignals.Event, reason: "Event signal matched", addPath: true},
+		{signalType: "metadata", names: matchedSignals.Metadata, reason: "Metadata signal matched", addPath: true},
+		{signalType: "input_modality", names: matchedSignals.InputModality, reason: "Input modality matched", addPath: true},
+		{signalType: "systemone", names: matchedSignals.SystemOne, reason: "System One question matched", addPath: true},
 		{signalType: "projection", names: matchedSignals.Projection, reason: "Projection mapping matched", addPath: true},
 	}
 }
@@ -161,18 +163,19 @@ func appendSignalGroupHighlights(result *TestQueryResult) {
 
 func applyRouterDecision(result *TestQueryResult, routerResp *RouterEvalResponse) {
 	if routerResp.DecisionResult != nil {
+		result.Algorithm = routerResp.DecisionResult.Algorithm
 		result.MatchedDecision = routerResp.DecisionResult.DecisionName
 		result.DecisionConfidence = routerResp.DecisionResult.Confidence
 		result.DecisionConfidenceAvailable = routerResp.DecisionResult.ConfidenceAvailable
-		result.HighlightedPath = append(result.HighlightedPath, fmt.Sprintf("decision-%s", routerResp.DecisionResult.DecisionName))
 	}
 
-	if routerResp.RoutingDecision == "" {
+	if routerResp.RoutingDecision != "" {
+		result.MatchedDecision = routerResp.RoutingDecision
+	}
+	if result.MatchedDecision == "" || routerResp.DecisionError != "" {
 		return
 	}
-
-	result.MatchedDecision = routerResp.RoutingDecision
-	result.HighlightedPath = append(result.HighlightedPath, fmt.Sprintf("decision-%s", routerResp.RoutingDecision))
+	result.HighlightedPath = append(result.HighlightedPath, fmt.Sprintf("decision-%s", result.MatchedDecision))
 	if isSystemFallbackDecision(routerResp.RoutingDecision) {
 		result.IsFallbackDecision = true
 		result.FallbackReason = getFallbackReason(routerResp.RoutingDecision)
@@ -216,7 +219,7 @@ func appendEvaluatedRulesFromTrace(result *TestQueryResult, configPath, requestM
 		return
 	}
 	priorities := make(map[string]int)
-	if parsedConfig, err := routerconfig.Parse(configPath); err == nil && parsedConfig != nil {
+	if parsedConfig, err := ReadPersistedRouterConfig(configPath); err == nil && parsedConfig != nil {
 		for _, decision := range topologyConfigForRequestModel(parsedConfig, requestModel).IntelligentRouting.Decisions {
 			priorities[decision.Name] = decision.Priority
 		}

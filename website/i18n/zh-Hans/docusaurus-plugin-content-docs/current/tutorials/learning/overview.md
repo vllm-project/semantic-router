@@ -1,9 +1,11 @@
 ---
+title: 路由学习
 is_mtpe: false
 translation:
-  source_commit: "68519cf498b94c947cf4c7cd9a2800a41276dea6"
+  source_commit: "1d0cf50836e65781e08bbb4c2c6c4d9ec5c83929"
   source_file: "docs/tutorials/learning/overview.md"
   outdated: false
+description: 路由学习根据之前请求的表现调整决策提出的模型，例如会话保护和自适应。
 ---
 
 # 路由学习
@@ -16,7 +18,7 @@ translation:
 
 - `global.router.learning.adaptation`：在线模型选择学习。
 - `global.router.learning.protection`：会话和对话稳定性。
-- `routing.decisions[].adaptations`：按决策的应用、观察或绕过控制。
+- `recipes[].decisions[].adaptations`：按决策的应用、观察或绕过控制。
 - 路由回放：可选诊断和结果，用于离线配方学习；持久化需要耐用的回放后端。
 
 当决策应保持语义，但重复请求应考虑当前模型、工具循环状态、前缀缓存证据、交接成本、切换历史或运行时结果时，使用路由学习。
@@ -52,9 +54,9 @@ translation:
 | `protection.scope` | `conversation` |
 | 防护身份请求头 | `x-session-id` 和 `x-conversation-id` |
 
-使用 `vllm-sr recipe builtin init` 初始化内置配方时，会开启 conversation protection，并关闭在线 adaptation；基础配置中已有的设置优先。显式的 `false`、自定义身份请求头和调优参数都会保留。这些默认值作用于整份配置，decision 级别的 `bypass` 仍然有效。
+路由配方开启 conversation protection（scope 为 `conversation`，在工具轮次中保持决策），并关闭在线 adaptation。这些设置作用于整份配置，decision 级别的 `bypass` 仍然有效。
 
-客户端需要提供稳定的 session 和 conversation 标识，防护才能保持模型。缺少标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification)。
+客户端需要提供稳定的 session 标识，防护才能保持模型；在 `scope: conversation` 下，没有 conversation 标识的请求会按对话开头命名并分别保持。缺少 session 标识时，路由不会获得会话防护，并会记录诊断。详见[会话标识](../../api/session-identification)。
 
 参考配置 `config/config.yaml` 启用了两个组件。若还需要开启在线 adaptation，并在多个副本间共享防护状态，可以配置：
 
@@ -88,7 +90,15 @@ global:
           key_prefix: "vsr:router-session:v1:"
 ```
 
+### 共享状态 {#shared-state}
+
 共享存储是可选的。请求时读取使用严格超时，并失败开放到有界本地存储。响应侧更新会把同一快照写入 Redis，以便另一副本恢复对话防护状态。
+
+一个请求会多次访问共享存储，因此 Router 不会一直等待已经停止的存储：连续三次调用没有得到回答之后，Router 只使用自己的内存，并记录日志 `session_state_store_rests`。它每秒询问一次存储是否已经恢复，恢复时记录 `session_state_store_answers`。
+
+共享存储还保存 Router 对交给会话客户端的回复所记住的内容：每个短工具调用 ID 背后的提供方 ID、每个工具调用的 `extra_content`、为每段推理签名的模型、每个工具调用所属的工具循环、被保持轮次的故障转移、最近一次服务每个 `prompt_cache_key` 的模型，以及被改写的开头所延续的对话。每个 Router 都会写入这些内容，并在本地未命中时读取其他 Router 写入的内容，因此会话的下一个请求可以到达任何副本。`address` 可以留给共享连接 [`global.stores.redis`](../global/stores-and-tools.md#shared-redis-connection)，它可以跟随 Sentinel 主节点。
+
+工具可能运行几个小时，也可能整夜等待某个人批准。因此，Router 会把工具循环需要的内容在最后一次使用之后保留一天：循环所保持的决策和模型，以及上述记录；`idle_timeout_seconds` 更长时，这些记录按它保留。`prompt_cache_key` 对应的模型保留一小时。在共享存储中，决策和模型的保留时间由 `ttl_seconds` 设定，未设置时为一天。如果设得更短，工具运行时间超过它的循环，在下一轮由另一个 Router 服务时会重新决策。
 
 决策局部控制应保持稀疏。大多数决策继承全局行为：
 
@@ -122,13 +132,10 @@ base selector
 
 ## 请求头与回放 {#header-and-replay}
 
-`x-vsr-learning-*` 请求头族有意保持紧凑：
+`x-vsr-trace` 的 `learning` 成员有意保持紧凑：每个方法带有它的 `action`、`scope` 和 `reason`。
 
 ```http
-x-vsr-learning-methods: adaptation,protection
-x-vsr-learning-actions: adaptation=propose_switch,protection=allow_switch
-x-vsr-learning-scopes: protection=conversation
-x-vsr-learning-reasons: adaptation=sampled_win,protection=switch_allowed
+x-vsr-trace: learning=(adaptation;action=propose_switch;reason=sampled_win protection;action=allow_switch;scope=conversation;reason=switch_allowed)
 ```
 
 启用路由回放时，基础模型、提案模型、最终模型、缓存热度、切换成本、候选分数、采样值和哈希身份诊断等详细字段会存储在那里，并以 `x-vsr-replay-id` 为键。

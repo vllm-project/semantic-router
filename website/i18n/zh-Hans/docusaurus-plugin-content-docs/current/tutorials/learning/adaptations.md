@@ -1,4 +1,6 @@
 ---
+title: 自适应
+description: 自适应是一种在线模型选择学习机制。
 is_mtpe: false
 translation:
   source_commit: "ad233487"
@@ -56,6 +58,8 @@ global:
 
 `decision` 是最安全的默认值。`tier` 允许相关路由共享候选模型。`global` 的范围最广，可以提出未出现在匹配决策的 `modelRefs` 中的已部署模型，因此会使用更严格的成本和可靠性保护条件。
 
+工具循环中的一轮在选定模型后无法再更换，因此在那里，候选模型的上下文窗口还必须在输入之外容纳客户端的输出上限。受防护绑定的会话始终保留其决策选中的模型和会话自身的模型作为候选。
+
 ## 路由采样
 
 `routing_sampling` 根据模型经验为每个候选模型评分：
@@ -73,12 +77,10 @@ global:
 
 ## 诊断
 
-响应头保持紧凑：
+`x-vsr-trace` 的 `learning` 成员保持紧凑：
 
 ```http
-x-vsr-learning-methods: adaptation,protection
-x-vsr-learning-actions: adaptation=keep_base,protection=hold_current
-x-vsr-learning-reasons: adaptation=base_best,protection=cache_cost_high
+x-vsr-trace: learning=(adaptation;action=keep_base;reason=base_best protection;action=hold_current;reason=cache_cost_high)
 ```
 
 路由回放会存储候选模型评分、后验均值、采样值、基础模型、提案模型、最终模型、候选集、策略和原因。

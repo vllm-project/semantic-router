@@ -3,6 +3,7 @@ package selection
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -47,7 +48,7 @@ func TestCandidateRequirementsBudgetAndMetadata(t *testing.T) {
 }
 
 func TestEffectiveCandidateDemandStripsToolsWithoutMutatingIngress(t *testing.T) {
-	tools, _ := config.NewStructuredPayload(map[string]any{"enabled": true, "mode": "none", "strip_tool_history": true})
+	tools, _ := config.NewStructuredPayload(map[string]any{"enabled": true, "policy": map[string]any{"mode": "none", "strip_tool_history": true}})
 	params, _ := config.NewStructuredPayload(map[string]any{"default_max_tokens": 32})
 	decision := &config.Decision{Plugins: []config.DecisionPlugin{{Type: "tools", Configuration: tools}, {Type: "request_params", Configuration: params}}}
 	request := &llmprotocol.Request{Messages: []llmprotocol.Message{
@@ -73,6 +74,50 @@ func TestEffectiveCandidateDemandStripsToolsWithoutMutatingIngress(t *testing.T)
 	}
 	if err := ValidateCandidateRequirements(&config.CandidateRequirements{Capabilities: config.CandidateCapabilitiesDeclared}, "text", config.ModelParams{Capabilities: []string{"chat"}}, effective); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A view shares with the request what its decision leaves as it is. So it has to
+// say the same as the copy, and the request has to stay as it was.
+func TestCandidateViewSaysWhatTheCopySaysAndOnlyReads(t *testing.T) {
+	text := func(text string) []llmprotocol.Content {
+		return []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: text}}
+	}
+	request := &llmprotocol.Request{
+		Instructions: []llmprotocol.InstructionBlock{{Role: llmprotocol.RoleDeveloper, Content: text("first")}, {Role: llmprotocol.RoleSystem, Content: text("second"), Position: 1}},
+		Messages: []llmprotocol.Message{
+			{Role: llmprotocol.RoleUser, Content: text("read")},
+			{Role: llmprotocol.RoleAssistant, Content: append(text("I read"), llmprotocol.Content{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: "c", Name: "lookup", Arguments: `{}`}})},
+			{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: "c", Content: text("result")}}}},
+			{Role: llmprotocol.RoleSystem, Content: text("inside"), ReasoningEffort: "low"},
+		},
+		Tools: []llmprotocol.Tool{{Name: "lookup", InputSchema: []byte(`{}`)}}, Sampling: llmprotocol.Sampling{MaxOutputTokens: llmprotocol.Int64(64)},
+	}
+	before, _ := json.Marshal(request)
+	for name, plugin := range map[string]struct {
+		kind     string
+		settings map[string]any
+	}{
+		"nothing":        {"request_params", map[string]any{}},
+		"prompt first":   {"system_prompt", map[string]any{"enabled": true, "mode": "insert", "system_prompt": "ours"}},
+		"prompt instead": {"system_prompt", map[string]any{"enabled": true, "mode": "replace", "system_prompt": "ours"}},
+		"no tools":       {"tools", map[string]any{"enabled": true, "policy": map[string]any{"mode": "none"}}},
+		"no tool calls":  {"tools", map[string]any{"enabled": true, "policy": map[string]any{"mode": "none", "strip_tool_history": true}}},
+		"parameters":     {"request_params", map[string]any{"max_tokens_limit": 32, "blocked_params": []string{"temperature"}}},
+	} {
+		payload, err := config.NewStructuredPayload(plugin.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision := &config.Decision{Plugins: []config.DecisionPlugin{{Type: plugin.kind, Configuration: payload}}}
+		copied, copyErr := EffectiveCandidateRequest(request, decision)
+		view, viewErr := CandidateView(request, decision)
+		if copyErr != nil || viewErr != nil || !reflect.DeepEqual(copied, view) {
+			t.Fatalf("%s: view %+v, %v; copy %+v, %v", name, view, viewErr, copied, copyErr)
+		}
+		if after, _ := json.Marshal(request); string(before) != string(after) {
+			t.Fatalf("%s: the request changed to %s", name, after)
+		}
 	}
 }
 

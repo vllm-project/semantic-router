@@ -37,21 +37,16 @@ docker     - Local Docker deployment (default)
 kubernetes - Kubernetes deployment via Helm (k8s is the old name, for this
              release only)
 
-MODEL SELECTION ALGORITHMS:
+ALGORITHM OVERRIDES (--algorithm):
 
 \b
 static     - Use first configured model (default, no learning)
-router_dc  - Query-model matching via embedding similarity
-automix    - Cost-quality optimization using POMDP
-hybrid     - Combine multiple methods with configurable weights
-workflows  - Router Flow static/dynamic micro-agent orchestration
-latency_aware - TPOT/TTFT percentile-aware selection
-knn        - KNN selector using shared ML model-selection settings
-kmeans     - KMeans selector using shared ML model-selection settings
-svm        - SVM selector using shared ML model-selection settings
-mlp        - MLP selector using shared ML model-selection settings
-multi_factor - Quality, latency, cost, and load scoring
 random     - Uniform pick among eligible candidates (no configuration)
+multi_factor - Quality, latency, cost, and load scoring
+workflows  - Router Flow static/dynamic micro-agent orchestration
+
+The systemone selector and the escalate, fusion, remom and ratings
+executors need authored settings; configure them in config.yaml.
 
 Cross-request learning lives under global.router.learning.adaptation and
 global.router.learning.protection instead of --algorithm.
@@ -61,6 +56,9 @@ Examples:
 \b
   # Dashboard-first setup or an existing ./config.yaml
   vllm-sr serve
+  # A routing recipe, its models then set up in the Dashboard
+  vllm-sr serve --recipe software-engineering
+  vllm-sr serve --recipe 'https://recipes.vllm-sr.ai/r/software-engineering?style=open-weights&hardware=mi300x'
   # Envoy in front of the Router, as before standalone became the default
   vllm-sr serve --gateway extproc
   # User-owned single or multi-model topology
@@ -70,7 +68,7 @@ Examples:
   # Deploy a user-owned config to Kubernetes
   vllm-sr serve --target kubernetes --config my-models.yaml --namespace my-ns
   # Runtime policy and image overrides
-  vllm-sr serve --algorithm latency_aware
+  vllm-sr serve --algorithm multi_factor
   vllm-sr serve --image-pull-policy always
   vllm-sr serve --readonly
   vllm-sr serve --minimal

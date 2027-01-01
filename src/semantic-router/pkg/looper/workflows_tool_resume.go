@@ -2,6 +2,7 @@ package looper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/graph"
 )
 
 func validateWorkflowStepResumeState(state *workflowPendingToolState) error {
@@ -53,6 +55,24 @@ func validateWorkflowFinalResumeState(state *workflowPendingToolState, cfg workf
 	return nil
 }
 
+// clearReportedUsage drops the usage of the calls a pending state carries.
+// The turn that made each call reported it, so a resumed turn reports only
+// the calls it makes.
+func clearReportedUsage(state *workflowPendingToolState) {
+	responses := append([]*ModelResponse{state.PlannerResp}, state.CurrentStepResponses...)
+	for _, result := range state.StepResults {
+		responses = append(responses, result.responses...)
+	}
+	for _, resp := range responses {
+		if resp != nil {
+			resp.Usage = TokenUsage{}
+		}
+	}
+}
+
+// callWorkflowAgentAfterTool returns the tool results to the agent that asked
+// for them. It keeps the role the agent had when it made the call. When the
+// model call itself fails, the request that was sent comes back with the error.
 func (l *WorkflowsLooper) callWorkflowAgentAfterTool(
 	ctx context.Context,
 	req *Request,
@@ -69,9 +89,13 @@ func (l *WorkflowsLooper) callWorkflowAgentAfterTool(
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := l.callWorkflowModel(ctx, agentReq, cfg, state.Model, llmprotocol.TrustedStageCandidate, true, state.Iteration+1, req)
+	stage := llmprotocol.TrustedStageCandidate
+	if workflowToolPhase(state) == workflowToolPhaseFinal {
+		stage = llmprotocol.TrustedStageFinal
+	}
+	resp, err := l.callWorkflowModel(ctx, agentReq, cfg, state.Model, stage, true, state.Iteration+1, req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("workflow tool resume failed for model %q: %w", state.Model, err)
+		return nil, agentReq, fmt.Errorf("workflow tool resume failed for model %q: %w", state.Model, err)
 	}
 	state.ToolTrajectory = append(state.ToolTrajectory, workflowAgentToolTurnFromState(state, toolMessages))
 	return resp, agentReq, nil
@@ -104,20 +128,41 @@ func cloneWorkflowMessages(messages []map[string]interface{}) []map[string]inter
 	return cloned
 }
 
+// workflowSkipsResumedAgent reports whether a step goes on without the agent
+// whose call failed after its tool results. on_error decides, as on a first
+// turn. A turn that was cancelled or is out of hops never goes on.
+func workflowSkipsResumedAgent(ctx context.Context, cfg workflowsExecutionConfig, state *workflowPendingToolState, err error) bool {
+	return workflowToolPhase(state) == workflowToolPhaseStep &&
+		cfg.OnError != config.WorkflowOnErrorFail &&
+		ctx.Err() == nil &&
+		!errors.Is(err, graph.ErrHopLimit)
+}
+
+// finishCurrentWorkflowStepAfterResume runs the rest of the step whose agent
+// just got its tool results. agentErr is that agent's failure, when the step
+// goes on without it. ctx ends with the round. A step that runs out of time
+// keeps the answers it has, unless on_error is fail.
 func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 	ctx context.Context,
 	req *Request,
 	cfg workflowsExecutionConfig,
 	state *workflowPendingToolState,
 	firstResp *ModelResponse,
+	agentErr error,
 	originalRequest *openai.ChatCompletionNewParams,
 ) ([]workflowStepResult, *workflowToolCallInterrupt, error) {
 	step, err := workflowCurrentStep(state)
 	if err != nil {
 		return nil, nil, err
 	}
-	currentResponses := append(append([]*ModelResponse(nil), state.CurrentStepResponses...), firstResp)
+	currentResponses := append([]*ModelResponse(nil), state.CurrentStepResponses...)
 	currentFailed := append([]FusionFailedModel(nil), state.CurrentStepFailed...)
+	lastErr := agentErr
+	if agentErr != nil {
+		currentFailed = append(currentFailed, FusionFailedModel{Model: state.Model, Error: modelFailureReason(agentErr)})
+	} else {
+		currentResponses = append(currentResponses, firstResp)
+	}
 	currentToolTrajectories := workflowStepToolTrajectoriesWithAgent(
 		state.CurrentStepToolTrajectories,
 		state.AgentID,
@@ -127,12 +172,23 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 
 	for modelIndex := state.ModelIndex + 1; modelIndex < len(step.Models); modelIndex++ {
 		modelName := step.Models[modelIndex]
+		if ctx.Err() != nil {
+			// The round is over, so the workers left are not called.
+			if cfg.OnError == config.WorkflowOnErrorFail {
+				return nil, nil, fmt.Errorf("workflow step %q ended before model %q: %w", step.ID, modelName, ctx.Err())
+			}
+			break
+		}
 		nextResp, callErr := l.callWorkflowModel(ctx, state.StepRequest, cfg, modelName, llmprotocol.TrustedStageCandidate, true, workflowResumeModelIteration(state, modelIndex), req)
 		if callErr != nil {
 			currentFailed = append(currentFailed, FusionFailedModel{Model: modelName, Error: modelFailureReason(callErr)})
+			if errors.Is(callErr, graph.ErrHopLimit) {
+				return nil, nil, callErr
+			}
 			if cfg.OnError == config.WorkflowOnErrorFail {
 				return nil, nil, fmt.Errorf("workflow step %q failed for model %q: %w", step.ID, modelName, callErr)
 			}
+			lastErr = callErr
 			continue
 		}
 		if nextResp.HasToolCalls {
@@ -140,6 +196,9 @@ func (l *WorkflowsLooper) finishCurrentWorkflowStepAfterResume(
 			return nil, &workflowToolCallInterrupt{resp: nextResp, state: nextState}, nil
 		}
 		currentResponses = append(currentResponses, nextResp)
+	}
+	if len(currentResponses) == 0 {
+		return nil, nil, fmt.Errorf("workflow step %q failed: all models failed: %w", step.ID, lastErr)
 	}
 
 	results = append(results, workflowStepResult{
@@ -245,13 +304,16 @@ func (l *WorkflowsLooper) finishResumedWorkflow(
 ) (*Response, bool, error) {
 	original := extractOriginalContent(originalRequest)
 	finalResp, interrupt, err := l.synthesizeWorkflowFinal(ctx, req, cfg, state.Plan, original, results, state.PlannerResp, state.WorkerModels)
-	if err != nil {
+	if err != nil && ctx.Err() != nil {
+		return nil, false, err
+	}
+	if finalResp, err = workflowFinalOrFallback(req, cfg, results, finalResp, err); err != nil {
 		return nil, false, err
 	}
 	if interrupt != nil {
 		return l.formatWorkflowToolCallInterrupt(ctx, interrupt, cfg, claim)
 	}
-	applyFinalOutputContract(req.OutputContractSpec, finalResp)
+	applyWorkflowOutputContract(req.OutputContractSpec, finalResp, results)
 	summary := summarizeWorkflowExecution(cfg, state.PlannerResp, results, finalResp)
 	trace := buildWorkflowTrace(cfg, state.WorkerModels, state.Plan, results, summary.failed)
 	var out *Response
@@ -271,7 +333,7 @@ func (l *WorkflowsLooper) finishResumedWorkflowFinal(
 	originalRequest *openai.ChatCompletionNewParams,
 	finalResp *ModelResponse,
 ) (*Response, error) {
-	applyFinalOutputContract(req.OutputContractSpec, finalResp)
+	applyWorkflowOutputContract(req.OutputContractSpec, finalResp, state.StepResults)
 	summary := summarizeWorkflowExecution(cfg, state.PlannerResp, state.StepResults, finalResp)
 	trace := buildWorkflowTrace(cfg, state.WorkerModels, state.Plan, state.StepResults, summary.failed)
 	trace.FinalToolTrajectory = workflowToolTurnTraces(state.ToolTrajectory)

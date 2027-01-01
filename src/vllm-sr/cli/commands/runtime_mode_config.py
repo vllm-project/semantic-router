@@ -39,8 +39,8 @@ configuration is retained.
 MODEL overrides the configured default judgment deployment's artifact.
 Omitting MODEL preserves that deployment (a new configuration uses Vela 3.0
 vela3-fast). Only explicit model, placement and engine options override saved
-settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype
-and --enable-shared-context set the deployment's engine arguments.
+settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype,
+--enable-shared-context and --batch-invariant set the deployment's engine arguments.
 Backend LLMs, named deployments, listeners and API grants belong in --config.
 """
 
@@ -52,6 +52,7 @@ ENGINE_ARGUMENTS = (
     "batch_window_ms",
     "dtype",
     "enable_shared_context",
+    "batch_invariant",
 )
 
 
@@ -203,7 +204,9 @@ def apply_instance_options(
     catalog = global_config.get("model_catalog") or {}
     deployments = catalog.get("deployments") or {}
     authored = key in deployments
-    if not remote and (model_options or (not authored and platform in {"cuda", "rocm"})):
+    if not remote and (
+        model_options or (not authored and platform in {"cuda", "rocm"})
+    ):
         catalog = document.setdefault("global", {}).setdefault("model_catalog", {})
         deployments = catalog.setdefault("deployments", {})
         defaults = decision_model_deployment(document)
@@ -263,6 +266,6 @@ def apply_instance_options(
                 raise ValueError(
                     "A local MODEL needs an explicit public_name in --config"
                 )
-            bootstrap_listeners[0]["systemone"] = {"models": [name]}
+            bootstrap_listeners[0]["apis"] = {"systemone": {"models": [name]}}
             document["listeners"] = bootstrap_listeners
     return document != before

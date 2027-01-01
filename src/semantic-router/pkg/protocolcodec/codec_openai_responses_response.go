@@ -36,6 +36,7 @@ type responsesResponseWire struct {
 	Billing              json.RawMessage   `json:"billing,omitempty"`
 	CompletedAt          json.RawMessage   `json:"completed_at,omitempty"`
 	FrequencyPenalty     json.RawMessage   `json:"frequency_penalty,omitempty"`
+	Image                json.RawMessage   `json:"image,omitempty"`
 	Instructions         json.RawMessage   `json:"instructions"`
 	MaxOutputTokens      json.RawMessage   `json:"max_output_tokens,omitempty"`
 	MaxToolCalls         json.RawMessage   `json:"max_tool_calls,omitempty"`
@@ -62,21 +63,6 @@ type responsesResponseWire struct {
 	User                 json.RawMessage   `json:"user,omitempty"`
 }
 
-func newResponsesResponseWire(id, model, status string, createdAt int64, previousResponseID string) responsesResponseWire {
-	return responsesResponseWire{
-		ID: id, Object: "response", CreatedAt: float64(createdAt), Model: model, Status: status,
-		Output:             json.RawMessage(`[]`),
-		Metadata:           map[string]string{},
-		Instructions:       json.RawMessage(`null`),
-		ParallelToolCalls:  json.RawMessage(`true`),
-		Temperature:        json.RawMessage(`null`),
-		ToolChoice:         json.RawMessage(`"auto"`),
-		Tools:              json.RawMessage(`[]`),
-		TopP:               json.RawMessage(`null`),
-		PreviousResponseID: previousResponseID,
-	}
-}
-
 type responsesUsageWire struct {
 	InputTokens         int64                        `json:"input_tokens"`
 	OutputTokens        int64                        `json:"output_tokens"`
@@ -84,6 +70,8 @@ type responsesUsageWire struct {
 	ComputeUnits        json.RawMessage              `json:"compute_units,omitempty"`
 	InputTokensDetails  *responsesInputUsageDetails  `json:"input_tokens_details"`
 	OutputTokensDetails *responsesOutputUsageDetails `json:"output_tokens_details"`
+	// A gateway that bills per call reports its charge for the call.
+	TotalCost *float64 `json:"total_cost,omitempty"`
 }
 
 type responsesInputUsageDetails struct {
@@ -107,19 +95,38 @@ type responsesErrorWire struct {
 	Message string `json:"message"`
 }
 
+// The error codes a Responses failure names.
+const (
+	responsesRateLimitExceeded = "rate_limit_exceeded"
+	responsesInvalidPrompt     = "invalid_prompt"
+	responsesServerError       = "server_error"
+)
+
 func responsesErrorCode(protocolError *llmprotocol.ProtocolError) string {
 	if protocolError.Code != "" {
 		return protocolError.Code
 	}
 	switch protocolError.Category {
 	case llmprotocol.ErrorRateLimited:
-		return "rate_limit_exceeded"
+		return responsesRateLimitExceeded
 	case llmprotocol.ErrorInvalidRequest, llmprotocol.ErrorNotFound,
 		llmprotocol.ErrorConflict, llmprotocol.ErrorUnsupportedFeature:
-		return "invalid_prompt"
+		return responsesInvalidPrompt
 	default:
-		return "server_error"
+		return responsesServerError
 	}
+}
+
+// DocumentedProviderErrorCode reports whether code is an error code a
+// provider documents, an Anthropic error type or a Responses error code,
+// rather than text a provider chose.
+func DocumentedProviderErrorCode(code string) bool {
+	switch code {
+	case responsesRateLimitExceeded, responsesInvalidPrompt, responsesServerError:
+		return true
+	}
+	_, ok := anthropicErrorTypes[code]
+	return ok
 }
 
 func (OpenAIResponsesCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (llmprotocol.Response, llmprotocol.Envelope, llmprotocol.Diagnostics, error) {
@@ -134,58 +141,16 @@ func (OpenAIResponsesCodec) DecodeResponse(body []byte, policy llmprotocol.Polic
 	unknownFields = append(unknownFields, responsesOutputUnknownFields(wire.Output, policy)...)
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, unknownFields)
-	diagnostics = appendDiagnostics(diagnostics, responsesResponseMetadataDiagnostics(wire, policy), policy.Limits.Diagnostics)
+	if carriesValue(wire.Moderation) {
+		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, "moderation", answerExtrasReason)
+	}
 	response, err := decodeResponsesResponseResource(wire, policy, &diagnostics)
 	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, nil, err
 	}
-	return response, responseEnvelope(llmprotocol.OpenAIResponsesV1, body, response.Generation, wire.Status, policy), diagnostics, nil
-}
-
-func responsesResponseMetadataDiagnostics(wire responsesResponseWire, policy llmprotocol.Policy) llmprotocol.Diagnostics {
-	var diagnostics llmprotocol.Diagnostics
-	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, map[string]bool{
-		"background": len(wire.Background) > 0, "completed_at": len(wire.CompletedAt) > 0,
-		"conversation": len(wire.Conversation) > 0, "conversation_id": wire.ConversationID != "",
-		"instructions": len(wire.Instructions) > 0, "max_output_tokens": len(wire.MaxOutputTokens) > 0,
-		"max_tool_calls": len(wire.MaxToolCalls) > 0, "metadata": len(wire.Metadata) > 0,
-		"moderation": len(wire.Moderation) > 0, "output_text": len(wire.OutputText) > 0,
-		"parallel_tool_calls":  len(wire.ParallelToolCalls) > 0,
-		"previous_response_id": wire.PreviousResponseID != "", "reasoning": len(wire.Reasoning) > 0,
-		"prompt": len(wire.Prompt) > 0, "prompt_cache_key": len(wire.PromptCacheKey) > 0,
-		"prompt_cache_options":   len(wire.PromptCacheOptions) > 0,
-		"prompt_cache_retention": len(wire.PromptCacheRetention) > 0,
-		"safety_identifier":      len(wire.SafetyIdentifier) > 0,
-		"service_tier":           len(wire.ServiceTier) > 0,
-		"store":                  len(wire.Store) > 0, "temperature": len(wire.Temperature) > 0,
-		"text": len(wire.Text) > 0, "tool_choice": len(wire.ToolChoice) > 0,
-		"tools": len(wire.Tools) > 0, "top_logprobs": len(wire.TopLogprobs) > 0,
-		"top_p":      len(wire.TopP) > 0,
-		"truncation": len(wire.Truncation) > 0, "user": len(wire.User) > 0,
-	}, "response request-echo metadata is not model output")
-	diagnostics = appendDiagnostics(diagnostics, responsesProviderDecorationDiagnostics(wire, policy, ""), policy.Limits.Diagnostics)
-	return diagnostics
-}
-
-func responsesProviderDecorationDiagnostics(wire responsesResponseWire, policy llmprotocol.Policy, prefix string) llmprotocol.Diagnostics {
-	var diagnostics llmprotocol.Diagnostics
-	fields := map[string]bool{
-		prefix + "access_programs":   rawJSONNonNull(wire.AccessPrograms),
-		prefix + "billing":           rawJSONNonNull(wire.Billing),
-		prefix + "frequency_penalty": rawJSONNonNull(wire.FrequencyPenalty),
-		prefix + "presence_penalty":  rawJSONNonNull(wire.PresencePenalty),
-		prefix + "tool_usage":        rawJSONNonNull(wire.ToolUsage),
-	}
-	for _, field := range responsesProviderDefaults(wire) {
-		fields[prefix+field.path] = rawJSONNonNull(field.value)
-	}
-	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIResponsesV1, fields,
-		"provider response decoration has no protocol-neutral representation")
-	return diagnostics
-}
-
-func rawJSONNonNull(raw json.RawMessage) bool {
-	return len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+	envelope := responseEnvelope(llmprotocol.OpenAIResponsesV1, body, response.Generation, wire.Status, policy)
+	envelope.UndeclaredMembers = len(unknownFields) > 0
+	return response, envelope, diagnostics, nil
 }
 
 func decodeResponsesResponseResource(
@@ -193,13 +158,13 @@ func decodeResponsesResponseResource(
 	policy llmprotocol.Policy,
 	diagnostics *llmprotocol.Diagnostics,
 ) (llmprotocol.Response, error) {
-	response := llmprotocol.Response{Generation: 1, ID: wire.ID, Model: wire.Model, Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable}}
-	if wire.CreatedAt > 0 {
-		seconds, fraction := math.Modf(wire.CreatedAt)
-		response.CreatedAt = time.Unix(int64(seconds), int64(math.Round(fraction*float64(time.Second)))).UTC()
+	response := llmprotocol.Response{
+		Generation: 1, ID: wire.ID, Model: wire.Model, CreatedAt: responsesCreatedTime(wire.CreatedAt),
+		Usage:    llmprotocol.Usage{State: llmprotocol.UsageUnavailable},
+		Reported: llmprotocol.ReportedIdentity{Model: wire.Model},
 	}
 	if wire.Error != nil {
-		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message}
+		response.Error = &llmprotocol.ProtocolError{Category: decodeProviderErrorCategory(wire.Error.Code), Code: wire.Error.Code, Message: wire.Error.Message, ProviderFramed: true}
 		response.StopReason = llmprotocol.StopError
 	}
 	output, err := decodeResponsesOutput(wire.Output, policy, diagnostics)
@@ -212,9 +177,6 @@ func decodeResponsesResponseResource(
 		if err != nil {
 			return llmprotocol.Response{}, err
 		}
-		appendProviderFieldOmissions(diagnostics, policy, llmprotocol.OpenAIResponsesV1, map[string]bool{
-			"usage.compute_units": len(wire.Usage.ComputeUnits) > 0,
-		}, "compute-unit accounting has no protocol-neutral token representation")
 	}
 	if response.Error == nil {
 		response.StopReason = llmprotocol.StopEndTurn
@@ -284,23 +246,34 @@ func decodeResponsesOutput(
 		if err != nil {
 			return nil, err
 		}
+		// A reasoning item with no summary, text or ciphertext carries nothing,
+		// so it is left out as the stream path does.
+		if item.Type == "reasoning" && len(decoded.Content) == 0 {
+			continue
+		}
 		output = append(output, decoded)
 	}
 	return output, nil
+}
+
+const responsesItemMetadataReason = "response item metadata has no protocol-neutral representation"
+
+// responsesItemMetadataFields names what the neutral contract cannot carry of
+// how a call was made: in the background, or by a program. Buffered and streamed
+// replies drop the same set.
+func responsesItemMetadataFields(item responsesItemWire) map[string]bool {
+	return map[string]bool{
+		"output.async":  carriesValue(item.Async),
+		"output.caller": carriesValue(item.Caller),
+	}
 }
 
 func decodeResponsesOutputItem(item responsesItemWire, index int, policy llmprotocol.Policy, diagnostics *llmprotocol.Diagnostics) (llmprotocol.OutputItem, error) {
 	if err := validateResponsesOutputItemStatus(item); err != nil {
 		return llmprotocol.OutputItem{}, err
 	}
-	appendProviderFieldOmissions(diagnostics, policy, llmprotocol.OpenAIResponsesV1, map[string]bool{
-		"output.async":             len(item.Async) > 0,
-		"output.caller":            len(item.Caller) > 0,
-		"output.encrypted_content": len(item.EncryptedContent) > 0,
-		"output.namespace":         item.Namespace != "",
-		"output.phase":             len(item.Phase) > 0,
-		"output.status":            item.Status != "" && item.Type != "image_generation_call",
-	}, "response item metadata has no protocol-neutral representation")
+	appendProviderFieldOmissions(diagnostics, policy, llmprotocol.OpenAIResponsesV1,
+		responsesItemMetadataFields(item), responsesItemMetadataReason)
 	id := item.ID
 	if id == "" && policy.MissingStableIDs == llmprotocol.MissingIDGenerateStable {
 		id = llmprotocol.StableID("response-output", fmt.Sprint(index), item.Type, item.CallID)
@@ -310,9 +283,9 @@ func decodeResponsesOutputItem(item responsesItemWire, index int, policy llmprot
 	case "message":
 		return decodeResponsesMessageOutput(output, item, policy, diagnostics)
 	case "function_call":
-		output.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments}}}
+		output.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: item.CallID, Name: item.Name, Arguments: item.Arguments, Namespace: item.Namespace}}}
 	case "custom_tool_call":
-		output.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{Kind: llmprotocol.ToolKindCustom, ID: item.CallID, Name: item.Name, Arguments: item.Input}}}
+		output.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{Kind: llmprotocol.ToolKindCustom, ID: item.CallID, Name: item.Name, Arguments: item.Input, Namespace: item.Namespace}}}
 	case "reasoning":
 		return decodeResponsesReasoningOutput(output, item, policy)
 	case "image_generation_call":
@@ -320,6 +293,8 @@ func decodeResponsesOutputItem(item responsesItemWire, index int, policy llmprot
 			Kind:           llmprotocol.ContentGeneratedImage,
 			GeneratedImage: decodeResponsesGeneratedImage(item),
 		}}
+	case "web_search_call":
+		output.Content = []llmprotocol.Content{responsesHostedToolContent(item)}
 	default:
 		return llmprotocol.OutputItem{}, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "unsupported_output_item", "Responses output item is unsupported", nil)
 	}
@@ -361,6 +336,7 @@ func decodeResponsesMessageOutput(
 		appendProviderFieldOmission(diagnostics, policy, llmprotocol.OpenAIResponsesV1, "output.content.logprobs", "token log probabilities have no protocol-neutral representation")
 	}
 	output.Role, output.Content = role, content
+	output.Phase = decodeResponsesOutputPhase(item, policy, diagnostics)
 	return output, nil
 }
 
@@ -378,6 +354,13 @@ func decodeResponsesReasoningOutput(
 		return llmprotocol.OutputItem{}, err
 	}
 	output.Content = append(content, reasoning...)
+	encrypted, err := decodeResponsesEncryptedReasoning(item, policy, true)
+	if err != nil {
+		return llmprotocol.OutputItem{}, err
+	}
+	if encrypted != nil {
+		output.Content = append(output.Content, *encrypted)
+	}
 	return output, nil
 }
 
@@ -387,7 +370,7 @@ func responsesContentFieldPresent(raw json.RawMessage, field string) bool {
 		return false
 	}
 	for _, part := range parts {
-		if value, present := part[field]; present && len(value) > 0 {
+		if carriesValue(part[field]) {
 			return true
 		}
 	}
@@ -399,12 +382,12 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 	if wire.OutputTokensDetails != nil {
 		reasoning = wire.OutputTokensDetails.ReasoningTokens
 	}
-	outputReasoning, outputOther := splitOutputUsage(wire.OutputTokens, reasoning, llmprotocol.UsageAuthoritative)
+	outputTotal, outputReasoning, outputOther := splitOutputUsage(wire.InputTokens, wire.OutputTokens, reasoning, wire.TotalTokens, llmprotocol.UsageAuthoritative)
 	usage := llmprotocol.Usage{
 		State:         llmprotocol.UsageAvailable,
 		InputUncached: unknownCount(), InputCacheRead: unknownCount(), InputCacheWrite: unknownCount(),
 		OutputReasoning: outputReasoning, OutputOther: outputOther,
-		InputTotal: authoritative(wire.InputTokens), OutputTotal: authoritative(wire.OutputTokens), Total: authoritative(wire.TotalTokens),
+		InputTotal: authoritative(wire.InputTokens), OutputTotal: outputTotal, Total: authoritative(wire.TotalTokens),
 	}
 	if wire.InputTokensDetails != nil {
 		details := wire.InputTokensDetails
@@ -412,12 +395,18 @@ func decodeResponsesUsage(wire responsesUsageWire) (llmprotocol.Usage, error) {
 			return llmprotocol.Usage{}, err
 		}
 	}
+	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
 }
 
 func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
-	if err := rejectReasoningContinuity(llmprotocol.OpenAIResponsesV1, llmprotocol.RequiredResponseCapabilities(response)); err != nil {
-		return nil, nil, err
+	response, _ = translateSearches(response, llmprotocol.OpenAIResponsesV1)
+	for _, items := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
+		for _, item := range items {
+			if err := requireReasoningRepresentation(llmprotocol.OpenAIResponsesV1, item.Content); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	if envelope.CanReplay(llmprotocol.OpenAIResponsesV1, response.Generation, policy, true) {
 		return append([]byte(nil), envelope.Response...), nil, nil
@@ -432,7 +421,6 @@ func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelo
 			return nil, diagnostics, err
 		}
 	}
-	appendResponsesCacheCreationOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	wire, err := encodeResponsesSuccessResource(response, envelope)
 	if err != nil {
 		return nil, diagnostics, err
@@ -452,7 +440,7 @@ func encodeResponsesErrorResource(response llmprotocol.Response, envelope llmpro
 		response.Model,
 		"failed",
 		responsesCreatedAt(response.CreatedAt),
-		envelope.ResponseRender.PreviousResponseID,
+		envelope.ResponseRender,
 	)
 	wire.Error = &responsesErrorWire{Code: responsesErrorCode(response.Error), Message: response.Error.Message}
 	if response.Usage.State == llmprotocol.UsageAvailable {
@@ -467,7 +455,7 @@ func encodeResponsesSuccessResource(response llmprotocol.Response, envelope llmp
 		response.Model,
 		"completed",
 		responsesCreatedAt(response.CreatedAt),
-		envelope.ResponseRender.PreviousResponseID,
+		envelope.ResponseRender,
 	)
 	items := make([]responsesItemWire, 0, len(response.Output))
 	for _, item := range response.Output {
@@ -479,6 +467,9 @@ func encodeResponsesSuccessResource(response llmprotocol.Response, envelope llmp
 	}
 	if len(items) == 0 {
 		return wire, nil
+	}
+	if last := &items[len(items)-1]; last.Type == "message" && responsesOutputLimitStop(response.StopReason) {
+		last.Status = "incomplete"
 	}
 	encoded, err := json.Marshal(items)
 	wire.Output = encoded
@@ -492,6 +483,22 @@ func responsesCreatedAt(createdAt time.Time) int64 {
 	return createdAt.Unix()
 }
 
+// responsesCreatedTime reads created_at seconds, which some providers send
+// with a fraction.
+func responsesCreatedTime(seconds float64) time.Time {
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	whole, fraction := math.Modf(seconds)
+	return time.Unix(int64(whole), int64(math.Round(fraction*float64(time.Second)))).UTC()
+}
+
+// responsesOutputLimitStop reports a stop that Responses renders as an
+// incomplete response with reason max_output_tokens.
+func responsesOutputLimitStop(stop llmprotocol.StopReason) bool {
+	return stop == llmprotocol.StopMaxTokens || stop == llmprotocol.StopContextWindow
+}
+
 func applyResponsesStopReason(
 	wire *responsesResponseWire,
 	stopReason llmprotocol.StopReason,
@@ -500,17 +507,19 @@ func applyResponsesStopReason(
 	diagnostics *llmprotocol.Diagnostics,
 ) error {
 	switch stopReason {
-	case llmprotocol.StopMaxTokens, llmprotocol.StopContentFilter:
+	case llmprotocol.StopMaxTokens, llmprotocol.StopContextWindow, llmprotocol.StopContentFilter:
 		wire.Status = "incomplete"
 		reason := "max_output_tokens"
 		if stopReason == llmprotocol.StopContentFilter {
 			reason = "content_filter"
+		} else if stopReason == llmprotocol.StopContextWindow {
+			appendContextWindowProjection(diagnostics, policy, source, llmprotocol.OpenAIResponsesV1)
 		}
 		wire.IncompleteDetails = &struct {
 			Reason string `json:"reason"`
 		}{Reason: reason}
 		return nil
-	case llmprotocol.StopPaused, llmprotocol.StopContextWindow, llmprotocol.StopCanceled, llmprotocol.StopUnknown:
+	case llmprotocol.StopPaused, llmprotocol.StopCanceled, llmprotocol.StopUnknown:
 		return appendLossy(diagnostics, policy, source, llmprotocol.OpenAIResponsesV1, "response.stop_reason", "Responses cannot represent the source terminal reason")
 	default:
 		return nil
@@ -534,7 +543,7 @@ func encodeResponsesOutputText(items []llmprotocol.OutputItem) json.RawMessage {
 }
 
 func encodeResponsesOutputItem(item llmprotocol.OutputItem) ([]responsesItemWire, error) {
-	message := llmprotocol.Message{ID: item.ID, Role: item.Role, Content: item.Content}
+	message := llmprotocol.Message{ID: item.ID, Role: item.Role, Content: item.Content, Phase: item.Phase}
 	return encodeResponsesMessage(message, "output")
 }
 
@@ -546,10 +555,14 @@ func encodeResponsesUsage(usage llmprotocol.Usage) *responsesUsageWire {
 		InputTokens:  tokenValue(usage.InputTotal),
 		OutputTokens: tokenValue(usage.OutputTotal),
 		TotalTokens:  tokenValue(usage.Total),
+		// The Responses schema requires an integer cached_tokens, and Codex CLI
+		// fails the turn without one. An unreported cache read is sent as 0, as
+		// vLLM's own Responses server does; an unreported cache write is omitted.
 		InputTokensDetails: &responsesInputUsageDetails{
-			CachedTokens: usage.InputCacheRead.Value, CacheWriteTokens: usage.InputCacheWrite.Value,
+			CachedTokens: llmprotocol.Int64(tokenValue(usage.InputCacheRead)), CacheWriteTokens: usage.InputCacheWrite.Value,
 		},
 		OutputTokensDetails: &responsesOutputUsageDetails{ReasoningTokens: tokenValue(usage.OutputReasoning)},
+		TotalCost:           llmprotocol.ProviderBilledCost(usage.BilledCost),
 	}
 	if wire.TotalTokens == 0 {
 		wire.TotalTokens = wire.InputTokens + wire.OutputTokens

@@ -7,10 +7,12 @@ import CommunityLayout from '@site/src/components/community/CommunityLayout'
 import {
   contributorRankData,
   contributorRankGeneratedAt,
+  contributorRankRanges,
 } from '../../data/contributorRank.generated'
 import type {
   ContributorRankEntry,
   ContributorRankRange,
+  ContributorRankSnapshot,
 } from '../../data/contributorRank.generated'
 import styles from './contributors.module.css'
 
@@ -19,7 +21,6 @@ type SortBy = 'commits' | 'reviews'
 type RangeOption = {
   id: ContributorRankRange
   label: string
-  caption: string
 }
 
 const ContributorsPage: React.FC = () => {
@@ -28,65 +29,12 @@ const ContributorsPage: React.FC = () => {
   const numberLocale = currentLocale === 'zh-Hans' ? 'zh-CN' : 'en-US'
   const dateLocale = currentLocale === 'zh-Hans' ? 'zh-CN' : 'en'
 
-  const rangeOptions: RangeOption[] = [
-    {
-      id: 'v03ToNow',
-      label: translate({
-        id: 'community.contributors.range.v03ToNow.label',
-        message: 'v0.3 → Now',
-      }),
-      caption: translate({
-        id: 'community.contributors.range.v03ToNow.caption',
-        message: 'Since v0.3',
-      }),
-    },
-    {
-      id: 'v02ToV03',
-      label: translate({
-        id: 'community.contributors.range.v02ToV03.label',
-        message: 'v0.2 → v0.3',
-      }),
-      caption: translate({
-        id: 'community.contributors.range.v02ToV03.caption',
-        message: 'Between releases',
-      }),
-    },
-    {
-      id: 'v01ToV02',
-      label: translate({
-        id: 'community.contributors.range.v01ToV02.label',
-        message: 'v0.1 → v0.2',
-      }),
-      caption: translate({
-        id: 'community.contributors.range.v01ToV02.caption',
-        message: 'Between releases',
-      }),
-    },
-    {
-      id: 'v0ToV01',
-      label: translate({
-        id: 'community.contributors.range.v0ToV01.label',
-        message: 'v0 → v0.1',
-      }),
-      caption: translate({
-        id: 'community.contributors.range.v0ToV01.caption',
-        message: 'Project start',
-      }),
-    },
-    {
-      id: 'all',
-      label: translate({
-        id: 'community.contributors.range.all.label',
-        message: 'All time',
-      }),
-      caption: translate({
-        id: 'community.contributors.range.all.caption',
-        message: 'Repository history',
-      }),
-    },
-  ]
+  const rangeOptions: RangeOption[] = contributorRankRanges.map(id => ({
+    id,
+    label: formatRangeLabel(contributorRankData[id]),
+  }))
 
-  const [selectedRange, setSelectedRange] = useState<ContributorRankRange>('v03ToNow')
+  const [selectedRange, setSelectedRange] = useState<ContributorRankRange>(contributorRankRanges[0])
   const [sortBy, setSortBy] = useState<SortBy>('commits')
   const snapshot = contributorRankData[selectedRange]
   const selectedRangeLabel = rangeOptions.find(option => option.id === selectedRange)?.label ?? snapshot.label
@@ -416,6 +364,31 @@ const ContributorAvatar: React.FC<{
       onError={() => setDidFail(true)}
     />
   )
+}
+
+function formatRangeLabel(snapshot: ContributorRankSnapshot): string {
+  switch (snapshot.kind) {
+    case 'sinceRelease':
+      return translate({
+        id: 'community.contributors.range.sinceRelease.label',
+        message: '{release} → Now',
+      }, { release: snapshot.startRelease ?? '' })
+    case 'betweenReleases':
+      return translate({
+        id: 'community.contributors.range.betweenReleases.label',
+        message: '{start} → {end}',
+      }, { start: snapshot.startRelease ?? '', end: snapshot.endRelease ?? '' })
+    case 'projectStart':
+      return translate({
+        id: 'community.contributors.range.projectStart.label',
+        message: 'v0 → {release}',
+      }, { release: snapshot.endRelease ?? '' })
+    default:
+      return translate({
+        id: 'community.contributors.range.all.label',
+        message: 'All time',
+      })
+  }
 }
 
 function formatRange(startDate: string | null, endDate: string, locale: string): string {

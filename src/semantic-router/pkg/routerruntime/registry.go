@@ -3,8 +3,10 @@ package routerruntime
 import (
 	"crypto/rand"
 	"sync"
+	"sync/atomic"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/clientauth"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
@@ -37,6 +39,7 @@ type MemoryStatus struct {
 type Registry struct {
 	modelPool              *binding.Pool
 	configPublicationMu    sync.Mutex
+	parsedConfig           parsedConfigSlot
 	mu                     sync.RWMutex
 	config                 *config.RouterConfig
 	classificationService  *services.ClassificationService
@@ -52,9 +55,12 @@ type Registry struct {
 	compressionRecovery    contextcompression.RecoveryStore
 	plugins                pluginruntime.Capabilities
 	nativeRouter           systemone.Router
+	responseStoreReady     func() bool
+	responseStoreSeen      atomic.Bool
 	configActivation       ConfigActivation
 	configRejection        *ConfigActivation
 	configSnapshot         *configsnapshot.Snapshot
+	activeClientAuth       func() *clientauth.Policy
 	configLifecycle        *configsnapshot.Manager
 	configAttemptListeners []func(configsnapshot.Attempt)
 	instanceID             string
@@ -74,7 +80,10 @@ type AcquireClassification func() (release func(), ok bool)
 type RouterRuntimeSnapshot struct {
 	Config *config.RouterConfig
 	// ConfigSnapshot is the configuration snapshot Config was compiled into.
-	ConfigSnapshot        *configsnapshot.Snapshot
+	ConfigSnapshot *configsnapshot.Snapshot
+	// ActiveClientAuth reads the serving owner's current policy, which can
+	// advance before this management snapshot is published during a reload.
+	ActiveClientAuth      func() *clientauth.Policy
 	ClassificationService *services.ClassificationService
 	AcquireClassification AcquireClassification
 	MemoryStore           memory.Store
@@ -87,6 +96,9 @@ type RouterRuntimeSnapshot struct {
 	CompressionRecovery   contextcompression.RecoveryStore
 	Plugins               pluginruntime.Capabilities
 	NativeRouter          systemone.Router
+	// ResponseStoreReady reports whether the Responses API store has connected;
+	// nil when the generation serves no Redis-backed store.
+	ResponseStoreReady func() bool
 }
 
 func (r *Registry) ContextCompression() (
@@ -187,18 +199,7 @@ func defaultInitialMemoryStatus(cfg *config.RouterConfig) MemoryStatus {
 }
 
 func isMemoryConfigEnabled(cfg *config.RouterConfig) bool {
-	if cfg == nil {
-		return false
-	}
-	if cfg.Memory.Enabled {
-		return true
-	}
-	for _, decision := range cfg.AllRoutingDecisions() {
-		if memoryConfig := decision.GetMemoryConfig(); memoryConfig != nil && memoryConfig.Enabled {
-			return true
-		}
-	}
-	return false
+	return cfg.UsesMemory()
 }
 
 func (r *Registry) CurrentConfig() *config.RouterConfig {
@@ -517,6 +518,7 @@ func (r *Registry) PublishRouterRuntimeSnapshot(snapshot RouterRuntimeSnapshot) 
 		r.config = snapshot.Config
 	}
 	r.configSnapshot = snapshot.ConfigSnapshot
+	r.activeClientAuth = snapshot.ActiveClientAuth
 	r.classificationService = snapshot.ClassificationService
 	r.acquireGeneration = snapshot.AcquireClassification
 	r.memoryStore = snapshot.MemoryStore
@@ -529,8 +531,29 @@ func (r *Registry) PublishRouterRuntimeSnapshot(snapshot RouterRuntimeSnapshot) 
 	r.compressionRecovery = snapshot.CompressionRecovery
 	r.plugins = snapshot.Plugins
 	r.nativeRouter = snapshot.NativeRouter
+	r.responseStoreReady = snapshot.ResponseStoreReady
 	r.mu.Unlock()
 	r.notifyConfig(snapshot.Config)
+}
+
+// ResponseStoreReady reports whether the Responses API store lets the Router
+// take traffic. A starting Router waits until its store has answered, so a
+// rollout with a wrong address stops. After that it stays ready: a reload opens
+// the store again, and a store that is away then would take every Router out of
+// service at once, while most requests need no store. A generation without such
+// a store is always ready.
+func (r *Registry) ResponseStoreReady() bool {
+	if r == nil || r.responseStoreSeen.Load() {
+		return true
+	}
+	r.mu.RLock()
+	ready := r.responseStoreReady
+	r.mu.RUnlock()
+	if ready != nil && !ready() {
+		return false
+	}
+	r.responseStoreSeen.Store(true)
+	return true
 }
 
 func (r *Registry) RefreshRuntimeConfig(newCfg *config.RouterConfig) {

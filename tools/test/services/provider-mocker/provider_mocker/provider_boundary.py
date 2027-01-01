@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from .provider_contract import ContractViolationError, validate_provider_request
 
 SESSION_HEADER = "x-vsr-test-session-id"
-_OBSERVED_HEADER_PREFIX = "x-vsr-e2e-"
+_OBSERVED_HEADER_PREFIX = "x-e2e-"
 _MAX_REQUEST_STORE_SESSIONS = 32
 
 router = APIRouter()
@@ -125,6 +125,15 @@ async def health() -> dict[str, str]:
 
 @router.get("/v1/models")
 async def models(request: Request) -> dict:
+    listed = request.app.state.settings.listed_models
+    if listed:
+        return {
+            "object": "list",
+            "data": [
+                {"id": model, "object": "model", "owned_by": "provider-mocker"}
+                for model in listed
+            ],
+        }
     return {
         "object": "list",
         "data": [

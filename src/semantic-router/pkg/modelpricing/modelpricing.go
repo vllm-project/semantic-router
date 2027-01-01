@@ -1,13 +1,15 @@
 // Package modelpricing calculates token costs from provider-reported usage.
 package modelpricing
 
+import "time"
+
 const tokensPerMillion = 1_000_000.0
 
 // Rates contains the active per-million-token prices for one model.
 type Rates struct {
 	Currency          string
 	PromptPer1M       float64
-	CachedInputPer1M  float64
+	CachedInputPer1M  *float64
 	CacheWritePer1M   *float64
 	CacheWrite1hPer1M *float64
 	CompletionPer1M   float64
@@ -17,10 +19,20 @@ type Rates struct {
 func (r Rates) IsConfigured() bool {
 	return r.Currency != "" ||
 		r.PromptPer1M != 0 ||
-		r.CachedInputPer1M != 0 ||
+		r.CachedInputPer1M != nil ||
 		r.CacheWritePer1M != nil ||
 		r.CacheWrite1hPer1M != nil ||
 		r.CompletionPer1M != 0
+}
+
+// EffectiveCachedInputPer1M charges a cache read the normal prompt rate when no
+// cached-input rate is configured: without a known discount, the tokens are not
+// free. An explicit zero is.
+func (r Rates) EffectiveCachedInputPer1M() float64 {
+	if r.CachedInputPer1M == nil {
+		return nonNegativeRate(r.PromptPer1M)
+	}
+	return nonNegativeRate(*r.CachedInputPer1M)
 }
 
 // EffectiveCacheWritePer1M preserves legacy accounting by using the normal
@@ -52,6 +64,22 @@ type Usage struct {
 	CacheWrite5mTokens int
 	CacheWrite1hTokens int
 	CompletionTokens   int
+}
+
+// Receipt is one response's provider-reported usage on Model, kept so the next
+// routing decision can price the prompt cache that response left warm.
+type Receipt struct {
+	Model string
+	Usage Usage
+	// CacheReported is false when the backend reported no cache counts, so a
+	// zero cache read means unknown rather than cold.
+	CacheReported bool
+	// CacheReadsOnly is true when the backend reported cache reads but no
+	// cache-write count, as prefix caching does (vLLM, OpenAI-style automatic
+	// caching), and has shown that it caches: the prompt it served is then in
+	// its cache, writes unreported.
+	CacheReadsOnly bool
+	At             time.Time
 }
 
 // Breakdown is the normalized, mutually exclusive token allocation.
@@ -120,7 +148,7 @@ func costsPerMillion(usage Usage, rates Rates) CostComponents {
 
 	return CostComponents{
 		UncachedInput: float64(breakdown.StandardInputTokens) * nonNegativeRate(rates.PromptPer1M),
-		CacheRead:     float64(breakdown.CachedInputTokens) * nonNegativeRate(rates.CachedInputPer1M),
+		CacheRead:     float64(breakdown.CachedInputTokens) * rates.EffectiveCachedInputPer1M(),
 		CacheWrite:    writeCost,
 		Output:        float64(breakdown.CompletionTokens) * nonNegativeRate(rates.CompletionPer1M),
 	}
@@ -136,7 +164,7 @@ func InputCostMultiplier(usage Usage, rates Rates) float64 {
 	}
 
 	promptRate := nonNegativeRate(rates.PromptPer1M)
-	cachedRate := nonNegativeRate(rates.CachedInputPer1M)
+	cachedRate := rates.EffectiveCachedInputPer1M()
 	cacheWriteRate := rates.EffectiveCacheWritePer1M()
 	cacheWrite1hRate := rates.EffectiveCacheWrite1hPer1M()
 	maxInputRate := maxFloat(promptRate, maxFloat(cachedRate, maxFloat(cacheWriteRate, cacheWrite1hRate)))

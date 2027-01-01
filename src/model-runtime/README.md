@@ -71,6 +71,15 @@ what was read; it does not establish prediction accuracy.
 revisions. Every package is verified against its manifest or the pinned file
 digests before load, and code shipped inside packages is never executed.
 
+Vela 3.1-fast's released `render31.py` fingerprint selects described yes/no
+questions: `criteria: {"false": "can wait", "true": "needs immediate action"}`
+renders descriptions on the `no` and `yes` options. Legacy Vela 3.0 packages
+keep bare yes/no questions and reject descriptions. The renderer is hashed,
+not imported; an unknown fingerprint is rejected rather than silently using
+legacy semantics. Router-option schema expansion remains unchanged, matching
+the published package's outer router path. This does not change the default
+model or thresholds, or establish full-checkpoint parity.
+
 ## Plugins
 
 Families, engines and accelerators are entry-point plugins; batching is the
@@ -79,6 +88,32 @@ runtime's own, set by the engine arguments (`--max-num-seqs`,
 `--enable-shared-context`).
 [`examples/third_party_plugin`](https://github.com/vllm-project/semantic-router/tree/main/src/model-runtime/examples/third_party_plugin)
 is a complete out-of-tree family and engine to start from.
+
+## Optional CPU placement for a single NPU worker
+
+On Linux, host threads that submit device work can land on different NUMA
+nodes. To compare a worker's usual placement with a single-node CPU mask,
+run the following from `src/model-runtime` in a job with one visible NPU.
+Set `MODEL` to the local model directory.
+
+```bash
+python tools/npu_numa.py --cores 8 --dry-run
+python tools/npu_numa.py --cores 8 -- vllm-srun serve "$MODEL" --device npu:0
+```
+
+The launcher chooses the lowest numbered NUMA node with enough allowed
+physical cores. It takes one logical CPU per core within the inherited CPU
+mask. Use `--node N` before `--` to select a node explicitly after checking
+the machine's topology. The automatic choice makes no assumption about
+which node is closest to the NPU. Missing topology or insufficient cores
+stop the launch. The dry run prints the selection to stdout. A real launch
+reports it on stderr, applies the mask and replaces itself with the command.
+
+New worker threads inherit this initial affinity. The launcher leaves
+memory policy, device selection and runtime defaults unchanged. CPU masks
+do not reserve cores and libraries may set their own affinity. Compare
+identical inputs with and without the launcher, recording thread counts,
+throughput and tail latency. Some libraries size thread pools at startup.
 
 ## Development and tests
 

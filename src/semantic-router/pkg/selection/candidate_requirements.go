@@ -36,10 +36,15 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 		return CandidateDemand{}
 	}
 	required := llmprotocol.RequiredCapabilities(*request)
-	modelMask := llmprotocol.Capabilities(
-		llmprotocol.CapabilityText, llmprotocol.CapabilityTools,
-		llmprotocol.CapabilityStructuredJSON, llmprotocol.CapabilityStrictJSONSchema,
-	)
+	masked := []llmprotocol.Capability{
+		llmprotocol.CapabilityText, llmprotocol.CapabilityStructuredJSON, llmprotocol.CapabilityStrictJSONSchema,
+	}
+	// A forced hosted image_generation operation is framed as a tool choice,
+	// but it asks the model for an image, not for tool calls.
+	if len(request.Tools) > 0 || request.ToolChoice.Mode != llmprotocol.ToolChoiceImageGeneration {
+		masked = append(masked, llmprotocol.CapabilityTools)
+	}
+	modelMask := llmprotocol.Capabilities(masked...)
 	modelRequired := required.TaskCapabilities()
 	// Model declarations and transport fidelity have different semantics:
 	// parallel tool framing, for example, does not require a separate model tag.
@@ -48,7 +53,7 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 		modelNames = append(modelNames, "structured_json")
 	}
 	if request.ReasoningMode != llmprotocol.ReasoningModeDisabled &&
-		(request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive ||
+		(request.ReasoningMode != "" ||
 			(request.ReasoningEffort != "" && !strings.EqualFold(strings.TrimSpace(request.ReasoningEffort), "none")) || request.ReasoningBudgetTokens != nil) {
 		modelNames = append(modelNames, "reasoning")
 	}
@@ -76,7 +81,7 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 
 // EffectiveCandidateDemand previews deterministic policy without changing ingress.
 func EffectiveCandidateDemand(request *llmprotocol.Request, decision *config.Decision) (CandidateDemand, error) {
-	view, err := EffectiveCandidateRequest(request, decision)
+	view, err := CandidateView(request, decision)
 	if err != nil {
 		return CandidateDemand{}, err
 	}

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import dtypes
-from .errors import PlacementError, UnsupportedDeviceError
+from .errors import PackageError, PlacementError, UnsupportedDeviceError
 from .plugins import registry
 from .plugins.base import Accelerator, DeviceInfo, ModelSpec
+from .registry.artifacts import safetensors_header
 
 DEVICE = re.compile(r"(?P<kind>[a-z][a-z0-9_]*)(?::(?P<index>\d+))?\Z")
 DTYPE_BYTES = {"float32": 4, "bfloat16": 2, "float16": 2}
@@ -27,6 +30,8 @@ class Placement:
     accelerator: Accelerator
     device: DeviceInfo
     estimated_bytes: int
+    # Linear weights stored in BF16 stay in BF16 on a CPU that computes FP32 (``accel.widened_linear``).
+    keeps_stored: bool = False
 
 
 def parse_device(value: str) -> tuple[str, int | None]:
@@ -34,7 +39,7 @@ def parse_device(value: str) -> tuple[str, int | None]:
     match = DEVICE.fullmatch(value.strip().lower())
     names = registry.names("accelerators")
     if not match or (match["kind"] != "auto" and match["kind"] not in names):
-        raise PlacementError(
+        raise UnsupportedDeviceError(
             f"--device must be auto or one of {', '.join(names)}, optionally with :N; got {value!r}"
         )
     index = match["index"]
@@ -62,19 +67,37 @@ def device_kind(device: str) -> str:
     return "cpu"
 
 
+def lands_on_cpu(device: str) -> bool:
+    """Whether ``device_kind`` is the CPU; a wrong device name lands nowhere."""
+    try:
+        return device_kind(device) == "cpu"
+    except UnsupportedDeviceError:
+        return False
+
+
 def check_device(model: str, device: str) -> None:
-    """Refuse a ``--device`` this host has no such device for, before the model is resolved."""
+    """Refuse a ``--device`` this host has no such device for, before the model is resolved.
+
+    A wrong name, or an index the accelerator does not have, is final
+    (``UnsupportedDeviceError``). An accelerator that is not available, or lists
+    no device yet, may still be starting, so it is retried; except CUDA, whose
+    first device count PyTorch keeps until the process exits.
+    """
     kind, index = parse_device(device)
     if kind == "auto":
         return
+    refused = f"no device can serve {model}: {kind}"
+    absent = UnsupportedDeviceError if kind == "cuda" else PlacementError
     accelerator = registry.instantiate("accelerators", kind)
     if not accelerator.available():
-        reason = f"{kind}: not available on this host"
-    elif index is not None and all(d.index != index for d in accelerator.devices()):
-        reason = f"{kind}: no device {index}"
-    else:
+        raise absent(f"{refused}: not available on this host")
+    if index is None:
         return
-    raise PlacementError(f"no device can serve {model}: {reason}")
+    devices = accelerator.devices()
+    if any(d.index == index for d in devices):
+        return
+    error = UnsupportedDeviceError if devices else absent
+    raise error(f"{refused}: no device {index}")
 
 
 def resident_dtype(spec: ModelSpec, accelerator: str) -> str:
@@ -85,24 +108,42 @@ def resident_dtype(spec: ModelSpec, accelerator: str) -> str:
     return policy.gpu_weights or policy.weights
 
 
+def lm_head_parameters(spec: ModelSpec) -> int:
+    """A grafted LM head's parameters (read from its header): held beside the backbone, outside its count."""
+    head = spec.backbone.lm_head
+    if head is None or head.tied or head.weight_file is None:
+        return 0
+    entry = safetensors_header(head.weight_file).get(head.tensor)
+    if not isinstance(entry, dict) or not entry.get("shape"):
+        raise PackageError(f"{head.weight_file.name} has no {head.tensor}")
+    return math.prod(int(size) for size in entry["shape"])
+
+
 def estimate_bytes(
-    spec: ModelSpec, parameters: int, accelerator: str, bf16_parameters: int = 0
+    spec: ModelSpec,
+    parameters: int,
+    accelerator: str,
+    bf16_parameters: int = 0,
+    stored: int = 0,
 ) -> int:
     """The weights in the dtype ``accelerator`` holds them in, plus an activation reserve.
 
     Weights a family holds in BF16 there (``gpu_weights`` / ``cpu_weights``)
     count two bytes each plus ``RESIDENT_HEADROOM``, and so do the
     ``bf16_parameters`` a ``bf16_resident`` family holds in BF16 on a GPU, its
-    BF16-stored Linear weights (docs/records/bf16-resident-device-memory.md);
-    the rest count as FP32. The reserve covers loading and ordinary requests:
-    inputs of tens of thousands of tokens need more, and a forward that runs
-    out of device memory fails only its own requests. A quantized checkpoint
-    counts its files instead.
+    BF16-stored Linear weights (docs/records/bf16-resident-device-memory.md),
+    and the ``stored`` ones a CPU that computes FP32 keeps
+    (``Placement.keeps_stored``); the rest count as FP32. The reserve covers
+    loading and ordinary requests: inputs of tens of thousands of tokens need
+    more, and a forward that runs out of device memory fails only its own
+    requests. A quantized checkpoint counts its files instead.
     """
     width = DTYPE_BYTES.get(resident_dtype(spec, accelerator), FP32_BYTES)
     held = parameters if width < FP32_BYTES else 0
     if width == FP32_BYTES and accelerator != "cpu" and spec.dtype.bf16_resident:
         width, held = DTYPE_BYTES["bfloat16"], min(bf16_parameters, parameters)
+    elif width == FP32_BYTES and stored:
+        width, held = DTYPE_BYTES["bfloat16"], min(stored, parameters)
     weights = held * width
     if spec.backbone.quantized is not None:
         # Quantized weights load as stored; the files bound them (the rest is BF16).
@@ -119,8 +160,15 @@ def place(
     memory_budget_gib: float | None = None,
     bf16_parameters: int = 0,
     dtype: str = "auto",
+    cpu_bf16: bool = True,
+    stored_bf16: Callable[[], int] | None = None,
 ) -> Placement:
-    """A device for ``spec`` at ``dtype`` (``--dtype``), which decides the dtypes its weights are held in."""
+    """A device for ``spec`` at ``dtype`` (``--dtype``), which decides the dtypes its weights are held in.
+
+    ``cpu_bf16`` lets ``auto`` hold BF16 on a CPU class with its own BF16 references (``dtypes.on_host``).
+    ``stored_bf16`` counts the Linear weights a CPU can keep as stored, in BF16. It is asked only where the
+    FP32 weights do not fit the CPU's free memory or the budget, and then they are kept (``keeps_stored``).
+    """
     kind, index = parse_device(device)
     budget = int(memory_budget_gib * GIB) if memory_budget_gib else None
     candidates = auto_order() if kind == "auto" else [kind]
@@ -146,10 +194,16 @@ def place(
             # The dtypes a device holds the weights in follow its torch device, as
             # the runtime resolves --dtype and the engines read the policy.
             gpu = accelerator.torch_device(info).type != "cpu"
-            running = dtypes.apply(spec, dtype, gpu)
+            held = dtypes.on_host(spec, dtype, accelerator, info) if cpu_bf16 else spec
+            running = dtypes.apply(held, dtype, gpu)
             needed = estimate_bytes(
                 running, parameters, name, bf16_parameters if gpu else 0
             )
+            keeps_stored = False
+            room = min(info.free_memory or needed, budget or needed)
+            if name == "cpu" and stored_bf16 is not None and needed > room:
+                kept = estimate_bytes(running, parameters, name, stored=stored_bf16())
+                needed, keeps_stored = min(needed, kept), kept < needed
             if budget is not None and needed > budget:
                 reasons.append(
                     f"{name}: {spec.name} needs about {needed / GIB:.1f} GiB, "
@@ -176,7 +230,10 @@ def place(
                 )
                 continue
             return Placement(
-                accelerator=accelerator, device=info, estimated_bytes=needed
+                accelerator=accelerator,
+                device=info,
+                estimated_bytes=needed,
+                keeps_stored=keeps_stored,
             )
         if not devices:
             reasons.append(

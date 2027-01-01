@@ -113,37 +113,41 @@ kubectl get deployment,service \
   -l app.kubernetes.io/instance=my-router
 ```
 
-Send a direct request with the concrete model name, or add canonical routing
-under `spec.config.routing` to expose automatic or policy-driven behavior.
+Send a direct request with the concrete model name, or add canonical recipes
+under `spec.config.recipes` to expose automatic or policy-driven behavior.
 
 ## Add routing policy
 
-`spec.config.routing` accepts the canonical routing object. The example below
-adds a catch-all decision over the discovered model:
+`spec.config.recipes` accepts canonical recipes; the fields of the recipe named
+`default` replace the Operator's default recipe's. `spec.config.entrypoints`
+and `spec.config.plugins` accept canonical `entrypoints` and `global.plugins`,
+and `spec.config.models` states the facts of a discovered model by name. The
+example below adds a catch-all decision over the discovered model:
 
 ```yaml
 spec:
   config:
-    routing:
-      strategy: priority
-      modelCards:
-        - name: local/model
-          modality: text
-          capabilities: [chat]
-      decisions:
-        - name: default-route
-          description: Route unmatched requests to the discovered local model.
-          priority: 1
-          rules:
-            operator: AND
-            conditions: []
-          modelRefs:
-            - model: local/model
+    models:
+      - name: local/model
+        capabilities: [chat]
+    recipes:
+      - name: default
+        strategy: priority
+        decisions:
+          - name: default-route
+            description: Route unmatched requests to the discovered local model.
+            priority: 1
+            rules:
+              operator: AND
+              conditions: []
+            modelRefs:
+              - model: local/model
 ```
 
+`spec.config.routing` is removed; a resource that sets it is refused.
+
 The remaining `spec.config` fields are Operator adapters for shared Router
-settings such as response cache, classifiers, tools, observability, and
-reasoning families. They are translated into canonical `global` and provider
+settings such as the response cache, reasoning effort, API and observability. They are translated into canonical `global` and provider
 sections. Consult the CRD reference rather than copying fields from a local
 `config.yaml` into arbitrary CR paths.
 
@@ -306,6 +310,11 @@ spec:
 Omit the hostname to let OpenShift allocate one, or provide a hostname covered
 by your DNS and certificate configuration.
 
+In standalone mode the Route sends clients to the Router's inference listener,
+Service port 8801 (`http-8801`), and so does a `spec.ingress` path without
+`servicePort`. With `spec.gateway.existingRef` the Router serves no HTTP
+inference port, so send clients through that Gateway.
+
 ## Secrets
 
 Use Kubernetes Secrets for provider, registry, and model-download credentials.
@@ -325,6 +334,58 @@ spec:
 Apply least-privilege RBAC and restrict who can read the generated ConfigMaps,
 Secrets, logs, and custom resources. See
 [Security Hardening](../security-hardening).
+
+## Model download without direct hub access
+
+The Router downloads its models inside the Router pod at startup and reads the
+endpoint from `HF_ENDPOINT`. A cluster that cannot reach the model hub directly
+must point that endpoint at an approved mirror.
+
+A chart release sets it from one value, which renders the single `HF_ENDPOINT`
+entry on the Router pod. The value is empty by default: the Router then keeps
+its own `https://huggingface.co` default and the chart renders no variable, so
+an existing release that sets `HF_ENDPOINT` through `env` or `extraEnv` keeps
+working:
+
+```yaml
+modelDownload:
+  hfEndpoint: https://your-approved-hugging-face-mirror.example
+```
+
+For an existing release, edit its complete override values file (the same file
+used to manage the release), keeping settings such as the image registry and
+gateway. Remove any legacy `HF_ENDPOINT` entry from `env` and `extraEnv` before
+adding the value above. If the original overrides are unavailable, retrieve
+the current user-supplied values with `helm get values my-router -n <namespace> -o yaml`
+and keep them in a private local file. Use the complete, migrated file for the
+upgrade, not just a new `--set` or `--reuse-values`:
+
+```bash
+helm upgrade --install my-router deploy/helm/semantic-router \
+  --namespace vllm-semantic-router-system \
+  -f router-values.yaml
+```
+
+Use the release's actual namespace and render the chart with the same values
+file before upgrading. Once `modelDownload.hfEndpoint` is set, do not also add
+`HF_ENDPOINT` to `env` or `extraEnv`: the chart rejects the release so a pod
+never carries two entries for the same name. When using `vllm-sr serve --target
+kubernetes`, a nonempty value in the Helm profile takes precedence over an
+automatically inherited host `HF_ENDPOINT`.
+
+An Operator-managed Router takes the same setting through the custom resource,
+where `spec.env` is the Router container environment and no chart value applies:
+
+```yaml
+spec:
+  env:
+    - name: HF_ENDPOINT
+      value: https://your-approved-hugging-face-mirror.example
+```
+
+Without a reachable endpoint the model step fails at startup
+(`ensure models are downloaded: failed to download 1 out of 1 models`) and the
+release stays `not ready`.
 
 ## Verify the deployment
 

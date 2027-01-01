@@ -31,6 +31,7 @@ func TestInputModalitySignalMatchesPresentModalities(t *testing.T) {
 		config.InputModalityRule{Name: "image_input", Modality: config.InputModalityImage},
 		config.InputModalityRule{Name: "audio_input", Modality: config.InputModalityAudio},
 		config.InputModalityRule{Name: "video_input", Modality: config.InputModalityVideo},
+		config.InputModalityRule{Name: "file_input", Modality: config.InputModalityFile},
 	)
 	results := newInputModalityTestResults()
 
@@ -40,12 +41,14 @@ func TestInputModalitySignalMatchesPresentModalities(t *testing.T) {
 		RequestFacts{InputModality: InputModalityFacts{
 			TextContentCount:  1,
 			ImageContentCount: 2,
+			FileContentCount:  1,
 		}},
 		map[string]bool{
 			"input_modality:text_input":  true,
 			"input_modality:image_input": true,
 			"input_modality:audio_input": true,
 			"input_modality:video_input": true,
+			"input_modality:file_input":  true,
 		},
 	)
 
@@ -53,8 +56,8 @@ func TestInputModalitySignalMatchesPresentModalities(t *testing.T) {
 	for _, name := range results.MatchedInputModalityRules {
 		matched[name] = true
 	}
-	if !matched["text_input"] || !matched["image_input"] {
-		t.Fatalf("matched input-modality rules = %v, want text_input and image_input", results.MatchedInputModalityRules)
+	if !matched["text_input"] || !matched["image_input"] || !matched["file_input"] {
+		t.Fatalf("matched input-modality rules = %v, want text_input, image_input and file_input", results.MatchedInputModalityRules)
 	}
 	if matched["audio_input"] || matched["video_input"] {
 		t.Fatalf("matched input-modality rules = %v, absent modalities must not match", results.MatchedInputModalityRules)
@@ -130,7 +133,7 @@ func TestInputModalityDecisionKeepsStructuralEvidenceUnscored(t *testing.T) {
 		{name: "presence"}, {name: "count", predicate: &config.NumericPredicate{GTE: &minimum}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			engine := decision.NewDecisionEngine(nil, nil, nil, []config.Decision{{Name: "image_route", Rules: config.RuleNode{Type: "input_modality", Name: "image_input", Predicate: test.predicate}}}, config.RoutingStrategyPriority)
+			engine := decision.NewDecisionEngine([]config.Decision{{Name: "image_route", Rules: config.RuleNode{Type: "input_modality", Name: "image_input", Predicate: test.predicate}}}, config.RoutingStrategyPriority)
 			out, err := engine.EvaluateDecisionsWithSignals(&decision.SignalMatches{InputModalityRules: results.MatchedInputModalityRules, SignalConfidences: results.SignalConfidences, SignalValues: results.SignalValues})
 			if err != nil {
 				t.Fatal(err)

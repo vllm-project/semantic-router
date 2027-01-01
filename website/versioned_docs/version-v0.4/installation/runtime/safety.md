@@ -83,7 +83,7 @@ advice, and misinformation.
 The Vela reference configuration uses Hazard's published per-category thresholds
 and window policy through an artifact-bound `operating_point`. Copy that binding
 from the [Vela configuration](../../tutorials/global/vela-models.md#configuration)
-or [AMD recipe](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/config.yaml).
+or [AMD recipe](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/config.yaml).
 Select the categories your policy needs; keep the artifact's operating settings
 together when changing engines or models.
 

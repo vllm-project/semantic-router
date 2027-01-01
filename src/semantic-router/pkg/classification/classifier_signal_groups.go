@@ -1,6 +1,10 @@
 package classification
 
-import "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+import (
+	"slices"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+)
 
 func (c *Classifier) applySignalGroups(results *SignalResults) *SignalResults {
 	if results == nil || len(c.Config.Projections.Partitions) == 0 {
@@ -10,12 +14,6 @@ func (c *Classifier) applySignalGroups(results *SignalResults) *SignalResults {
 	results.MatchedDomainRules = c.applySignalGroupsForType(
 		config.SignalTypeDomain,
 		results.MatchedDomainRules,
-		results.SignalConfidences,
-		results,
-	)
-	results.MatchedEmbeddingRules = c.applySignalGroupsForType(
-		config.SignalTypeEmbedding,
-		results.MatchedEmbeddingRules,
 		results.SignalConfidences,
 		results,
 	)
@@ -32,7 +30,7 @@ func (c *Classifier) applySignalGroupsForType(
 	result := matched
 	for _, group := range c.Config.Projections.Partitions {
 		members := c.signalGroupMembersForType(group, signalType)
-		if len(members) <= 1 {
+		if len(members) <= 1 || slices.ContainsFunc(members, func(member string) bool { return signalRuleUsed(results.leftOut, signalType, member) }) {
 			continue
 		}
 		result = applySignalGroupToMatches(signalType, group, members, result, confidences, results)
@@ -48,10 +46,6 @@ func (c *Classifier) signalGroupMembersForType(group config.ProjectionPartition,
 	case config.SignalTypeDomain:
 		for _, category := range c.Config.Categories {
 			exists[category.Name] = struct{}{}
-		}
-	case config.SignalTypeEmbedding:
-		for _, rule := range c.Config.EmbeddingRules {
-			exists[rule.Name] = struct{}{}
 		}
 	default:
 		return nil

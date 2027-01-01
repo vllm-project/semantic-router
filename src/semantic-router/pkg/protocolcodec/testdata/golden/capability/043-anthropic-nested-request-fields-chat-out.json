@@ -79,7 +79,7 @@
         "status": "error",
         "error": {
           "category": "unsupported_feature",
-          "code": "unsupported_content"
+          "code": "unsupported_capability"
         }
       }
     },
@@ -145,6 +145,32 @@
           {
             "field": "messages[].output_config.effort",
             "action": "dropped"
+          }
+        ]
+      }
+    },
+    {
+      "name": "message_clear_at",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_completion_tokens": 32,
+          "messages": [
+            {
+              "content": "first turn",
+              "role": "user"
+            },
+            {
+              "content": "Be brief.",
+              "role": "system"
+            }
+          ],
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "messages[].clear_at",
+            "action": "approximated"
           }
         ]
       }

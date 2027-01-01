@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/match"
 )
 
 func TestHybridRetrievalLatencyKeepsWinnerDuration(t *testing.T) {
@@ -27,17 +28,12 @@ func TestHybridRetrievalLatencyKeepsWinnerDuration(t *testing.T) {
 }
 
 func TestMeasureParallelRAGLookupUsesEndToEndDuration(t *testing.T) {
-	ctx := &RequestContext{
-		RAGSimilarityScore:  0.9,
-		RAGRetrievalLatency: 0.001, // A backend's partial HTTP timing.
-	}
-
-	result := measureParallelRAGLookup(ctx, func() (string, error) {
+	result := measureParallelRAGLookup(func() ([]match.Scored, error) {
 		time.Sleep(20 * time.Millisecond)
-		return "fallback context", nil
+		return scoredDocuments([]string{"fallback context"}, []float64{0.9}), nil
 	})
 
-	if result.context != "fallback context" || result.score != 0.9 {
+	if recalledTexts(result.documents) != "fallback context" || result.documents[0].Similarity != 0.9 {
 		t.Fatalf("unexpected result: %#v", result)
 	}
 	if result.latency < 15*time.Millisecond.Seconds() {
@@ -62,7 +58,8 @@ func TestRetrieveParallelRecordsSelectedChildEndToEndLatency(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ragConfig := &config.RAGPluginConfig{
+	ragConfig := &config.ContextSource{
+		Type:    config.ContextSourceRAG,
 		Backend: "hybrid",
 		BackendConfig: config.MustStructuredPayload(&config.HybridRAGConfig{
 			Primary:  "external_api",
@@ -83,12 +80,12 @@ func TestRetrieveParallelRecordsSelectedChildEndToEndLatency(t *testing.T) {
 	ctx := &RequestContext{UserContent: "where is the fallback?"}
 
 	started := time.Now()
-	got, err := (&OpenAIRouter{}).retrieveFromHybrid(context.Background(), ctx, ragConfig)
+	documents, err := (&OpenAIRouter{}).recallFromHybrid(context.Background(), ctx, ragConfig, ctx.UserContent, config.MatchRecall{TopK: 5})
 	wrapperElapsed := time.Since(started)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "fallback context" {
+	if got := recalledTexts(documents); got != "fallback context" {
 		t.Fatalf("context = %q", got)
 	}
 	if ctx.RAGRetrievalLatency <= 0 {
@@ -100,7 +97,8 @@ func TestRetrieveParallelRecordsSelectedChildEndToEndLatency(t *testing.T) {
 }
 
 func TestSequentialHybridKeepsWrapperLatency(t *testing.T) {
-	sequential := &config.RAGPluginConfig{
+	sequential := &config.ContextSource{
+		Type:    config.ContextSourceRAG,
 		Backend: "hybrid",
 		BackendConfig: config.MustStructuredPayload(&config.HybridRAGConfig{
 			Primary:  "milvus",
@@ -111,7 +109,8 @@ func TestSequentialHybridKeepsWrapperLatency(t *testing.T) {
 		t.Fatalf("sequential config latency = %v", got)
 	}
 
-	parallel := &config.RAGPluginConfig{
+	parallel := &config.ContextSource{
+		Type:    config.ContextSourceRAG,
 		Backend: "hybrid",
 		BackendConfig: config.MustStructuredPayload(&config.HybridRAGConfig{
 			Primary:  "milvus",
@@ -127,12 +126,12 @@ func TestSequentialHybridKeepsWrapperLatency(t *testing.T) {
 func TestSelectParallelRAG_PrimaryDoesNotWaitForFallback(t *testing.T) {
 	primary := make(chan parallelRAGResult, 1)
 	fallback := make(chan parallelRAGResult, 1)
-	primary <- parallelRAGResult{context: "primary", score: 0.9}
+	primary <- parallelRAGResult{documents: scoredDocuments([]string{"primary"}, []float64{0.9})}
 	started := time.Now()
 	lateSend := make(chan struct{})
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		fallback <- parallelRAGResult{context: "fallback"}
+		fallback <- parallelRAGResult{documents: scoredDocuments([]string{"fallback"}, nil)}
 		close(lateSend)
 	}()
 
@@ -140,7 +139,7 @@ func TestSelectParallelRAG_PrimaryDoesNotWaitForFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.context != "primary" || got.score != 0.9 {
+	if recalledTexts(got.documents) != "primary" || got.documents[0].Similarity != 0.9 {
 		t.Fatalf("got %#v", got)
 	}
 	if time.Since(started) > 100*time.Millisecond {
@@ -157,13 +156,13 @@ func TestSelectParallelRAG_FallbackUsedWhenPrimaryFails(t *testing.T) {
 	primary := make(chan parallelRAGResult, 1)
 	fallback := make(chan parallelRAGResult, 1)
 	primary <- parallelRAGResult{err: errors.New("primary down")}
-	fallback <- parallelRAGResult{context: "fallback", score: 0.4}
+	fallback <- parallelRAGResult{documents: scoredDocuments([]string{"fallback"}, []float64{0.4})}
 
 	got, err := selectParallelRAG(primary, true, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.context != "fallback" || got.score != 0.4 {
+	if recalledTexts(got.documents) != "fallback" || got.documents[0].Similarity != 0.4 {
 		t.Fatalf("got %#v", got)
 	}
 }
@@ -172,13 +171,13 @@ func TestSelectParallelRAG_EmptyPrimaryUsesFallback(t *testing.T) {
 	primary := make(chan parallelRAGResult, 1)
 	fallback := make(chan parallelRAGResult, 1)
 	primary <- parallelRAGResult{}
-	fallback <- parallelRAGResult{context: "fallback"}
+	fallback <- parallelRAGResult{documents: scoredDocuments([]string{"fallback"}, nil)}
 
 	got, err := selectParallelRAG(primary, true, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.context != "fallback" {
+	if recalledTexts(got.documents) != "fallback" {
 		t.Fatalf("got %#v", got)
 	}
 }
@@ -186,17 +185,17 @@ func TestSelectParallelRAG_EmptyPrimaryUsesFallback(t *testing.T) {
 func TestSelectParallelRAG_PrimaryWinsWhenFallbackFinishesFirst(t *testing.T) {
 	primary := make(chan parallelRAGResult, 1)
 	fallback := make(chan parallelRAGResult, 1)
-	fallback <- parallelRAGResult{context: "fallback"}
+	fallback <- parallelRAGResult{documents: scoredDocuments([]string{"fallback"}, nil)}
 	go func() {
 		time.Sleep(40 * time.Millisecond)
-		primary <- parallelRAGResult{context: "primary"}
+		primary <- parallelRAGResult{documents: scoredDocuments([]string{"primary"}, nil)}
 	}()
 
 	got, err := selectParallelRAG(primary, true, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.context != "primary" {
+	if recalledTexts(got.documents) != "primary" {
 		t.Fatalf("got %#v", got)
 	}
 }
@@ -213,4 +212,99 @@ func TestSelectParallelRAG_BothFailuresKeepWrappedCauses(t *testing.T) {
 	if !errors.Is(err, primaryCause) || !errors.Is(err, fallbackCause) {
 		t.Fatalf("causes were not wrapped: %v", err)
 	}
+}
+
+type delayedRAGEmbedder struct {
+	plainRAGEmbedder
+	delay time.Duration
+}
+
+func (e *delayedRAGEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
+	if e.delay > 0 {
+		timer := time.NewTimer(e.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return e.plainRAGEmbedder.Embed(ctx, text)
+}
+
+func TestRecallParallelPrimaryFastNoDataRace(t *testing.T) {
+	fallbackStarted := make(chan struct{}, 1)
+	releaseFallback := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case fallbackStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-releaseFallback:
+		case <-req.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(releaseFallback)
+
+	embedder := &delayedRAGEmbedder{delay: 5 * time.Millisecond}
+	router, storeID := ragVectorStoreFixture(t, embedder)
+	ragConfig := &config.ContextSource{
+		Type:    config.ContextSourceRAG,
+		Backend: "hybrid",
+		BackendConfig: config.MustStructuredPayload(&config.HybridRAGConfig{
+			Primary:  "vectorstore",
+			Fallback: "external_api",
+			Strategy: "parallel",
+			PrimaryConfig: config.MustStructuredPayload(&config.VectorStoreRAGConfig{
+				VectorStoreID: storeID,
+			}),
+			FallbackConfig: config.MustStructuredPayload(&config.ExternalAPIRAGConfig{
+				Endpoint:        server.URL + "/fallback",
+				RequestFormat:   "custom",
+				RequestTemplate: `{"query":"{{.Query}}"}`,
+			}),
+		}),
+	}
+
+	t.Run("parallel_primary_fast", func(t *testing.T) {
+		// Use an in-memory vectorstore primary and an external_api fallback blocked
+		// on request cancellation so the two goroutines share no HTTP/logger locks
+		// that could introduce an accidental happens-before edge under -race.
+		overlapObserved := false
+		for attempt := 0; attempt < 5 && !overlapObserved; attempt++ {
+			embedder.delay = time.Duration(5<<attempt) * time.Millisecond
+			ctx := &RequestContext{UserContent: "fast primary query"}
+			documents, err := router.recallFromHybrid(context.Background(), ctx, ragConfig, ctx.UserContent, config.MatchRecall{TopK: 5})
+			if err != nil {
+				t.Fatalf("attempt %d: unexpected error: %v", attempt, err)
+			}
+			if got := recalledTexts(documents); got == "" {
+				t.Fatalf("attempt %d: expected non-empty primary documents", attempt)
+			}
+			if ctx.RAGRetrievalLatency <= 0 {
+				t.Fatalf("attempt %d: RAGRetrievalLatency = %v, want > 0", attempt, ctx.RAGRetrievalLatency)
+			}
+			select {
+			case <-fallbackStarted:
+				overlapObserved = true
+			default:
+			}
+		}
+		if !overlapObserved {
+			t.Fatal("fallback backend never overlapped with primary retrieval")
+		}
+	})
+
+	t.Run("nil_context", func(t *testing.T) {
+		embedder.delay = 0
+		documents, err := router.recallFromHybrid(context.Background(), nil, ragConfig, "nil ctx query", config.MatchRecall{TopK: 5})
+		if err != nil {
+			t.Fatalf("nil ctx: unexpected error: %v", err)
+		}
+		if got := recalledTexts(documents); got == "" {
+			t.Fatal("nil ctx: expected non-empty primary documents")
+		}
+	})
 }

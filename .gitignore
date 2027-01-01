@@ -39,6 +39,7 @@ bench/router_flow/scorecards/
 
 # Dependency directories
 vendor/
+deploy/helm/semantic-router/charts/*.tgz
 
 # Environment variables
 .env
@@ -174,12 +175,18 @@ FactCHD_dataset/
 *.safetensors
 
 .vllm-sr/
+.rsi/
 .vllm-sr-evaluation-staging/
+# sr-bench runtime data that `vllm-sr serve` writes under the config or state directory (holds a service token)
+.sr-bench/
 .codex-go-cache/
 .copilot-tmp/
 
 # Build-only mirror staged from config/recipes/built-in for Python packages.
 src/vllm-sr/cli/model_assets/*/
+src/vllm-sr/cli/harness_assets/harnesses.json
+src/vllm-sr/cli/recipe_assets/recipes/
+src/vllm-sr/cli/recipe_assets/config/
 
 # Dashboard Grafana configuration
 grafana/

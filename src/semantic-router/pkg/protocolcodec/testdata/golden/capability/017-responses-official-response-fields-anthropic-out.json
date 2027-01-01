@@ -12,7 +12,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -38,17 +38,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "access_programs",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -63,7 +53,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -89,17 +79,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "background",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -114,7 +94,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -140,17 +120,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "billing",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -165,7 +135,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -191,17 +161,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "completed_at",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -216,7 +176,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -242,17 +202,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "conversation",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -267,7 +217,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -293,17 +243,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "conversation_id",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -318,7 +258,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -344,13 +284,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -365,7 +299,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -391,13 +325,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -407,13 +335,7 @@
         "error": {
           "category": "upstream_unavailable",
           "code": "invalid_error_response"
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -428,7 +350,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -454,17 +376,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "frequency_penalty",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -479,7 +391,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_2",
+          "id": "msg_5aaab330b3dd4348ee387081",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -505,13 +417,48 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
+        }
+      }
+    },
+    {
+      "name": "image",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "container": null,
+          "content": [
+            {
+              "text": "done",
+              "type": "text"
+            }
+          ],
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
+          "model": "routed-model",
+          "role": "assistant",
+          "stop_details": null,
+          "stop_reason": "end_turn",
+          "stop_sequence": null,
+          "type": "message",
+          "usage": {
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "inference_geo": "global",
+            "input_tokens": 2,
+            "output_tokens": 1,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_fetch_requests": 0,
+              "web_search_requests": 0
+            },
+            "service_tier": "standard"
           }
-        ]
+        }
       }
     },
     {
@@ -526,7 +473,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -552,13 +499,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -573,7 +514,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -599,13 +540,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -620,7 +555,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -646,17 +581,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "instructions",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -671,7 +596,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -697,13 +622,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -718,7 +637,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -744,17 +663,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "max_output_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -769,7 +678,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -795,17 +704,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "max_tool_calls",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -820,7 +719,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -846,17 +745,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "metadata",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -871,7 +760,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -897,13 +786,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -918,7 +801,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -949,10 +832,6 @@
           {
             "field": "moderation",
             "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
           }
         ]
       }
@@ -969,7 +848,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -995,13 +874,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1016,7 +889,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1042,13 +915,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1063,7 +930,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1089,13 +956,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1110,7 +971,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1136,17 +997,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output_text",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1161,7 +1012,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1187,17 +1038,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "parallel_tool_calls",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1212,7 +1053,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1238,17 +1079,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "previous_response_id",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1263,7 +1094,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1289,17 +1120,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "presence_penalty",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1314,7 +1135,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1340,17 +1161,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1365,7 +1176,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1391,17 +1202,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_key",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1416,7 +1217,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1442,17 +1243,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_options",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1467,7 +1258,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1493,17 +1284,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "prompt_cache_retention",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1518,7 +1299,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1544,17 +1325,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "reasoning",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1569,7 +1340,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1595,17 +1366,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "safety_identifier",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1620,7 +1381,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1646,17 +1407,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "service_tier",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1671,7 +1422,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1697,13 +1448,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1718,7 +1463,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1744,17 +1489,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "store",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1769,7 +1504,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1795,17 +1530,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "temperature",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1820,7 +1545,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1846,17 +1571,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "text",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1871,7 +1586,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1897,17 +1612,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tool_choice",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1922,7 +1627,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1948,17 +1653,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tool_usage",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -1973,7 +1668,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -1999,17 +1694,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "tools",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2024,7 +1709,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -2050,17 +1735,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "top_logprobs",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2075,7 +1750,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -2101,17 +1776,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "top_p",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2126,7 +1791,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -2152,17 +1817,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "truncation",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2177,7 +1832,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -2203,37 +1858,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "usage.input_tokens_details.cached_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.input_tokens_details.input_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.output_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.tool_output_tokens",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.output_tokens_details.tool_output_tokens_per_turn",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.cache_creation",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     },
     {
@@ -2248,7 +1873,7 @@
               "type": "text"
             }
           ],
-          "id": "resp_1",
+          "id": "msg_7a8babb8a11671dfe03c4a5e",
           "model": "routed-model",
           "role": "assistant",
           "stop_details": null,
@@ -2274,17 +1899,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "user",
-            "action": "dropped"
-          },
-          {
-            "field": "output.status",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

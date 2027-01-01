@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelpricing"
 )
 
 // AgenticPhase describes where the request sits in a tool-using conversation.
@@ -20,11 +21,14 @@ const (
 // It is derived at request time by extproc and intentionally contains facts,
 // not policy decisions.
 type AgenticSessionContext struct {
-	ID                 string
-	UserID             string
-	TurnIndex          int
-	PreviousCandidate  *config.ModelRef
-	PreviousModel      string
+	ID                string
+	UserID            string
+	TurnIndex         int
+	PreviousCandidate *config.ModelRef
+	PreviousModel     string
+	// PreviousListed reports whether the request's decision lists the previous
+	// candidate, whether or not it can serve this request.
+	PreviousListed     bool
 	PreviousResponseID string
 
 	MemoryPresent               bool
@@ -55,6 +59,13 @@ type AgenticSessionContext struct {
 
 	CacheWarmth   float64
 	CacheWarmthOK bool
+
+	// CacheReceipt is the session's last response usage and CacheReceiptAge
+	// how long ago it arrived; ModelRates are the candidates' configured
+	// prices. Together they price the cache a switch would throw away.
+	CacheReceipt    *modelpricing.Receipt
+	CacheReceiptAge time.Duration
+	ModelRates      map[string]modelpricing.Rates
 
 	Phase          AgenticPhase
 	ActiveToolLoop bool

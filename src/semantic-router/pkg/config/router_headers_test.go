@@ -8,7 +8,7 @@ import (
 
 func routerHeadersConfig(block string) []byte {
 	return []byte(`
-version: v0.3
+version: v0.5
 listeners:
   - name: http
     address: 0.0.0.0
@@ -21,20 +21,31 @@ providers:
       backend_refs:
         - endpoint: 127.0.0.1:8000
           provider: vllm
-routing:
-  modelCards:
-    - name: cheap
-  decisions:
-    - name: route
-      priority: 1
-      rules:
-        operator: AND
-        conditions: []
-      modelRefs:
-        - model: cheap
+recipes:
+  - name: default
+    decisions:
+      - name: route
+        priority: 1
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: cheap
 global:
   router:
 ` + block)
+}
+
+func TestSessionIDHeaderNamesPreserveDefaultPriorityAndOverrides(t *testing.T) {
+	defaults := []string{"x-vsr-session-id", "x-session-id", "x-claude-code-session-id", "x-litellm-session-id"}
+	if got := (RouterHeadersConfig{}).SessionIDHeaderNames(); !reflect.DeepEqual(got, defaults) {
+		t.Fatalf("default session headers = %v, want %v", got, defaults)
+	}
+	override := RouterHeadersConfig{SessionIDHeaders: []string{"x-tenant-thread"}}
+	want := []string{"x-vsr-session-id", "x-tenant-thread"}
+	if got := override.SessionIDHeaderNames(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("configured session headers = %v, want %v", got, want)
+	}
 }
 
 func TestDebugHeadersAreOffByDefault(t *testing.T) {

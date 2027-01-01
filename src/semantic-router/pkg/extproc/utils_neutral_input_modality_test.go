@@ -136,6 +136,58 @@ func TestExtractSemanticRequestSignalsCountsAnthropicInputModalities(t *testing.
 	})
 }
 
+// A document attachment counts as file input on every protocol that carries
+// one, whether it arrives inline or as a short file reference.
+func TestExtractSemanticRequestSignalsCountsFileInputAcrossProtocols(t *testing.T) {
+	tests := []struct {
+		name   string
+		format llmprotocol.WireFormat
+		body   string
+	}{
+		{
+			name:   "chat completions inline file",
+			format: llmprotocol.OpenAIChatV1,
+			body: `{"model":"m","messages":[{"role":"user","content":[
+				{"type":"text","text":"Hi!"},
+				{"type":"file","file":{"filename":"question.txt","file_data":"data:text/plain;base64,MisyPT8="}}
+			]}]}`,
+		},
+		{
+			name:   "chat completions file id",
+			format: llmprotocol.OpenAIChatV1,
+			body: `{"model":"m","messages":[{"role":"user","content":[
+				{"type":"text","text":"Hi!"},
+				{"type":"file","file":{"file_id":"file_1"}}
+			]}]}`,
+		},
+		{
+			name:   "responses file id",
+			format: llmprotocol.OpenAIResponsesV1,
+			body: `{"model":"m","input":[{"type":"message","role":"user","content":[
+				{"type":"input_text","text":"Hi!"},
+				{"type":"input_file","file_id":"file_1"}
+			]}]}`,
+		},
+		{
+			name:   "anthropic document",
+			format: llmprotocol.AnthropicMessagesV1,
+			body: `{"model":"m","max_tokens":32,"messages":[{"role":"user","content":[
+				{"type":"text","text":"Hi!"},
+				{"type":"document","source":{"type":"file","file_id":"file_1"}}
+			]}]}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := extractSemanticRequestSignals(decodeSignalRequest(t, test.format, test.body))
+			assertInputModalityFacts(t, snapshot.InputModality, classification.InputModalityFacts{
+				TextContentCount: 1, FileContentCount: 1,
+			})
+		})
+	}
+}
+
 // No ingress codec decodes a video part today, but the walker must already
 // recognize the neutral video kind so a future codec lights the fact up.
 func TestExtractSemanticRequestSignalsCountsNeutralVideoContent(t *testing.T) {
@@ -148,7 +200,7 @@ func TestExtractSemanticRequestSignalsCountsNeutralVideoContent(t *testing.T) {
 }
 
 // Input-modality facts are scoped to user turns: media carried by other roles
-// contributes to the request-wide image count but not to the family's facts.
+// is not input the request asks the model to consume.
 func TestExtractSemanticRequestSignalsScopesInputModalitiesToUserMessages(t *testing.T) {
 	request := &llmprotocol.Request{Messages: []llmprotocol.Message{
 		{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{
@@ -159,9 +211,6 @@ func TestExtractSemanticRequestSignalsScopesInputModalitiesToUserMessages(t *tes
 	}}
 	snapshot := extractSemanticRequestSignals(request)
 	assertInputModalityFacts(t, snapshot.InputModality, classification.InputModalityFacts{TextContentCount: 1})
-	if snapshot.ImageContentCount != 1 {
-		t.Fatalf("ImageContentCount = %d, want 1", snapshot.ImageContentCount)
-	}
 }
 
 // Whitespace-only text is not text input; the classify walk applies the same

@@ -100,7 +100,7 @@ func TestBuildReplayUsageCostIncludesCacheWrites(t *testing.T) {
 						Pricing: config.ModelPricing{
 							Currency:         "USD",
 							PromptPer1M:      1,
-							CachedInputPer1M: 0.1,
+							CachedInputPer1M: extprocFloat64Ptr(0.1),
 							CacheWritePer1M:  &selectedWriteRate,
 							CompletionPer1M:  6,
 						},
@@ -109,7 +109,7 @@ func TestBuildReplayUsageCostIncludesCacheWrites(t *testing.T) {
 						Pricing: config.ModelPricing{
 							Currency:         "USD",
 							PromptPer1M:      5,
-							CachedInputPer1M: 0.5,
+							CachedInputPer1M: extprocFloat64Ptr(0.5),
 							CacheWritePer1M:  &baselineWriteRate,
 							CompletionPer1M:  30,
 						},
@@ -421,10 +421,10 @@ func TestBuildReplayUsageCostIncludesRecipeGenerationTargets(t *testing.T) {
 			baseline: "selected", cost: 0.001,
 		},
 		{
-			name: "auxiliary selector and unassigned default are excluded",
+			name: "decision-model selector and unassigned default are excluded",
 			decision: config.Decision{
 				ModelRefs: []config.ModelRef{{Model: "selected"}},
-				Algorithm: &config.AlgorithmConfig{Type: "prompt", Prompt: &config.PromptSelectionConfig{Model: "auxiliary"}},
+				Algorithm: &config.AlgorithmConfig{Type: "systemone", SystemOne: &config.SystemOneSelectionConfig{Instructions: "Choose."}},
 			},
 			baseline: "selected", cost: 0.001,
 		},

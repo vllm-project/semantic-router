@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"k8s.io/client-go/kubernetes"
@@ -16,7 +15,7 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-responses-input-compat", pkgtestcases.TestCase{
-		Description: "Chat and Copilot tool turns reach Responses without invented IDs, echoed status, input_text assistant history, or zero-penalty rejection",
+		Description: "Chat and Copilot tool turns reach Responses without item IDs, echoed status, input_text assistant history, or zero-penalty rejection, and a nonzero penalty is left out with a dropped warning",
 		Tags:        []string{"protocol-codec", "response-api", "agents", "tools"},
 		Fn:          testProtocolCodecResponsesInputCompat,
 	})
@@ -104,8 +103,10 @@ func testProtocolCodecResponsesInputCompat(ctx context.Context, client *kubernet
 			if _, found := item["status"]; found {
 				return fmt.Errorf("%s input[%d] forwarded historical status: %s", check.name, index, truncateString(string(raw), 500))
 			}
-			if _, found := item["id"]; found && (!check.wantCall || index != 0) {
-				return fmt.Errorf("%s input[%d] invented an item ID: %s", check.name, index, truncateString(string(raw), 500))
+			// The Router gives a Chat request no item IDs, and leaves out the
+			// model's when a Responses request isn't stored.
+			if _, found := item["id"]; found {
+				return fmt.Errorf("%s input[%d] has an item ID: %s", check.name, index, truncateString(string(raw), 500))
 			}
 			if check.wantText != nil {
 				var content []struct {
@@ -118,8 +119,7 @@ func testProtocolCodecResponsesInputCompat(ctx context.Context, client *kubernet
 				}
 			}
 		}
-		if check.wantCall && (string(observation.Body.Input[0]["id"]) != `"fc_1"` ||
-			string(observation.Body.Input[0]["call_id"]) != `"call_1"` ||
+		if check.wantCall && (string(observation.Body.Input[0]["call_id"]) != `"call_1"` ||
 			string(observation.Body.Input[1]["call_id"]) != `"call_1"`) {
 			return fmt.Errorf("%s lost the echoed tool call: %s", check.name, truncateString(string(raw), 500))
 		}
@@ -169,24 +169,31 @@ func testProtocolCodecResponsesInputCompat(ctx context.Context, client *kubernet
 		return fmt.Errorf("anthropic tool-result lost its call ID: %s", truncateString(string(raw), 500))
 	}
 
-	blockedID := "responses-nonzero-penalty-" + uuid.NewString()
-	blocked, requestErr := sendProtocolMatrixRaw(ctx, session, "/v1/chat/completions", map[string]any{
+	penaltyID := "responses-nonzero-penalty-" + uuid.NewString()
+	penalty, requestErr := sendProtocolMatrixRaw(ctx, session, "/v1/chat/completions", map[string]any{
 		"model": nativeResponsesBackendModel, "frequency_penalty": 0.25,
-		"messages": []map[string]string{{"role": "user", "content": "Nonzero penalty must still fail"}},
-	}, false, map[string]string{"x-vsr-test-session-id": blockedID})
+		"messages": []map[string]string{{"role": "user", "content": "A nonzero penalty is left out toward Responses"}},
+	}, false, map[string]string{"x-vsr-test-session-id": penaltyID})
 	if requestErr != nil {
 		return fmt.Errorf("nonzero penalty request: %w", requestErr)
 	}
-	if blocked.StatusCode != http.StatusBadRequest || !strings.Contains(string(blocked.Body), "unsupported_capability") {
-		return fmt.Errorf("nonzero penalty returned HTTP %d, want typed 400: %s", blocked.StatusCode,
-			truncateString(string(blocked.Body), 500))
+	warnings := penalty.Headers.Get(warningsHeader)
+	if penalty.StatusCode != http.StatusOK || !hasProtocolFieldDiagnostic(warnings, "dropped", "frequency_penalty") {
+		return fmt.Errorf("nonzero penalty returned HTTP %d with x-vsr-warnings %q, want 200 with frequency_penalty dropped: %s",
+			penalty.StatusCode, warnings, truncateString(string(penalty.Body), 500))
 	}
-	dispatched, model, err := lookupShortCircuitDispatch(ctx, provider, blockedID)
-	if err != nil {
-		return fmt.Errorf("nonzero penalty provider observation: %w", err)
+	raw, observationErr = lastProviderSimulatorRequest(ctx, provider, penaltyID)
+	if observationErr != nil {
+		return fmt.Errorf("nonzero penalty provider observation: %w", observationErr)
 	}
-	if dispatched {
-		return fmt.Errorf("nonzero penalty reached provider model %q", model)
+	var sent struct {
+		Body map[string]json.RawMessage `json:"body"`
+	}
+	if decodeErr := json.Unmarshal(raw, &sent); decodeErr != nil {
+		return fmt.Errorf("nonzero penalty provider observation decode: %w", decodeErr)
+	}
+	if _, found := sent.Body["frequency_penalty"]; found || len(sent.Body) == 0 {
+		return fmt.Errorf("the Responses provider did not receive the request without frequency_penalty: %s", truncateString(string(raw), 500))
 	}
 	return nil
 }

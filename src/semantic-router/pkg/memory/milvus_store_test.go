@@ -4,33 +4,46 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
+	"github.com/milvus-io/milvus-proto/go-api/v2/milvuspb"
 	"github.com/milvus-io/milvus-proto/go-api/v2/msgpb"
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/milvus-io/milvus-sdk-go/v2/entity"
+	"github.com/milvus-io/milvus-sdk-go/v2/merr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
+
+const testUpdateClaimsCollection = "sr_memory_updates_42"
 
 // MockMilvusClient facilitates testing without a running Milvus instance
 type MockMilvusClient struct {
-	SearchFunc           func(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error)
-	HasCollectionFunc    func(ctx context.Context, coll string) (bool, error)
-	InsertFunc           func(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error)
-	UpsertFunc           func(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error)
-	DeleteFunc           func(ctx context.Context, coll string, part string, expr string) error
-	QueryFunc            func(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error)
-	CreateCollectionFunc func(ctx context.Context, schema *entity.Schema, shardNum int32, opts ...client.CreateCollectionOption) error
-	SearchCallCount      int
-	InsertCallCount      int
-	UpsertCallCount      int
-	DeleteCallCount      int
-	QueryCallCount       int
-	CapturedSchema       *entity.Schema // Captures schema passed to CreateCollection
+	// Keep claim traffic separate from the memory row hooks and counters.
+	updateClaims            map[string]map[string]string
+	updateTransportErr      error
+	SearchFunc              func(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error)
+	HasCollectionFunc       func(ctx context.Context, coll string) (bool, error)
+	InsertFunc              func(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error)
+	UpsertFunc              func(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error)
+	DeleteFunc              func(ctx context.Context, coll string, part string, expr string) error
+	QueryFunc               func(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error)
+	CreateCollectionFunc    func(ctx context.Context, schema *entity.Schema, shardNum int32, opts ...client.CreateCollectionOption) error
+	DescribeCollectionFunc  func(ctx context.Context, coll string) (*entity.Collection, error)
+	SearchCallCount         int
+	InsertCallCount         int
+	UpsertCallCount         int
+	DeleteCallCount         int
+	QueryCallCount          int
+	LoadCollectionCallCount int
+	CapturedSchema          *entity.Schema // Captures schema passed to CreateCollection
 }
 
 func (m *MockMilvusClient) Search(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
@@ -87,7 +100,10 @@ func (m *MockMilvusClient) CreateCollection(ctx context.Context, schema *entity.
 	return nil
 }
 
-func (m *MockMilvusClient) DescribeCollection(context.Context, string) (*entity.Collection, error) {
+func (m *MockMilvusClient) DescribeCollection(ctx context.Context, collection string) (*entity.Collection, error) {
+	if m.DescribeCollectionFunc != nil {
+		return m.DescribeCollectionFunc(ctx, collection)
+	}
 	return nil, nil
 }
 
@@ -100,6 +116,7 @@ func (m *MockMilvusClient) GetCollectionStatistics(context.Context, string) (map
 }
 
 func (m *MockMilvusClient) LoadCollection(context.Context, string, bool, ...client.LoadCollectionOption) error {
+	m.LoadCollectionCallCount++
 	return nil
 }
 
@@ -200,6 +217,11 @@ func (m *MockMilvusClient) GetIndexBuildProgress(context.Context, string, string
 }
 
 func (m *MockMilvusClient) Insert(ctx context.Context, coll string, part string, cols ...entity.Column) (entity.Column, error) {
+	if claims, ok := m.updateClaims[coll]; ok {
+		claim := cols[0].(*entity.ColumnVarChar).Data()[0]
+		claims[claim] = cols[1].(*entity.ColumnVarChar).Data()[0]
+		return cols[0], nil
+	}
 	m.InsertCallCount++
 	if m.InsertFunc != nil {
 		return m.InsertFunc(ctx, coll, part, cols...)
@@ -215,7 +237,13 @@ func (m *MockMilvusClient) FlushV2(context.Context, string, bool, ...client.Flus
 	return nil, nil, 0, make(map[string]msgpb.MsgPosition), nil
 }
 
-func (m *MockMilvusClient) DeleteByPks(context.Context, string, string, entity.Column) error {
+func (m *MockMilvusClient) DeleteByPks(ctx context.Context, coll, _ string, ids entity.Column) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if claims, ok := m.updateClaims[coll]; ok {
+		delete(claims, ids.(*entity.ColumnVarChar).Data()[0])
+	}
 	return nil
 }
 
@@ -235,11 +263,30 @@ func (m *MockMilvusClient) Upsert(ctx context.Context, coll string, part string,
 	return nil, nil
 }
 
+func (m *MockMilvusClient) UpsertOnce(ctx context.Context, collection string, cols ...entity.Column) (*milvuspb.MutationResult, error) {
+	if m.updateTransportErr != nil {
+		m.UpsertCallCount++
+		return nil, m.updateTransportErr
+	}
+	// The existing row hook models a server-side acceptance or rejection.
+	_, err := m.Upsert(ctx, collection, "", cols...)
+	return &milvuspb.MutationResult{Status: merr.Status(err)}, nil
+}
+
 func (m *MockMilvusClient) QueryByPks(context.Context, string, []string, entity.Column, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
 	return nil, nil
 }
 
 func (m *MockMilvusClient) Query(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+	if claims, ok := m.updateClaims[coll]; ok {
+		var ids []string
+		for claim, id := range claims {
+			if expr == milvusEqString("memory_id", id) {
+				ids = append(ids, claim)
+			}
+		}
+		return client.ResultSet{entity.NewColumnVarChar("claim_id", ids)}, nil
+	}
 	m.QueryCallCount++
 	if m.QueryFunc != nil {
 		return m.QueryFunc(ctx, coll, parts, expr, out, opts...)
@@ -338,11 +385,14 @@ func (m *MockMilvusClient) ReplicateMessage(context.Context, string, uint64, uin
 }
 
 func setupTestStore() (*MilvusStore, *MockMilvusClient) {
-	mockClient := &MockMilvusClient{}
+	mockClient := &MockMilvusClient{updateClaims: map[string]map[string]string{testUpdateClaimsCollection: {}}}
 	// The qwen3 model type stores the test provider's full output
 	testEmbeddingConfig := EmbeddingConfig{
-		Provider: memoryTestEmbeddingProvider(),
-		Model:    EmbeddingModelQwen3,
+		Provider:   memoryTestEmbeddingProvider(),
+		Deployment: "qwen3-embedding",
+	}
+	mockClient.DescribeCollectionFunc = func(_ context.Context, collection string) (*entity.Collection, error) {
+		return &entity.Collection{ID: 42, Name: collection, Schema: memoryCollectionSchema(collection, testEmbeddingConfig.Provider.Dimension())}, nil
 	}
 	options := MilvusStoreOptions{
 		Client:          mockClient,
@@ -358,6 +408,7 @@ func setupTestStore() (*MilvusStore, *MockMilvusClient) {
 func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 	store, mockClient := setupTestStore()
 	ctx := context.Background()
+	createdAt := time.Date(2026, time.September, 30, 12, 0, 0, 0, time.UTC)
 
 	mockResults := []client.SearchResult{
 		{
@@ -367,12 +418,14 @@ func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 				entity.NewColumnVarChar("id", []string{"mem_1"}),
 				entity.NewColumnVarChar("content", []string{"The budget is $50k"}),
 				entity.NewColumnVarChar("memory_type", []string{"semantic"}),
-				entity.NewColumnVarChar("metadata", []string{`{"source": "slack", "importance": "high"}`}),
+				entity.NewColumnVarChar("metadata", []string{`{"source":"slack","importance":"high","created_by_user_id":"user-origin","conversation_id":"conversation-123","created_via":"llm_extraction"}`}),
+				entity.NewColumnInt64("created_at", []int64{createdAt.Unix()}),
 			},
 		},
 	}
 
 	mockClient.SearchFunc = func(ctx context.Context, coll string, parts []string, expr string, out []string, vectors []entity.Vector, vField string, mType entity.MetricType, topK int, sp entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		assert.Contains(t, out, "created_at")
 		// Verify TopK floor of 20 (default limit 5 * 4 = 20, or minimum 20)
 		assert.GreaterOrEqual(t, topK, 20, "Expected topK to be at least 20, got %d", topK)
 		return mockResults, nil
@@ -388,8 +441,116 @@ func TestMilvusStore_Retrieve_InflateJSONMetadata(t *testing.T) {
 	assert.Equal(t, "The budget is $50k", results[0].Memory.Content)
 	assert.Equal(t, MemoryTypeSemantic, results[0].Memory.Type)
 	assert.Equal(t, "slack", results[0].Memory.Source)
+	assert.Equal(t, time.Unix(createdAt.Unix(), 0), results[0].Memory.CreatedAt)
+	assert.Equal(t, "user-origin", results[0].Memory.CreatedByUserID)
+	assert.Equal(t, "conversation-123", results[0].Memory.ConversationID)
+	assert.Equal(t, "llm_extraction", results[0].Memory.CreatedVia)
 	assert.Equal(t, float32(0.95), results[0].Score)
 	// Note: "importance": "high" is a string, so it won't be set in Memory.Importance (which is float32)
+}
+
+func TestMilvusSameSecondCorrection(t *testing.T) {
+	store, mock := setupTestStore()
+	var row client.ResultSet
+	mock.InsertFunc = func(_ context.Context, _, _ string, fields ...entity.Column) (entity.Column, error) {
+		row = fields
+		return nil, nil
+	}
+	mock.UpsertFunc = mock.InsertFunc
+	mock.QueryFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, _ ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		return row, nil
+	}
+	mock.SearchFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, _ []entity.Vector, _ string, _ entity.MetricType, _ int, _ entity.SearchParam, _ ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		return []client.SearchResult{{Fields: row, ResultCount: 1, Scores: []float32{0.8}}}, nil
+	}
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
+	read := func(t *testing.T, id, content string, offset time.Duration, legacy bool) *RetrieveResult {
+		t.Helper()
+		at := second.Add(offset)
+		mem := &Memory{ID: id, Content: content, UserID: "user", Source: turnChunkSource, CreatedAt: at}
+		require.NoError(t, store.Store(t.Context(), mem))
+		for i, col := range row {
+			if col.Name() == "metadata" && legacy {
+				row[i] = entity.NewColumnVarChar("metadata", []string{`{"source":"conversation","user_id":"user"}`})
+				at = second
+			}
+			if col.Name() == "created_at" {
+				seconds, err := col.(*entity.ColumnInt64).ValueByIdx(0)
+				require.NoError(t, err)
+				require.Equal(t, second.Unix(), seconds, "the Milvus column remains Unix seconds")
+			}
+		}
+		got, err := store.Get(t.Context(), id)
+		require.NoError(t, err)
+		listed, err := store.List(t.Context(), ListOptions{UserID: "user"})
+		require.NoError(t, err)
+		require.Len(t, listed.Memories, 1)
+		require.NoError(t, store.Update(t.Context(), id, &Memory{Importance: 0.8}))
+		recalled, err := store.Retrieve(t.Context(), RetrieveOptions{Query: "residence", UserID: "user"})
+		require.NoError(t, err)
+		require.Len(t, recalled, 1)
+		for _, result := range []*Memory{got, listed.Memories[0], recalled[0].Memory} {
+			assert.True(t, result.CreatedAt.Equal(at), "got %s, want %s", result.CreatedAt, at)
+		}
+		// The retrieval cache serializes the results before reflection sees them.
+		cached, err := json.Marshal(recalled[0])
+		require.NoError(t, err)
+		var result RetrieveResult
+		require.NoError(t, json.Unmarshal(cached, &result))
+		return &result
+	}
+	for _, tc := range []struct {
+		name                 string
+		oldTime, newTime     time.Duration
+		oldLegacy, newLegacy bool
+		hide                 bool
+	}{
+		{"consecutive nanoseconds", 123, 124, false, false, true},
+		{"exact second is known", 0, 1, false, false, true},
+		{"correction actually earlier", 124, 123, false, false, false},
+		{"indistinguishable times", 124, 124, false, false, false},
+		{"legacy pair", 0, 0, true, true, false},
+		{"one unknown fraction", 0, 123, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := read(t, "z", bostonTurn, tc.oldTime, tc.oldLegacy)
+			move := read(t, "a", denverTurn, tc.newTime, tc.newLegacy)
+			kept := NewReflectionGate(config.MemoryReflectionConfig{}, nil).Filter([]*RetrieveResult{move, old})
+			var contents []string
+			for _, result := range kept {
+				contents = append(contents, result.Memory.Content)
+			}
+			want := []string{denverTurn}
+			if !tc.hide {
+				want = append(want, bostonTurn)
+			}
+			assert.ElementsMatch(t, want, contents)
+		})
+	}
+}
+
+func TestMemoryMetadataJSON_ProvenanceRoundTrip(t *testing.T) {
+	input := &Memory{
+		UserID:          "owner",
+		CreatedByUserID: "user-origin",
+		ConversationID:  "conversation-123",
+		CreatedVia:      "llm_extraction",
+	}
+
+	raw, err := memoryMetadataJSON(input)
+	require.NoError(t, err)
+
+	var metadata map[string]interface{}
+	require.NoError(t, json.Unmarshal(raw, &metadata))
+	assert.Equal(t, "user-origin", metadata["created_by_user_id"])
+	assert.Equal(t, "conversation-123", metadata["conversation_id"])
+	assert.Equal(t, "llm_extraction", metadata["created_via"])
+
+	got := &Memory{}
+	populateMemoryFromMetadataString(got, string(raw))
+	assert.Equal(t, input.CreatedByUserID, got.CreatedByUserID)
+	assert.Equal(t, input.ConversationID, got.ConversationID)
+	assert.Equal(t, input.CreatedVia, got.CreatedVia)
 }
 
 func TestMilvusStore_Retrieve_FilterByThreshold(t *testing.T) {
@@ -984,7 +1145,6 @@ func TestMilvusStore_Update_Success(t *testing.T) {
 	ctx := context.Background()
 
 	// Setup mock for Get (Query) - returns existing memory with embedding
-	// Update calls Get to fetch CreatedAt and Embedding when missing from the input
 	mockClient.QueryFunc = func(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
 		embedding := make([]float32, 384)
 		embedding[0] = 0.1
@@ -1027,19 +1187,182 @@ func TestMilvusStore_Update_NotFound(t *testing.T) {
 	mockClient.QueryFunc = func(ctx context.Context, coll string, parts []string, expr string, out []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
 		return []entity.Column{}, nil
 	}
+	mockClient.UpsertFunc = func(context.Context, string, string, ...entity.Column) (entity.Column, error) {
+		return nil, nil
+	}
 
 	err := store.Update(ctx, "non-existent", &Memory{
-		ID:      "non-existent",
-		Content: "New content",
-		UserID:  "user-123",
+		Content:   "New content",
+		UserID:    "user-123",
+		Type:      MemoryTypeSemantic,
+		CreatedAt: time.Unix(1704067200, 0),
+		Embedding: memoryUpdateTestVector(1),
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "memory not found")
+	assert.ErrorContains(t, err, "memory not found")
+	assert.Equal(t, 1, mockClient.QueryCallCount)
+	assert.Zero(t, mockClient.UpsertCallCount, "Update must not create a missing memory")
+	assert.Empty(t, mockClient.updateClaims[testUpdateClaimsCollection])
+}
+
+func memoryUpdateTestRow(id string) client.ResultSet {
+	mem := &Memory{ID: id, UserID: "owner", Content: "original"}
+	return newMemoryRowColumns(mem, memoryUpdateTestVector(1), "{}").insertArgs()
+}
+
+func TestMilvusStore_SessionReadsIncludeSingleAttemptUpdates(t *testing.T) {
+	store, mock := setupTestStore()
+	checkRead := func(opts []client.SearchQueryOptionFunc) {
+		t.Helper()
+		session := &client.SearchQueryOption{ConsistencyLevel: entity.ClSession}
+		bounded := &client.SearchQueryOption{ConsistencyLevel: entity.ClBounded}
+		for _, opt := range opts {
+			opt(session)
+			opt(bounded)
+		}
+		assert.Equal(t, entity.ClStrong, session.ConsistencyLevel)
+		assert.Equal(t, entity.ClBounded, bounded.ConsistencyLevel)
+	}
+	mock.QueryFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, opts ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		checkRead(opts)
+		return memoryUpdateTestRow("row"), nil
+	}
+	mock.SearchFunc = func(_ context.Context, _ string, _ []string, _ string, _ []string, _ []entity.Vector, _ string, _ entity.MetricType, _ int, _ entity.SearchParam, opts ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		checkRead(opts)
+		return []client.SearchResult{{ResultCount: 0}}, nil
+	}
+	ctx := t.Context()
+	_, err := store.Get(ctx, "row")
+	require.NoError(t, err)
+	_, err = store.List(ctx, ListOptions{UserID: "owner"})
+	require.NoError(t, err)
+	_, err = store.Retrieve(ctx, RetrieveOptions{UserID: "owner", Query: "original"})
+	require.NoError(t, err)
+	require.NoError(t, store.ForgetByScope(ctx, MemoryScope{UserID: "owner", ProjectID: "project"}))
+}
+
+func TestMilvusStore_UpdatePinsAliasUntilNextUpdate(t *testing.T) {
+	store, mock := setupTestStore()
+	target := &entity.Collection{ID: 42, Name: "blue"}
+	mock.DescribeCollectionFunc = func(_ context.Context, name string) (*entity.Collection, error) {
+		require.Equal(t, "test_memories", name)
+		return target, nil
+	}
+	// The alias moves after the read. A writer on the new collection already
+	// owns this ID, but it must not interfere with the in-flight update.
+	mock.updateClaims["sr_memory_updates_43"] = map[string]string{"other": "row"}
+	var reads, writes []string
+	mock.QueryFunc = func(_ context.Context, name string, _ []string, _ string, _ []string, _ ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		reads = append(reads, name)
+		target = &entity.Collection{ID: 43, Name: "green"}
+		return memoryUpdateTestRow("row"), nil
+	}
+	mock.UpsertFunc = func(_ context.Context, name, _ string, _ ...entity.Column) (entity.Column, error) {
+		writes = append(writes, name)
+		return nil, nil
+	}
+	require.NoError(t, store.Update(t.Context(), "row", &Memory{Source: "first"}))
+	patch := &Memory{ProjectID: "second"}
+	err := store.Update(t.Context(), "row", patch)
+	assert.ErrorIs(t, err, ErrMemoryUpdateConflict)
+	assert.Equal(t, &Memory{ProjectID: "second"}, patch)
+	assert.Equal(t, []string{"blue"}, reads)
+	assert.Equal(t, []string{"blue"}, writes)
+	require.Empty(t, mock.updateClaims[testUpdateClaimsCollection])
+	require.Equal(t, map[string]string{"other": "row"}, mock.updateClaims["sr_memory_updates_43"])
+
+	delete(mock.updateClaims["sr_memory_updates_43"], "other")
+	require.NoError(t, store.Update(t.Context(), "row", patch))
+	require.Equal(t, []string{"blue", "green"}, reads)
+	require.Equal(t, []string{"blue", "green"}, writes)
+}
+
+func TestMilvusStore_UpdateReleasesOnlyItsOwnClaim(t *testing.T) {
+	store, mock := setupTestStore()
+	claims := mock.updateClaims[testUpdateClaimsCollection]
+	claims["other-writer"] = "busy"
+	err := store.Update(t.Context(), "busy", &Memory{Source: "new"})
+	require.ErrorIs(t, err, ErrMemoryUpdateConflict)
+	require.Zero(t, mock.QueryCallCount, "conflicting update must stop before reading the memory")
+	require.Equal(t, map[string]string{"other-writer": "busy"}, claims)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mock.QueryFunc = func(context.Context, string, []string, string, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		cancel()
+		return nil, ctx.Err()
+	}
+	err = store.Update(ctx, "different-id", &Memory{Source: "new"})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, map[string]string{"other-writer": "busy"}, claims)
+	require.Zero(t, mock.UpsertCallCount)
+}
+
+func TestMilvusStore_UnconfirmedUpsertBlocksNextWriter(t *testing.T) {
+	for _, writeErr := range []error{context.DeadlineExceeded, io.ErrUnexpectedEOF} {
+		t.Run(writeErr.Error(), func(t *testing.T) {
+			store, mock := setupTestStore()
+			mock.QueryFunc = func(context.Context, string, []string, string, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+				return memoryUpdateTestRow("pending"), nil
+			}
+			mock.updateTransportErr = writeErr
+			patch := &Memory{Source: "new"}
+			err := store.Update(t.Context(), "pending", patch)
+			require.ErrorIs(t, err, writeErr)
+			require.ErrorIs(t, err, errMilvusUpdateUnconfirmed)
+			require.Equal(t, &Memory{Source: "new"}, patch)
+			require.Len(t, mock.updateClaims[testUpdateClaimsCollection], 1)
+			err = store.Update(t.Context(), "pending", &Memory{ProjectID: "another"})
+			require.ErrorIs(t, err, ErrMemoryUpdateConflict)
+			require.Equal(t, 1, mock.UpsertCallCount)
+		})
+	}
+}
+
+func TestMilvusStore_UpdateRejectsRetryingClient(t *testing.T) {
+	store, mock := setupTestStore()
+	// A decorator exposing only the SDK's high-level Upsert can silently
+	// retry an ambiguous write. Do not fall back to it for an update.
+	store.client = struct{ client.Client }{mock}
+	mock.QueryFunc = func(context.Context, string, []string, string, []string, ...client.SearchQueryOptionFunc) (client.ResultSet, error) {
+		return memoryUpdateTestRow("row"), nil
+	}
+	err := store.Update(t.Context(), "row", &Memory{Source: "new"})
+	require.ErrorContains(t, err, "single-attempt")
+	require.Zero(t, mock.UpsertCallCount)
+	require.Empty(t, mock.updateClaims[testUpdateClaimsCollection])
 }
 
 // ============================================================================
 // Schema Tests
 // ============================================================================
+
+func TestMilvusStore_ExistingCollectionDimension(t *testing.T) {
+	embeddingConfig := EmbeddingConfig{Provider: memoryTestEmbeddingProvider()}
+	expected := embeddingConfig.Provider.Dimension()
+	for _, stored := range []int{expected, expected * 2} {
+		t.Run(fmt.Sprintf("stored_%d", stored), func(t *testing.T) {
+			mockClient := &MockMilvusClient{DescribeCollectionFunc: func(_ context.Context, collection string) (*entity.Collection, error) {
+				return &entity.Collection{Schema: memoryCollectionSchema(collection, stored)}, nil
+			}}
+			store, err := NewMilvusStore(MilvusStoreOptions{
+				Client:          mockClient,
+				CollectionName:  "test_memories",
+				Enabled:         true,
+				EmbeddingConfig: &embeddingConfig,
+			})
+			if stored == expected {
+				require.NoError(t, err)
+				require.NotNil(t, store)
+				assert.Equal(t, 1, mockClient.LoadCollectionCallCount)
+			} else {
+				assert.ErrorContains(t, err, fmt.Sprintf(`collection "test_memories" vector field "embedding" has dimension %d, expected %d`, stored, expected))
+				assert.Nil(t, store)
+				assert.Zero(t, mockClient.LoadCollectionCallCount)
+			}
+			assert.Nil(t, mockClient.CapturedSchema, "existing collections must not be recreated")
+		})
+	}
+}
 
 func TestMilvusStore_Schema_UserIDPartitionKey(t *testing.T) {
 	mockClient := &MockMilvusClient{}
@@ -1050,8 +1373,8 @@ func TestMilvusStore_Schema_UserIDPartitionKey(t *testing.T) {
 	}
 
 	testEmbeddingConfig := EmbeddingConfig{
-		Provider: memoryTestEmbeddingProvider(),
-		Model:    EmbeddingModelQwen3,
+		Provider:   memoryTestEmbeddingProvider(),
+		Deployment: "qwen3-embedding",
 	}
 
 	config := DefaultMemoryConfig()
@@ -1242,5 +1565,37 @@ func TestMilvusStore_Retrieve_ProjectScopeWidensPastLegacyCandidates(t *testing.
 			assert.Equal(t, tt.wantTopKs, gotTopKs)
 			assert.Equal(t, tt.wantEfs, gotEfs)
 		})
+	}
+}
+
+// A memory source's min_similarity is any cosine: a bound of zero or less
+// applies as written, and only an unset one takes the store's
+// default_similarity_threshold.
+func TestMilvusStore_Retrieve_KeepsANonPositiveMinSimilarity(t *testing.T) {
+	store, mockClient := setupTestStore()
+	mockClient.SearchFunc = func(context.Context, string, []string, string, []string, []entity.Vector, string, entity.MetricType, int, entity.SearchParam, ...client.SearchQueryOptionFunc) ([]client.SearchResult, error) {
+		return []client.SearchResult{{
+			ResultCount: 3,
+			Scores:      []float32{0.85, 0.3, -0.1},
+			Fields: []entity.Column{
+				entity.NewColumnVarChar("id", []string{"id1", "id2", "id3"}),
+				entity.NewColumnVarChar("content", []string{"c1", "c2", "c3"}),
+				entity.NewColumnVarChar("memory_type", []string{"semantic", "semantic", "semantic"}),
+			},
+		}}, nil
+	}
+	for _, tt := range []struct {
+		name string
+		opts RetrieveOptions
+		want int
+	}{
+		{name: "zero", opts: RetrieveOptions{Threshold: 0, ThresholdSet: true}, want: 2},
+		{name: "negative", opts: RetrieveOptions{Threshold: -0.2, ThresholdSet: true}, want: 3},
+		{name: "unset", opts: RetrieveOptions{}, want: 1},
+	} {
+		tt.opts.Query, tt.opts.UserID = "test", "u1"
+		results, err := store.Retrieve(context.Background(), tt.opts)
+		require.NoError(t, err)
+		assert.Len(t, results, tt.want, tt.name)
 	}
 }

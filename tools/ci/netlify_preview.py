@@ -17,6 +17,21 @@ from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 API_PAGE_SIZE = 100
+COMMENT_MARKER = "<!-- netlify-preview -->"
+COMMENT_AUTHOR = "github-actions[bot]"
+
+
+def preview_name() -> str:
+    """Each site's previews keep their own status context and PR comment."""
+    return os.environ.get("NETLIFY_PREVIEW_NAME") or "netlify-preview"
+
+
+def status_context(number: int) -> str:
+    return f"{preview_name()}/PR-{number}"
+
+
+def comment_marker() -> str:
+    return f"<!-- {preview_name()} -->"
 
 
 class PreviewError(RuntimeError):
@@ -107,7 +122,7 @@ def status(
         f"repos/{repo}/statuses/{sha}",
         method="POST",
         payload={
-            "context": f"netlify-preview/PR-{number}",
+            "context": status_context(number),
             "state": state,
             "description": message,
             "target_url": url or run_url(repo),
@@ -134,7 +149,7 @@ def already_requested(client, repo: str, number: int, sha: str) -> bool:
             f"repos/{repo}/commits/{sha}/statuses?per_page={API_PAGE_SIZE}&page={page}"
         )
         for entry in entries:
-            if entry.get("context") != f"netlify-preview/PR-{number}":
+            if entry.get("context") != status_context(number):
                 continue
             if entry.get("state") == "success":
                 return True
@@ -169,7 +184,26 @@ def credentials() -> tuple[str, str]:
     return token, site
 
 
-def authorize(client, event: dict) -> dict:
+def touches(client, repo: str, number: int, prefixes: tuple[str, ...]) -> bool:
+    """Whether the PR changes a file under one of the prefixes (the API lists 3000 at most)."""
+    page = 1
+    while True:
+        files = client.request(
+            f"repos/{repo}/pulls/{number}/files?per_page={API_PAGE_SIZE}&page={page}"
+        )
+        for changed in files:
+            names = (
+                changed.get("filename") or "",
+                changed.get("previous_filename") or "",
+            )
+            if any(name.startswith(prefixes) for name in names if name):
+                return True
+        if len(files) < API_PAGE_SIZE or page * API_PAGE_SIZE >= 3000:
+            return False
+        page += 1
+
+
+def authorize(client, event: dict, paths: tuple[str, ...] = ()) -> dict:
     result = {"build": "false"}
     outputs(result)
     issue, comment = event.get("issue", {}), event.get("comment", {})
@@ -206,6 +240,11 @@ def authorize(client, event: dict) -> dict:
         r"[\w.-]+/[\w.-]+", head_repo
     ):
         raise PreviewError("The PR head is unavailable or invalid.")
+    if paths and not touches(client, repo, number, paths):
+        summary(
+            f"Preview skipped: PR #{number} changes nothing under {', '.join(paths)}."
+        )
+        return result
     credentials()
     if already_requested(client, repo, number, sha):
         summary(
@@ -296,6 +335,39 @@ def deploy_static(client, site: str, directory: Path, number: int, sha: str) -> 
     return url
 
 
+def preview_comment(client, repo: str, number: int, sha: str, url: str) -> None:
+    """Keep one workflow-owned PR comment per site that links its newest preview."""
+    title = os.environ.get("NETLIFY_PREVIEW_TITLE") or "Netlify preview"
+    body = (
+        f"{comment_marker()}\n"
+        f"**{title}** for `{sha[:12]}`: {url}\n\n"
+        "Comment `/netlify` again after new commits to refresh it."
+    )
+    page = 1
+    while True:
+        comments = client.request(
+            f"repos/{repo}/issues/{number}/comments?per_page={API_PAGE_SIZE}&page={page}"
+        )
+        for comment in comments:
+            if comment.get("user", {}).get("login") == COMMENT_AUTHOR and (
+                comment.get("body") or ""
+            ).startswith(comment_marker()):
+                client.request(
+                    f"repos/{repo}/issues/comments/{comment['id']}",
+                    method="PATCH",
+                    payload={"body": body},
+                )
+                return
+        if len(comments) < API_PAGE_SIZE:
+            break
+        page += 1
+    client.request(
+        f"repos/{repo}/issues/{number}/comments",
+        method="POST",
+        payload={"body": body},
+    )
+
+
 def publish(client, directory: Path, netlify=None) -> None:
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["SHA"]
     number = int(os.environ["PR_NUMBER"])
@@ -315,6 +387,10 @@ def publish(client, directory: Path, netlify=None) -> None:
         url = deploy_static(
             netlify or NetlifyClient(token), site, directory, number, sha
         )
+        try:
+            preview_comment(client, repo, number, sha, url)
+        except PreviewError:
+            print("::warning::Could not comment the preview link; the status has it.")
         status(client, repo, number, sha, "success", "Netlify preview ready", url)
         summary(
             f"Netlify preview for PR #{number} (`{sha[:12]}`): [Open preview]({url})"
@@ -334,13 +410,20 @@ def publish(client, directory: Path, netlify=None) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("authorize").add_argument("--event", type=Path, required=True)
+    authorize_parser = commands.add_parser("authorize")
+    authorize_parser.add_argument("--event", type=Path, required=True)
+    authorize_parser.add_argument(
+        "--paths",
+        nargs="+",
+        default=(),
+        help="Build only when the PR changes a file under one of these prefixes.",
+    )
     commands.add_parser("publish").add_argument("--directory", type=Path, required=True)
     args = parser.parse_args()
     try:
         client = GitHubClient()
         if args.command == "authorize":
-            authorize(client, json.loads(args.event.read_text()))
+            authorize(client, json.loads(args.event.read_text()), tuple(args.paths))
         else:
             publish(client, args.directory)
     except PreviewError as error:

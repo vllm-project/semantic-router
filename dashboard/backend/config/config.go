@@ -7,11 +7,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/basepath"
 )
 
 // Config holds all application configuration
 type Config struct {
-	Port                   string
+	Port string
+	// BindAddress is the address the dashboard listens on, such as 127.0.0.1
+	// behind a reverse proxy on the same host; "" for every interface.
+	BindAddress string
+	// BasePath is the path prefix the dashboard is served under, such as
+	// /vllm-sr behind a reverse proxy that passes it through; "" for the root.
+	BasePath               string
 	AuthDBPath             string
 	JWTSecret              string
 	JWTExpiryHours         int
@@ -32,6 +40,15 @@ type Config struct {
 	RouterMetrics string
 	JaegerURL     string
 	EnvoyURL      string // Envoy proxy for chat completions
+	// RoutingURL is where clients reach routing without Envoy, such as the
+	// Router's own listener; Status checks routing access there.
+	RoutingURL string
+	// DecisionForward* send the Dashboard's tests of external decision APIs
+	// through a local forward, with its token, instead of to their endpoints.
+	DecisionForwardURL         string
+	DecisionForwardTokenFile   string
+	DecisionForwardTokenEnv    string
+	DecisionForwardTokenHeader string
 
 	// ReadonlyMode is the explicit, process-wide hard deny. The writable flags
 	// describe the two independent persisted surfaces discovered by the
@@ -60,6 +77,15 @@ type Config struct {
 	// Platform branding (e.g., "amd" for AMD GPU deployments)
 	Platform string
 
+	// Signup is self-service sign-up for viewer accounts (off by default).
+	Signup SignupConfig
+	// OIDC is sign-in through an OpenID Connect provider (off by default).
+	OIDC OIDCConfig
+	// PasswordLoginDisabled turns email-and-password sign-in off: the password
+	// endpoints refuse and only OIDC signs people in. The zero value keeps it on.
+	PasswordLoginDisabled bool
+	signupDefault         string
+
 	// sr-bench is a separate durable service shared by CLI and Dashboard.
 	SRBenchURL      string
 	SRBenchTokenEnv string
@@ -68,13 +94,7 @@ type Config struct {
 	// MCP configuration
 	MCPEnabled bool
 
-	// ML Pipeline configuration
-	MLPipelineEnabled bool
-	MLPipelineDataDir string
-	MLTrainingDir     string // path to src/training/model_selection/ml_model_selection
-	MLServiceURL      string // URL of the Python ML service sidecar (empty = subprocess mode)
-
-	// Durable workflow state (ML pipeline jobs, MCP servers)
+	// Durable workflow state (MCP servers, training runs)
 	WorkflowDBPath string
 	// Durable hourly availability history for the public status page.
 	StatusDBPath string
@@ -165,6 +185,8 @@ func defaultPythonBinary() string {
 
 type parsedFlags struct {
 	port                   *string
+	basePath               *string
+	bindAddress            *string
 	staticDir              *string
 	configFile             *string
 	grafanaURL             *string
@@ -173,6 +195,11 @@ type parsedFlags struct {
 	routerMetrics          *string
 	jaegerURL              *string
 	envoyURL               *string
+	routingURL             *string
+	decisionForwardURL     *string
+	decisionForwardToken   *string
+	decisionForwardEnv     *string
+	decisionForwardHeader  *string
 	readonlyMode           *bool
 	runtimeConfigWritable  *bool
 	recipeStoreWritable    *bool
@@ -184,10 +211,6 @@ type parsedFlags struct {
 	srBenchTokenEnv        *string
 	pythonPath             *string
 	mcpEnabled             *bool
-	mlPipelineEnabled      *bool
-	mlPipelineDataDir      *string
-	mlTrainingDir          *string
-	mlServiceURL           *string
 	workflowDBPath         *string
 	statusDBPath           *string
 	configProjectionDBPath *string
@@ -196,6 +219,7 @@ type parsedFlags struct {
 
 func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.Port = *flags.port
+	cfg.BindAddress = strings.TrimSpace(*flags.bindAddress)
 	cfg.StaticDir = *flags.staticDir
 	cfg.ConfigFile = *flags.configFile
 	cfg.GrafanaURL = *flags.grafanaURL
@@ -204,6 +228,11 @@ func applyCoreConfig(cfg *Config, flags parsedFlags) {
 	cfg.RouterMetrics = *flags.routerMetrics
 	cfg.JaegerURL = *flags.jaegerURL
 	cfg.EnvoyURL = *flags.envoyURL
+	cfg.RoutingURL = strings.TrimSpace(*flags.routingURL)
+	cfg.DecisionForwardURL = strings.TrimSpace(*flags.decisionForwardURL)
+	cfg.DecisionForwardTokenFile = strings.TrimSpace(*flags.decisionForwardToken)
+	cfg.DecisionForwardTokenEnv = strings.TrimSpace(*flags.decisionForwardEnv)
+	cfg.DecisionForwardTokenHeader = strings.TrimSpace(*flags.decisionForwardHeader)
 	cfg.ReadonlyMode = *flags.readonlyMode
 	cfg.RuntimeConfigWritable = *flags.runtimeConfigWritable
 	cfg.RecipeStoreWritable = *flags.recipeStoreWritable
@@ -234,10 +263,6 @@ func applyFeatureConfig(cfg *Config, flags parsedFlags) error {
 		return err
 	}
 	cfg.MCPEnabled = *flags.mcpEnabled
-	cfg.MLPipelineEnabled = *flags.mlPipelineEnabled
-	cfg.MLPipelineDataDir = *flags.mlPipelineDataDir
-	cfg.MLTrainingDir = *flags.mlTrainingDir
-	cfg.MLServiceURL = *flags.mlServiceURL
 	cfg.WorkflowDBPath = *flags.workflowDBPath
 	cfg.StatusDBPath = *flags.statusDBPath
 	cfg.ConfigProjectionDBPath = *flags.configProjectionDBPath
@@ -280,7 +305,11 @@ func resolveConfigPaths(cfg *Config) error {
 
 func bindCoreFlags() parsedFlags {
 	return parsedFlags{
-		port:       flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		port: flag.String("port", env("DASHBOARD_PORT", "8700"), "dashboard port"),
+		bindAddress: flag.String("bind-address", env("DASHBOARD_BIND_ADDRESS", ""),
+			"address to listen on, e.g. 127.0.0.1 behind a reverse proxy on the same host (empty = every interface)"),
+		basePath: flag.String("base-path", env("DASHBOARD_BASE_PATH", ""),
+			"path prefix the dashboard is served under behind a reverse proxy that passes it through, e.g. /vllm-sr (empty = the root)"),
 		staticDir:  flag.String("static", env("DASHBOARD_STATIC_DIR", "../frontend"), "static assets directory"),
 		configFile: flag.String("config", env("ROUTER_CONFIG_PATH", "../../config/config.yaml"), "path to config.yaml"),
 		grafanaURL: flag.String("grafana", env("TARGET_GRAFANA_URL", ""), "Grafana base URL"),
@@ -293,6 +322,21 @@ func bindCoreFlags() parsedFlags {
 		),
 		jaegerURL: flag.String("jaeger", env("TARGET_JAEGER_URL", ""), "Jaeger base URL"),
 		envoyURL:  flag.String("envoy", env("TARGET_ENVOY_URL", ""), "Envoy proxy URL for chat completions"),
+		routingURL: flag.String(
+			"routing-url", env("TARGET_ROUTING_URL", ""), "where clients reach routing without Envoy; Status checks routing access there",
+		),
+		decisionForwardURL: flag.String(
+			"decision-forward-url", env("DASHBOARD_DECISION_FORWARD_URL", ""), "local forward for Playground tests of external decision APIs",
+		),
+		decisionForwardToken: flag.String(
+			"decision-forward-token-file", env("DASHBOARD_DECISION_FORWARD_TOKEN_FILE", ""), "file holding the decision forward's token",
+		),
+		decisionForwardEnv: flag.String(
+			"decision-forward-token-env", env("DASHBOARD_DECISION_FORWARD_TOKEN_ENV", ""), "environment variable holding the decision forward's token",
+		),
+		decisionForwardHeader: flag.String(
+			"decision-forward-token-header", env("DASHBOARD_DECISION_FORWARD_TOKEN_HEADER", "X-VSR-Forward-Token"), "header carrying the decision forward's token",
+		),
 		readonlyMode: flag.Bool(
 			"readonly", env("DASHBOARD_READONLY", "false") == "true", "enable read-only mode (disable config editing)",
 		),
@@ -326,10 +370,6 @@ func bindFeatureFlags(flags parsedFlags) parsedFlags {
 	flags.srBenchTokenEnv = flag.String("sr-bench-token-env", env("SR_BENCH_TOKEN_ENV", "SR_BENCH_TOKEN"), "environment variable holding the sr-bench service token")
 	flags.pythonPath = flag.String("python", env("PYTHON_PATH", defaultPythonBinary()), "path to Python interpreter")
 	flags.mcpEnabled = flag.Bool("mcp", env("MCP_ENABLED", "true") == "true", "enable MCP (Model Context Protocol) feature")
-	flags.mlPipelineEnabled = flag.Bool("ml-pipeline", env("ML_PIPELINE_ENABLED", "false") == "true", "enable ML pipeline (benchmark, train, config)")
-	flags.mlPipelineDataDir = flag.String("ml-pipeline-data", env("ML_PIPELINE_DATA_DIR", "./data/ml-pipeline"), "ML pipeline data directory")
-	flags.mlTrainingDir = flag.String("ml-training-dir", env("ML_TRAINING_DIR", ""), "path to src/training/model_selection/ml_model_selection")
-	flags.mlServiceURL = flag.String("ml-service-url", env("ML_SERVICE_URL", ""), "URL of Python ML service sidecar (empty = subprocess mode)")
 	flags.workflowDBPath = flag.String("workflow-db", env("DASHBOARD_WORKFLOW_DB_PATH", "./data/workflow.sqlite"), "SQLite path for durable dashboard workflow state")
 	flags.statusDBPath = flag.String("status-db", env("DASHBOARD_STATUS_DB_PATH", ""), "SQLite path for durable hourly service history")
 	flags.configProjectionDBPath = flag.String("config-projection-db", env("DASHBOARD_CONFIG_PROJECTION_DB_PATH", "./data/config-projection.sqlite"), "SQLite path for deployed config projection state")
@@ -347,6 +387,11 @@ func LoadConfig() (*Config, error) {
 	cfg.IgnoredOpenClawSettings = ignoredOpenClawSettings()
 
 	applyCoreConfig(cfg, flags)
+	basePath, err := basepath.Normalize(*flags.basePath)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BasePath = basePath
 	if err := applyFeatureConfig(cfg, flags); err != nil {
 		return nil, err
 	}
@@ -354,6 +399,12 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	if err := resolveConfigPaths(cfg); err != nil {
+		return nil, err
+	}
+	if err := applyOIDCConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := applySignupConfig(cfg); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(cfg.StatusDBPath) == "" {

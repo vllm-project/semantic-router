@@ -69,8 +69,11 @@ jobs:
         if: inputs.channel == 'dev'
         id: dev
         run: |
+          # The version follows main's first-parent history, which needs every commit.
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --quiet --unshallow origin
+          fi
           python tools/ci/prepare_dev_package.py \
-            --source-date-epoch "$(git show -s --format=%ct HEAD)" \
             --source-revision "$(git rev-parse HEAD)" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -126,7 +129,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.dev.outputs.version || inputs.version }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install build==1.6.1 twine==7.0.0 PyYAML==6.0.3
+          python -m pip install build==1.6.1 twine==7.0.0 PyYAML==6.0.3 jsonschema==4.26.0
           if [[ "$PACKAGE_CHANNEL" == "stable" ]]; then
             python ../../tools/release/snapshot_model_catalog.py \
               --check --version "$RELEASE_VERSION"
@@ -226,7 +229,8 @@ jobs:
       && (inputs.prebuilt-dist || needs.build.result == 'success')
       && github.repository == 'vllm-project/semantic-router'
       && ((inputs.channel == 'dev' && inputs.prebuilt-dist
-          && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+          && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main')
         || (inputs.channel == 'stable' && github.event_name == 'push'
           && startsWith(github.ref, 'refs/tags/v')))
     needs: build

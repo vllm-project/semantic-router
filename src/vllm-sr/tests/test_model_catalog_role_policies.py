@@ -1,77 +1,50 @@
-"""Keep public assignment roles aligned with the packaged routing policy."""
+"""Keep the built-in virtual models aligned with the routing recipes they're composed from."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import yaml
 from cli import model_catalog
 from cli.model_catalog_export import packaged_model_catalog_document
 
+RECIPE_TOOLS = Path(__file__).resolve().parents[3] / "recipes" / "tools"
+sys.path.insert(0, str(RECIPE_TOOLS))
+import build  # noqa: E402
+import compose  # noqa: E402
 
-def test_virtual_assignment_roles_match_decisions_that_invoke_backends() -> None:
+
+def test_virtual_models_are_the_routing_recipes_with_a_role_per_bound_slot() -> None:
     document = packaged_model_catalog_document()
     models = {model["id"]: model for model in document["models"]}
     virtual = [model for model in models.values() if model["kind"] == "virtual"]
-    source_root = Path(__file__).resolve().parents[3]
-    authored = yaml.safe_load(
-        (
-            source_root / "config/catalog/resources/models/virtual/vllm-sr.yaml"
-        ).read_text()
-    )
-    provenance = {model["id"]: model["verification"] for model in authored}
+    tree = compose.default()
     asset_root = model_catalog._model_assets_root().joinpath("latest")
-    assert len(virtual) == 5
+    assert sorted(model["recipe"] for model in virtual) == sorted(tree.routing)
     for model in virtual:
+        recipe = tree.recipe(model["recipe"])
+        assert model["id"] == model["entrypoint"] == recipe["entrypoint"]
         assert model["generation"] == 1
-        assert model["policy_version"] == "4.0.0"
-        assert {
-            key: value
-            for key, value in model["verification"].items()
-            if key != "asset_sha256"
-        } == provenance[model["id"]]
-        bundle = asset_root.joinpath(model["asset"])
-        metadata = yaml.safe_load(bundle.joinpath("metadata.yaml").read_text())
-        assert model["policy_version"] == metadata["version"]
-        asset = yaml.safe_load(bundle.joinpath("config.yaml").read_text())
-        recipe = next(
-            item for item in asset["recipes"] if item["name"] == model["recipe"]
+        assert model["policy_version"] == recipe["version"]
+        metadata = yaml.safe_load(
+            asset_root.joinpath(model["asset"], "metadata.yaml").read_text()
         )
-        backend_decisions = [
-            decision
-            for decision in recipe["routing"]["decisions"]
-            if not any(
-                plugin["type"] == "fast_response"
-                for plugin in decision.get("plugins", [])
-            )
-        ]
+        assert metadata["version"] == recipe["version"]
+        pools = sorted(
+            {
+                binding["pool"]
+                for binding in recipe["bindings"].values()
+                if binding.get("pool")
+            }
+        )
         assert [role["name"] for role in model["roles"]] == [
-            decision["name"] for decision in backend_decisions
+            *build._slots(recipe),
+            *pools,
         ]
-        for role, decision in zip(model["roles"], backend_decisions, strict=True):
+        for role in model["roles"]:
             assert role["required"] is True
-            assert role["minimum_candidates"] == decision.get("algorithm", {}).get(
-                "minimum_candidates", 1
-            )
-            quality_index = (
-                decision.get("algorithm", {})
-                .get("multi_factor", {})
-                .get("quality", {})
-                .get("index")
-            )
+            assert role["minimum_candidates"] == 1
+            assert role["recommended_pool"]
             for model_id in role["recommended_pool"]:
-                card = models[model_id]
-                assert card["kind"] == "physical"
-                assert card["limits"]["context_window_size"] > 0
-                assert card["limits"]["max_output_tokens"] > 0
-                if quality_index:
-                    assert any(
-                        result["model"] == model_id
-                        and result["index"] == quality_index
-                        and result["status"] == "available"
-                        and result["score"] is not None
-                        for result in document["index_results"]
-                    )
-        if model["recipe"] == "vault":
-            assert "local_only" not in model["traits"]
-            assert all(not role["recommended_pool"] for role in model["roles"])
+                assert models[model_id]["kind"] == "physical"

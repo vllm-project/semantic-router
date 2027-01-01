@@ -83,6 +83,7 @@ func TestSettingsFingerprintKeepsGlobalDefaultsSeparateFromRecipePolicy(t *testi
 	before := settingsFingerprint(cfg)
 	cfg.Strategy = config.RoutingStrategyConfidence
 	cfg.Fallback = &fallback.FallbackPolicy{Enabled: true, MaxAttempts: 7}
+	cfg.SessionNamespace = "coding"
 	if settingsFingerprint(cfg) != before {
 		t.Fatal("default recipe policy changed the shared settings fingerprint")
 	}
@@ -97,18 +98,14 @@ func TestSettingsFingerprintKeepsGlobalDefaultsSeparateFromRecipePolicy(t *testi
 	}
 }
 
-func TestSettingsFingerprintTracksGlobalReplayCaptureDefaults(t *testing.T) {
-	cfg := &config.RouterConfig{}
-	cfg.RouterReplay.Enabled = true
-	before := settingsFingerprint(cfg)
-	falseValue := false
-	cfg.RouterReplay.CapturePersonalData = &falseValue
-	if settingsFingerprint(cfg) == before {
-		t.Fatal("global Replay privacy default was omitted from the settings fingerprint")
+func TestSettingsFingerprintTracksGlobalPlugins(t *testing.T) {
+	replay := func(configuration map[string]interface{}) []config.DecisionPlugin {
+		return []config.DecisionPlugin{{Type: config.DecisionPluginRouterReplay, Configuration: config.MustStructuredPayload(configuration)}}
 	}
-	before = settingsFingerprint(cfg)
-	falseValue = true
+	cfg := &config.RouterConfig{GlobalPlugins: replay(map[string]interface{}{"enabled": true})}
+	before := settingsFingerprint(cfg)
+	cfg.GlobalPlugins = replay(map[string]interface{}{"enabled": true, "prompt_capture": config.PromptCaptureVerified})
 	if settingsFingerprint(cfg) == before {
-		t.Fatal("updated Replay privacy default was omitted from the settings fingerprint")
+		t.Fatal("global.plugins was omitted from the settings fingerprint")
 	}
 }

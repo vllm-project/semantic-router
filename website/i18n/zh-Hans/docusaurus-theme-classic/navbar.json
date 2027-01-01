@@ -31,10 +31,6 @@
     "message": "社区",
     "description": "Navbar item with label Community"
   },
-  "item.label.Leaderboard": {
-    "message": "排行榜",
-    "description": "Navbar item with label Leaderboard"
-  },
   "item.label.Governance": {
     "message": "治理机制",
     "description": "Navbar item with label Governance"
@@ -59,21 +55,13 @@
     "message": "更多",
     "description": "Navbar item with label More"
   },
-  "item.label.Model Hub": {
-    "message": "模型库",
-    "description": "Navbar item with label Model Hub"
+  "item.label.Recipes": {
+    "message": "路由配方",
+    "description": "Navbar item with label Recipes"
   },
   "item.label.Hugging Face": {
     "message": "Hugging Face",
     "description": "Navbar item with label Hugging Face"
-  },
-  "item.label.Discussions": {
-    "message": "讨论区",
-    "description": "Navbar item with label Discussions"
-  },
-  "item.label.Dashboard": {
-    "message": "控制台",
-    "description": "Navbar item with label Dashboard"
   },
   "item.label.GitHub": {
     "message": "GitHub",
@@ -83,9 +71,9 @@
     "message": "模型库",
     "description": "Navbar item with label Models"
   },
-  "item.label.Latest (unreleased)": {
-    "message": "最新版（未发布）",
-    "description": "Navbar item with label Latest (unreleased)"
+  "item.label.Latest (main)": {
+    "message": "最新版（main）",
+    "description": "Navbar item with label Latest (main)"
   },
   "item.label.v0.4": {
     "message": "v0.4",

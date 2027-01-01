@@ -82,6 +82,38 @@ def append_backend_section(ctx):
                 "Instrumented model error events. Use Inference outcomes for request-level denominators; "
                 "these diagnostic events are not a disjoint terminal-request counter.",
             ),
+            (
+                "Provider prompt-cache reads and writes",
+                [
+                    create_target(
+                        rate_sum("llm_provider_cache_read_tokens_total", "model"),
+                        "{{model}} reads",
+                    ),
+                    create_target(
+                        rate_sum(
+                            "llm_provider_cache_write_tokens_total", "model, retention"
+                        ),
+                        "{{model}} writes / {{retention}}",
+                        "B",
+                    ),
+                ],
+                "tps",
+                "Prompt tokens the provider served from its own prompt cache, and tokens it wrote there by retention tier, "
+                "unknown when it names none. From settled usage that reports them. Router response-cache hits are not provider "
+                "reads. Responses without this usage add nothing, so read a gap with the usage states.",
+            ),
+            (
+                "Provider prompt-cache usage states",
+                [
+                    create_target(
+                        rate_sum("llm_provider_cache_responses_total", "model, state"),
+                        "{{model}} / {{state}}",
+                    )
+                ],
+                "ops",
+                "Settled responses by provider prompt-cache usage: complete, partial (some cache fields not reported, "
+                "such as writes on OpenAI Chat), unavailable or invalid. Reads count only under complete and partial.",
+            ),
         ]
     )
 
@@ -154,7 +186,7 @@ def append_plugin_cache_section(ctx):
 
 def append_accounting_section(ctx):
     coverage = (
-        "Detailed attempt instrumentation currently covers Confidence execution. "
+        "Detailed attempt instrumentation currently covers escalate execution. "
         "An absent series for another algorithm does not prove zero attempts. "
     )
     price_basis = (

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 var (
@@ -23,15 +24,50 @@ var (
 	errNonCanonicalField  = errors.New("non-canonical JSON field")
 )
 
+// unknownJSONField is a member the wire contract does not define, by its path
+// from the document walked. It reaches the client: a client that adds a field
+// learns which one to drop.
+type unknownJSONField struct{ path string }
+
+func (e unknownJSONField) Error() string {
+	return fmt.Sprintf("%s: unknown field %q", errNonCanonicalField, e.path)
+}
+
+func (e unknownJSONField) Is(target error) bool { return target == errNonCanonicalField }
+
+// mistypedJSONField is a member whose value is not the object or array its
+// wire type holds, described as want and got.
+type mistypedJSONField struct{ path, want, got string }
+
+func (e mistypedJSONField) Error() string {
+	return fmt.Sprintf("%s: %q is %s, not %s", errNonCanonicalField, e.path, e.got, e.want)
+}
+
+func (e mistypedJSONField) Is(target error) bool { return target == errNonCanonicalField }
+
+// nonCanonicalFieldMessage is the client's message for a non-canonical field,
+// naming the field when it is one the contract does not define.
+func nonCanonicalFieldMessage(err error) string {
+	var unknown unknownJSONField
+	if errors.As(err, &unknown) {
+		return fmt.Sprintf("request JSON contains a non-canonical field: unknown field %q", unknown.path)
+	}
+	return "request JSON contains a non-canonical field"
+}
+
 func decodeWire(body []byte, target any, policy llmprotocol.Policy) error {
 	return decodeWireJSON(body, target, policy, true)
 }
 
-// decodeWireValue validates and decodes a nested client JSON value. Unlike a
-// request envelope, a nested value may be an array or scalar. It still receives
-// the same size, UTF-8, duplicate-key, depth, unknown-field, and trailing-data
-// enforcement as the top-level document.
+// decodeWireValue decodes a value nested in a request that decodeWire has
+// validated as a whole. Unlike the request envelope, it may be an array or
+// scalar. UTF-8, duplicate keys and depth hold for it as a part of that
+// document, so only its type and its members are left to check; one that fails
+// there is validated by itself, which says what is wrong with it.
 func decodeWireValue(body []byte, target any, policy llmprotocol.Policy) error {
+	if wirejson.Decode(body, target, wirejson.Options{Strict: rejectUnknownFields(body, policy), Shared: true, Checked: true}) {
+		return nil
+	}
 	return decodeWireJSON(body, target, policy, false)
 }
 
@@ -43,11 +79,18 @@ func decodeWireJSON(body []byte, target any, policy llmprotocol.Policy, requireO
 	if err := validateClientJSONDocument(body, policy, requireObject, exactType); err != nil {
 		return err
 	}
+	if wirejson.Decode(body, target, wirejson.Options{Shared: true, Checked: true}) {
+		return nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	if exactType != nil {
 		decoder.DisallowUnknownFields()
 	}
 	if err := decoder.Decode(target); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if requireObject && errors.As(err, &typeErr) && typeErr.Field != "" {
+			return invalidTypeError(jsonFieldPath(reflect.TypeOf(target), typeErr.Field), jsonTypeName(typeErr.Type), jsonValueName(typeErr.Value), err)
+		}
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_json", "request JSON is invalid", err)
 	}
 	if err := requireEOF(decoder); err != nil {
@@ -61,6 +104,9 @@ func decodeWireJSON(body []byte, target any, policy llmprotocol.Policy, requireO
 func validateClientJSONDocument(body []byte, policy llmprotocol.Policy, requireObject bool, exactType reflect.Type) error {
 	if len(body) == 0 || len(body) > policy.Limits.BodyBytes {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "body_limit", "request body is empty or exceeds the configured limit", nil)
+	}
+	if isPlainJSONDocument(body, policy, requireObject, exactType) {
+		return nil
 	}
 	if !utf8.Valid(body) {
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_utf8", "request JSON is not valid UTF-8", nil)
@@ -79,11 +125,18 @@ func validateClientJSONDocument(body []byte, policy llmprotocol.Policy, requireO
 			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "trailing_json", "request body contains trailing JSON", err)
 		}
 		if errors.Is(err, errNonCanonicalField) {
-			return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_json", "request JSON contains a non-canonical field", err)
+			return requestFieldError(err, requireObject)
 		}
 		return llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_json", "request JSON is invalid", err)
 	}
 	return nil
+}
+
+// isPlainJSONDocument reports a document that passes every check there is, in one pass. What
+// is wrong with one that doesn't is for the checks themselves to say.
+func isPlainJSONDocument(body []byte, policy llmprotocol.Policy, requireObject bool, exactType reflect.Type) bool {
+	return (!requireObject || hasJSONObjectEnvelope(body)) &&
+		wirejson.Check(body, wirejson.Rules{Depth: policy.Limits.JSONDepth, FoldNames: true, Shape: jsonShapeOf(exactType)})
 }
 
 func decodeProviderWire(body []byte, target any, policy llmprotocol.Policy) error {
@@ -153,8 +206,13 @@ func decodeProviderJSONCanonical(
 				return nil, nil, nonCanonicalUpstreamField(err)
 			}
 		}
+		if wirejson.Decode(canonical, target, wirejson.Options{Strict: true}) {
+			return canonical, dropped, nil
+		}
 		decoder = json.NewDecoder(bytes.NewReader(canonical))
 		decoder.DisallowUnknownFields()
+	} else if wirejson.Decode(canonical, target, wirejson.Options{}) {
+		return canonical, dropped, nil
 	}
 	if err := decoder.Decode(target); err != nil {
 		return canonical, dropped, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json", "upstream response JSON is invalid", err)
@@ -175,6 +233,9 @@ func nonCanonicalUpstreamField(err error) error {
 func validateProviderJSONDocument(body []byte, policy llmprotocol.Policy, requireObject bool, exactType reflect.Type) error {
 	if len(body) == 0 || len(body) > policy.Limits.BodyBytes {
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "upstream_body_limit", "upstream response is empty or too large", nil)
+	}
+	if isPlainJSONDocument(body, policy, requireObject, exactType) {
+		return nil
 	}
 	if !utf8.Valid(body) {
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_utf8", "upstream response JSON is not valid UTF-8", nil)
@@ -198,6 +259,39 @@ func validateProviderJSONDocument(body []byte, policy llmprotocol.Policy, requir
 		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json", "upstream response JSON is invalid", err)
 	}
 	return nil
+}
+
+// jsonString is the text of a JSON string, and none of a null. ok is false for all else,
+// such as the list that many members take in place of a text.
+func jsonString(raw []byte) (text string, ok bool) {
+	if first := bytes.TrimLeft(raw, " \t\r\n"); len(first) == 0 || first[0] != '"' && first[0] != 'n' {
+		return "", false
+	}
+	ok = decodeCheckedJSON(raw, &text) == nil
+	return text, ok
+}
+
+// jsonMembers are the members of a JSON object, each a part of raw.
+func jsonMembers(raw []byte) (members map[string]json.RawMessage, err error) {
+	err = decodeCheckedJSON(raw, &members)
+	return members, err
+}
+
+// jsonType is the type of a JSON object, by which the variants of a union are told apart.
+func jsonType(raw []byte) (string, error) {
+	var union struct {
+		Type string `json:"type"`
+	}
+	err := decodeCheckedJSON(raw, &union)
+	return union.Type, err
+}
+
+// decodeCheckedJSON is json.Unmarshal for a part of a document that was validated as a whole.
+func decodeCheckedJSON(raw []byte, target any) error {
+	if wirejson.Decode(raw, target, wirejson.Options{Shared: true, Checked: true}) {
+		return nil
+	}
+	return json.Unmarshal(raw, target)
 }
 
 func hasJSONObjectEnvelope(body []byte) bool {
@@ -421,6 +515,16 @@ func isJSONObject(body []byte, maximumDepth int) bool {
 	return llmprotocol.ValidateJSONObject(body, maximumDepth) == nil
 }
 
+// isTruncatedJSONObject reports arguments that stop before or inside a JSON
+// object, the only shapes an output limit leaves behind: vLLM can end a call
+// right after its name with no arguments. The prefix must pass the same
+// duplicate-key and depth rules as a complete object. A complete non-object,
+// trailing data or a syntax error mid-body is malformed, never cut.
+func isTruncatedJSONObject(body []byte, maximumDepth int) bool {
+	_, truncated := llmprotocol.TruncatedJSONObject(string(body), maximumDepth)
+	return truncated
+}
+
 var jsonRawMessageType = reflect.TypeOf(json.RawMessage{})
 
 // exactJSONShape returns the struct, slice or array type whose member names
@@ -442,10 +546,48 @@ func exactJSONShape(targetType reflect.Type) reflect.Type {
 	return nil
 }
 
+var jsonShapes sync.Map // reflect.Type to *wirejson.Shape
+
+// jsonShapeOf is exactJSONShape of a type and of all below it, for wirejson.Check.
+func jsonShapeOf(targetType reflect.Type) *wirejson.Shape {
+	if targetType = exactJSONShape(targetType); targetType == nil {
+		return nil
+	}
+	if known, ok := jsonShapes.Load(targetType); ok {
+		return known.(*wirejson.Shape)
+	}
+	building := map[reflect.Type]*wirejson.Shape{}
+	known, _ := jsonShapes.LoadOrStore(targetType, buildJSONShape(targetType, building))
+	return known.(*wirejson.Shape)
+}
+
+func buildJSONShape(targetType reflect.Type, building map[reflect.Type]*wirejson.Shape) *wirejson.Shape {
+	if targetType = exactJSONShape(targetType); targetType == nil {
+		return nil
+	}
+	if known, ok := building[targetType]; ok {
+		return known // a type that holds itself
+	}
+	shape := &wirejson.Shape{}
+	building[targetType] = shape
+	if targetType.Kind() != reflect.Struct {
+		shape.Element = buildJSONShape(targetType.Elem(), building)
+		return shape
+	}
+	shape.Members = map[string]*wirejson.Shape{}
+	for name, field := range exactJSONStructFields(targetType) {
+		shape.Members[name] = buildJSONShape(field.typeOf, building)
+	}
+	return shape
+}
+
 type jsonWalker struct {
 	decoder      *json.Decoder
 	maximumDepth int
 	fieldErr     error
+	// path is where the walk is, as messages[].content: member names joined
+	// by dots, and [] for an array's elements.
+	path string
 }
 
 func (walker *jsonWalker) value(depth int, shape reflect.Type) error {
@@ -458,12 +600,12 @@ func (walker *jsonWalker) value(depth int, shape reflect.Type) error {
 	}
 	delimiter, ok := token.(json.Delim)
 	if shape != nil && token != nil {
-		want := json.Delim('[')
+		want, wantName := json.Delim('['), "an array"
 		if shape.Kind() == reflect.Struct {
-			want = '{'
+			want, wantName = '{', "an object"
 		}
 		if !ok || delimiter != want {
-			walker.fieldError(fmt.Errorf("%w: %s value is not %q", errNonCanonicalField, shape, want))
+			walker.fieldError(mistypedJSONField{path: walker.path, want: wantName, got: jsonTokenName(token)})
 			shape = nil
 		}
 	}
@@ -503,18 +645,24 @@ func (walker *jsonWalker) object(depth int, shape reflect.Type) error {
 			return fmt.Errorf("%w %q", errDuplicateJSONField, key)
 		}
 		seen[canonicalKey] = struct{}{}
+		parent := walker.path
+		walker.path = key
+		if parent != "" {
+			walker.path = parent + "." + key
+		}
 		var memberShape reflect.Type
 		if fields != nil {
 			memberType, known := fields[key]
 			if known {
 				memberShape = exactJSONShape(memberType.typeOf)
 			} else {
-				walker.fieldError(fmt.Errorf("%w: unknown field %q", errNonCanonicalField, key))
+				walker.fieldError(unknownJSONField{path: walker.path})
 			}
 		}
 		if err := walker.value(depth+1, memberShape); err != nil {
 			return err
 		}
+		walker.path = parent
 	}
 	closing, err := walker.decoder.Token()
 	if err != nil || closing != json.Delim('}') {
@@ -528,11 +676,14 @@ func (walker *jsonWalker) array(depth int, shape reflect.Type) error {
 	if shape != nil {
 		elementShape = exactJSONShape(shape.Elem())
 	}
+	parent := walker.path
+	walker.path = parent + "[]"
 	for walker.decoder.More() {
 		if err := walker.value(depth+1, elementShape); err != nil {
 			return err
 		}
 	}
+	walker.path = parent
 	closing, err := walker.decoder.Token()
 	if err != nil || closing != json.Delim(']') {
 		return fmt.Errorf("unterminated array")
@@ -566,7 +717,7 @@ func responseEnvelope(format llmprotocol.WireFormat, body []byte, generation uin
 
 func appendLossy(diagnostics *llmprotocol.Diagnostics, policy llmprotocol.Policy, source, target llmprotocol.WireFormat, field, reason string) error {
 	if policy.LossyFeatures == llmprotocol.LossyReject && !slices.Contains(policy.AllowedLossyFields, field) {
-		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "lossy_translation", "translation would lose "+field, nil)
+		return llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "lossy_translation", "translation would lose "+field+llmprotocol.OptInHint(field), nil)
 	}
 	if len(*diagnostics) < policy.Limits.Diagnostics {
 		*diagnostics = append(*diagnostics, llmprotocol.Diagnostic{
@@ -585,13 +736,13 @@ func rejectUnsupportedRequestField(field string, value json.RawMessage) error {
 	return llmprotocol.NewError(
 		llmprotocol.ErrorUnsupportedFeature,
 		"unsupported_"+strings.ReplaceAll(field, ".", "_"),
-		field+" is not supported by the protocol-neutral request contract",
+		field+" is not supported by the Router"+llmprotocol.OptInHint(field),
 		nil,
 	)
 }
 
 func rejectUnsupportedRequestFields(fields map[string]json.RawMessage) error {
-	names := make([]string, 0, len(fields))
+	var names []string
 	for name, value := range fields {
 		trimmed := bytes.TrimSpace(value)
 		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
@@ -629,18 +780,29 @@ func appendProviderFieldOmission(
 	}}, policy.Limits.Diagnostics)
 }
 
-func hasParticipantNames(request llmprotocol.Request) bool {
-	for _, instruction := range request.Instructions {
-		if instruction.Name != "" {
-			return true
+// optInDeferLoading returns a tool's defer_loading value for the usual
+// rejection. When the operator accepts the loss it drops the value instead, so
+// the tool reaches the backend with its full definition, and reports the loss
+// once per request.
+func optInDeferLoading(
+	value json.RawMessage,
+	policy llmprotocol.Policy,
+	source llmprotocol.WireFormat,
+	diagnostics *llmprotocol.Diagnostics,
+) json.RawMessage {
+	trimmed := bytes.TrimSpace(value)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) ||
+		!slices.Contains(policy.AllowedLossyFields, llmprotocol.LossyFieldToolDeferLoading) {
+		return value
+	}
+	for _, diagnostic := range *diagnostics {
+		if diagnostic.Field == llmprotocol.LossyFieldToolDeferLoading {
+			return nil
 		}
 	}
-	for _, message := range request.Messages {
-		if message.Name != "" {
-			return true
-		}
-	}
-	return false
+	appendProviderFieldOmission(diagnostics, policy, source, llmprotocol.LossyFieldToolDeferLoading,
+		"tools are sent in full instead of loading on demand and tool references reach the backend as the tool name")
+	return nil
 }
 
 func appendProviderFieldOmissions(
@@ -660,6 +822,34 @@ func appendProviderFieldOmissions(
 	for _, name := range names {
 		appendProviderFieldOmission(diagnostics, policy, source, name, reason)
 	}
+}
+
+// carriesValue reports whether a JSON member holds anything: null, an empty
+// string, list or object, and one of nothing but those, hold nothing. Providers
+// send such members by default, as OpenAI does "logprobs": [] with every delta.
+func carriesValue(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	switch string(trimmed) {
+	case "", "null", `""`, "[]", "{}":
+		return false
+	}
+	switch trimmed[0] {
+	case '[':
+		var items []json.RawMessage
+		return json.Unmarshal(trimmed, &items) != nil || slices.ContainsFunc(items, carriesValue)
+	case '{':
+		var members map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &members) != nil {
+			return true
+		}
+		for _, member := range members {
+			if carriesValue(member) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func canonicalRole(value string) (llmprotocol.Role, error) {
@@ -718,8 +908,16 @@ func decodeDataURL(raw string) (mediaType, data string, ok bool) {
 	return mediaType, data, true
 }
 
+// appendRawJSON appends a value that was kept as it was written.
+func appendRawJSON(out []byte, raw json.RawMessage) ([]byte, error) {
+	if appended, ok := wirejson.AppendCompact(out, raw); ok {
+		return appended, nil
+	}
+	return nil, fmt.Errorf("a value kept as it was written is not JSON")
+}
+
 func marshalWire(value any) ([]byte, error) {
-	body, err := json.Marshal(value)
+	body, err := wirejson.Marshal(value)
 	if err != nil {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorInternal, "encode_wire", "wire response could not be encoded", err)
 	}

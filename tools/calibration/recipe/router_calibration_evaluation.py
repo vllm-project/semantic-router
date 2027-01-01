@@ -77,6 +77,8 @@ def _build_request_payload(
         payload["tools"] = list(probe.tools)
     if probe.tool_choice is not None:
         payload["tool_choice"] = copy.deepcopy(probe.tool_choice)
+    if probe.agent:
+        payload["preview_context"] = {"agent": dict(probe.agent)}
     request_value = payload["messages"] if probe.messages else payload["text"]
     value_limit = _request_value_byte_limit(
         probe.probe_id,
@@ -482,7 +484,7 @@ def compare_eval_selection(
         "static": {"selected", "execution_required"},
         "multi_factor": {"selected", "execution_required"},
         "latency_aware": {"selected", "execution_required"},
-        "decision": {"selected", "execution_required"},
+        "systemone": {"selected", "execution_required"},
         # Multi-model algorithms expose a configured final-output model when
         # one exists; otherwise their final model is known only after execution.
         "workflows": {"planned_final", "execution_required"},

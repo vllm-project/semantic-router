@@ -1,3 +1,8 @@
+---
+title: NOT Decisions
+description: A NOT decision matches only when its child condition does not match. Use it to make an exclusion explicit in route policy.
+---
+
 # NOT Decisions
 
 ## Overview
@@ -29,19 +34,20 @@ Use `NOT` when:
 ## Configuration
 
 ```yaml
-routing:
-  decisions:
-    - name: safe_only_route
-      description: Match only when the known prompt-injection signal is absent.
-      priority: 70
-      rules:
-        operator: NOT
-        conditions:
-          - type: jailbreak
-            name: prompt_injection
-      modelRefs:
-        - model: qwen2.5:3b
-          use_reasoning: false
+recipes:
+  - name: default
+    decisions:
+      - name: safe_only_route
+        description: Match only when the known prompt-injection signal is absent.
+        priority: 70
+        rules:
+          operator: NOT
+          conditions:
+            - type: jailbreak
+              name: prompt_injection
+        modelRefs:
+          - model: qwen2.5:3b
+            use_reasoning: false
 ```
 
 Use `NOT` sparingly and keep the excluded signal explicit, otherwise the decision becomes hard to audit.

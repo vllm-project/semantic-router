@@ -1,3 +1,8 @@
+---
+title: AND Decisions
+description: An AND decision matches only when every child condition matches. Use it for narrow routes that require several independent facts.
+---
+
 # AND Decisions
 
 ## Overview
@@ -29,21 +34,22 @@ Use `AND` when:
 ## Configuration
 
 ```yaml
-routing:
-  decisions:
-    - name: urgent_business_route
-      description: Match only when business intent and urgent language appear together.
-      priority: 140
-      rules:
-        operator: AND
-        conditions:
-          - type: domain
-            name: business
-          - type: keyword
-            name: urgent_keywords
-      modelRefs:
-        - model: qwen2.5:3b
-          use_reasoning: false
+recipes:
+  - name: default
+    decisions:
+      - name: urgent_business_route
+        description: Match only when business intent and urgent language appear together.
+        priority: 140
+        rules:
+          operator: AND
+          conditions:
+            - type: domain
+              name: business
+            - type: keyword
+              name: urgent_keywords
+        modelRefs:
+          - model: qwen2.5:3b
+            use_reasoning: false
 ```
 
 Use `AND` when a model should only activate for a narrow, high-confidence slice of traffic.
