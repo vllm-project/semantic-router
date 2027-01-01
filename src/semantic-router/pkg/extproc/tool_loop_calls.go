@@ -78,7 +78,8 @@ func readLoopCall(key sessionMemoKey, ttl time.Duration, now time.Time) (toolLoo
 }
 
 // recordLoopCalls remembers the loop of each tool call in a reply the client
-// receives, when protection keeps that loop's state.
+// receives, and whether the conversation waits for tools now, when protection
+// keeps that loop's state.
 func (r *OpenAIRouter) recordLoopCalls(ctx *RequestContext, response *llmprotocol.Response) {
 	owner, continuity := ctx.committedSessionDecision, ctx.compactionContinuity
 	if response == nil || owner == nil || continuity == nil || continuity.calls == "" ||
@@ -94,13 +95,14 @@ func (r *OpenAIRouter) recordLoopCalls(ctx *RequestContext, response *llmprotoco
 	if err != nil {
 		return
 	}
-	ttl, now := r.sessionMemoTTL(), time.Now()
+	ttl, now, called := r.sessionMemoTTL(), time.Now(), false
 	for _, items := range append([][]llmprotocol.OutputItem{received.Output}, received.Alternatives...) {
 		for _, item := range items {
 			for _, content := range item.Content {
 				if content.ToolCall == nil || content.ToolCall.ID == "" {
 					continue
 				}
+				called = true
 				key, value := loopCallKey(continuity.calls, content.ToolCall.ID), string(encoded)
 				if known, held := readLoopCall(key, ttl, now); held && known.Key != loop.Key {
 					value = ""
@@ -109,6 +111,7 @@ func (r *OpenAIRouter) recordLoopCalls(ctx *RequestContext, response *llmprotoco
 			}
 		}
 	}
+	r.noteToolsInFlight(continuity, called)
 }
 
 // newestLoopCall is the loop of the newest tool call in the request's history:

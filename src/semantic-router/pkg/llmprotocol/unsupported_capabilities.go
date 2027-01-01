@@ -7,13 +7,13 @@ import (
 )
 
 // declarableUnsupported are the capabilities a model may list in
-// unsupported_capabilities: the optional sampling controls the Router then
-// leaves out, and the developer role, whose messages it then sends as system
-// messages.
+// unsupported_capabilities: the optional sampling controls and request options
+// the Router then leaves out, and the developer role, whose messages it then
+// sends as system messages.
 func declarableUnsupported() []Capability {
-	capabilities := make([]Capability, 0, len(optionalSamplingControls)+1)
-	for _, control := range optionalSamplingControls {
-		capabilities = append(capabilities, control.capability)
+	var capabilities []Capability
+	for _, option := range slices.Concat(optionalSamplingControls, optionalRequestOptions) {
+		capabilities = append(capabilities, option.capability)
 	}
 	return append(capabilities, CapabilityDeveloperRole)
 }

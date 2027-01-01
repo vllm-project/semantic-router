@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
@@ -64,7 +65,8 @@ const (
 	// with, a user message.
 	codexSummaryPrefix = "Another language model started to solve this problem and produced a summary of its thinking process."
 	// compactionContinuityWindow is how soon after a conversation's last main
-	// request a request from a new start can continue it.
+	// request a request from a new start can continue it. A conversation that
+	// waits for its tools is continued whenever they end.
 	compactionContinuityWindow = 10 * time.Minute
 	// compactionContinuationReason is the protection reason of the request
 	// that continues a compacted conversation.
@@ -84,14 +86,17 @@ func resetCompactionContinuityForTesting() {
 }
 
 // conversationInFlight is a session's conversation as its last main request
-// left it.
+// and the reply to it left it.
 type conversationInFlight struct {
 	// Key is the conversation's protection memory key.
 	Key string `json:"k"`
 	// Instruction is the digest of the instruction in flight.
 	Instruction string `json:"i,omitempty"`
-	// At is when that request came, in unix milliseconds.
+	// At is when that request came, or a reply that changed Waits, in unix
+	// milliseconds.
 	At int64 `json:"t"`
+	// Waits says that the reply called tools, which may run for hours.
+	Waits bool `json:"w,omitempty"`
 }
 
 // compactionContinuity is the memory key a request's conversation resolved
@@ -106,6 +111,10 @@ type compactionContinuity struct {
 	// scope its reply's own calls are remembered in.
 	turn  int
 	calls string
+	// inFlight is the note of the session's conversation in flight, which is
+	// kept in the scope session. It is nil for a request that leaves none.
+	inFlight *conversationInFlight
+	session  string
 }
 
 // continuesCompaction reports whether the request is the first of a
@@ -161,12 +170,42 @@ func (r *OpenAIRouter) continuedConversation(ctx *RequestContext, identity *rout
 		r.followStart(ctx, identity, resolved)
 	}
 	if compactionContinuityApplies(ctx, identity) && ctx.learningPreview == nil {
-		now := time.Now()
-		recordConversationInFlight(compactionContinuityScope(ctx, identity.sessionID), conversationInFlight{
-			Key: resolved.key, Instruction: instructionDigest(instructionInFlight(ctx.SemanticRequest)), At: now.UnixMilli(),
-		}, r.sessionMemoTTL(), now)
+		resolved.session = compactionContinuityScope(ctx, identity.sessionID)
+		resolved.inFlight = r.noteConversationInFlight(ctx, resolved)
 	}
 	return resolved
+}
+
+// noteConversationInFlight notes the conversation of a main request as its
+// session's in flight, and returns the note. The steps of a loop leave it as it
+// is: the conversation waits for its tools until a reply calls none
+// (noteToolsInFlight).
+func (r *OpenAIRouter) noteConversationInFlight(ctx *RequestContext, resolved *compactionContinuity) *conversationInFlight {
+	now, ttl := time.Now(), r.sessionMemoTTL()
+	conversation := conversationInFlight{
+		Key: resolved.key, Instruction: instructionDigest(instructionInFlight(ctx.SemanticRequest)), At: now.UnixMilli(),
+	}
+	if ctx.turnKind() == headers.TurnKindTool {
+		entry, _ := routerCompactionContinuity.get(sessionMemoKey{scope: resolved.session, id: "conversation"}, ttl, now)
+		var noted conversationInFlight
+		_ = json.Unmarshal([]byte(entry.value), &noted)
+		if noted == (conversationInFlight{Key: conversation.Key, Instruction: conversation.Instruction, At: noted.At, Waits: true}) {
+			return &noted
+		}
+	}
+	recordConversationInFlight(resolved.session, conversation, ttl, now)
+	return &conversation
+}
+
+// noteToolsInFlight has the note of the conversation in flight say whether the
+// reply to its request called tools.
+func (r *OpenAIRouter) noteToolsInFlight(continuity *compactionContinuity, called bool) {
+	if continuity.inFlight == nil || continuity.inFlight.Waits == called {
+		return
+	}
+	now := time.Now()
+	continuity.inFlight.Waits, continuity.inFlight.At = called, now.UnixMilli()
+	recordConversationInFlight(continuity.session, *continuity.inFlight, r.sessionMemoTTL(), now)
 }
 
 // followStart has a request go on with the conversation its start continues:
@@ -191,7 +230,7 @@ func (r *OpenAIRouter) followStart(ctx *RequestContext, identity *routerLearning
 		return
 	}
 	previous, ok := conversationInFlightOf(start.scope, ttl, now)
-	if !ok || previous.Key == resolved.derived || now.Sub(time.UnixMilli(previous.At)) > compactionContinuityWindow {
+	if !ok || previous.Key == resolved.derived || !previous.Waits && now.Sub(time.UnixMilli(previous.At)) > compactionContinuityWindow {
 		return
 	}
 	continues, resent := compactionSign(ctx, previous)

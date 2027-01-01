@@ -99,6 +99,7 @@ func decodeChatToolCall(wire chatToolCallWire) (llmprotocol.ToolCall, error) {
 		}
 		return llmprotocol.ToolCall{
 			Kind: llmprotocol.ToolKindCustom, ID: wire.ID, Name: wire.Custom.Name, Arguments: wire.Custom.Input,
+			ExtraContent: chatExtraContent(wire.ExtraContent),
 		}, nil
 	}
 	if (wire.Type != "" && wire.Type != "function") || wire.Custom != nil {
@@ -106,16 +107,21 @@ func decodeChatToolCall(wire chatToolCallWire) (llmprotocol.ToolCall, error) {
 			llmprotocol.ErrorUnsupportedFeature, "unsupported_tool_call", "only function and custom tool calls enter the model protocol", nil,
 		)
 	}
-	return llmprotocol.ToolCall{ID: wire.ID, Name: wire.Function.Name, Arguments: wire.Function.Arguments}, nil
+	return llmprotocol.ToolCall{
+		ID: wire.ID, Name: wire.Function.Name, Arguments: wire.Function.Arguments, ExtraContent: chatExtraContent(wire.ExtraContent),
+	}, nil
 }
 
 func encodeChatToolCall(call llmprotocol.ToolCall) chatToolCallWire {
 	if call.Kind == llmprotocol.ToolKindCustom {
-		return chatToolCallWire{ID: call.ID, Type: "custom", Custom: &chatCustomCallWire{Name: call.Name, Input: call.Arguments}}
+		return chatToolCallWire{
+			ID: call.ID, Type: "custom", Custom: &chatCustomCallWire{Name: call.Name, Input: call.Arguments}, ExtraContent: call.ExtraContent,
+		}
 	}
 	return chatToolCallWire{
 		ID: call.ID, Type: "function",
-		Function: chatFunctionCallWire{Name: call.Name, Arguments: call.Arguments},
+		Function:     chatFunctionCallWire{Name: call.Name, Arguments: call.Arguments},
+		ExtraContent: call.ExtraContent,
 	}
 }
 
@@ -128,6 +134,7 @@ func decodeChatToolCallDelta(wire chatChunkToolCallWire) (llmprotocol.ToolCall, 
 		}
 		return llmprotocol.ToolCall{
 			Kind: llmprotocol.ToolKindCustom, KindKnown: true, ID: wire.ID, Name: wire.Custom.Name, Arguments: wire.Custom.Input,
+			ExtraContent: chatExtraContent(wire.ExtraContent),
 		}, nil
 	}
 	if wire.Type != "" && wire.Type != "function" {
@@ -138,5 +145,6 @@ func decodeChatToolCallDelta(wire chatChunkToolCallWire) (llmprotocol.ToolCall, 
 	return llmprotocol.ToolCall{
 		KindKnown: wire.Type == "function" || wire.Function != (chatFunctionCallWire{}),
 		ID:        wire.ID, Name: wire.Function.Name, Arguments: wire.Function.Arguments,
+		ExtraContent: chatExtraContent(wire.ExtraContent),
 	}, nil
 }

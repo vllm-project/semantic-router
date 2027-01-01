@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -104,7 +105,10 @@ func TestAHeldToolTurnReadsItsResponseGuardsRequestConditions(t *testing.T) {
 // about the request to asked: a request that says "regulated" is of high risk
 // and needs fact checking, and 450 meters is an unsupported claim.
 func gatedGuardAnswers(asked *[]string) nativeRoutingDecider {
+	var mu sync.Mutex // the kinds of signals ask at the same time
 	return func(_ context.Context, _ string, request modelservice.Request) (modelservice.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		text := request.State
 		for _, part := range request.Parts {
 			text += "\n" + part

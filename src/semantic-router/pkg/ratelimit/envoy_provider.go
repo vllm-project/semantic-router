@@ -52,7 +52,8 @@ func (p *EnvoyRLSProvider) Name() string {
 }
 
 // Check sends a ShouldRateLimit request to the external RLS.
-// Descriptors are built from the request context: user_id, model, and each group.
+// Descriptors are built from the request context: user_id with the model the
+// Router selected, user_id with the model the client named, and each group.
 func (p *EnvoyRLSProvider) Check(ctx Context) (*Decision, error) {
 	descriptors := p.buildDescriptors(ctx)
 
@@ -92,8 +93,8 @@ func (p *EnvoyRLSProvider) Check(ctx Context) (*Decision, error) {
 }
 
 // decisiveStatus picks the descriptor status the Decision should describe. The
-// RLS returns one status per descriptor we sent (the user, then each group), in
-// order. An allowed request reports the first. A denied one reports the
+// RLS returns one status per descriptor we sent, in order, the user's first. An
+// allowed request reports the first. A denied one reports the
 // OVER_LIMIT status that resets last: a client told to retry before that would
 // be refused again, and the first status may belong to a scope that is fine.
 func decisiveStatus(statuses []*ratelimitv3.RateLimitResponse_DescriptorStatus, allowed bool) *ratelimitv3.RateLimitResponse_DescriptorStatus {
@@ -145,6 +146,14 @@ func (p *EnvoyRLSProvider) buildDescriptors(ctx Context) []*ratelimitv3common.Ra
 
 	descriptors := []*ratelimitv3common.RateLimitDescriptor{
 		{Entries: entries},
+	}
+	if ctx.NamedModel != "" {
+		descriptors = append(descriptors, &ratelimitv3common.RateLimitDescriptor{
+			Entries: []*ratelimitv3common.RateLimitDescriptor_Entry{
+				{Key: "user_id", Value: ctx.UserID},
+				{Key: "model", Value: ctx.NamedModel},
+			},
+		})
 	}
 
 	// Add group-based descriptors for group-specific rate limits

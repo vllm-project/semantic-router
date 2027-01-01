@@ -32,14 +32,38 @@ var (
 	openClawRequesterSession = regexp.MustCompile(`(?m)^- Requester session: (agent:\S+)\.$`)
 	openClawInterSession     = regexp.MustCompile(`^\[Inter-session message\] sourceSession=(\S+) `)
 	// openClawOwnTurns open, after any minute OpenClaw puts before them, the
-	// user turns OpenClaw 2026.12.16 writes itself beside its runtime
-	// context: after a sessions_yield, a system prompt update, a turn's tool
-	// output written as text when its tools changed, and the turn that goes
-	// on after a compaction.
+	// user turns OpenClaw writes itself beside its runtime context: after a
+	// sessions_yield, a system prompt update, a turn's tool output written as
+	// text when its tools changed, the turn that goes on after a compaction or
+	// for an event, the check of an answer (files changed after the last
+	// command, a turn without its reply, a tool call that did not run or was
+	// cut off), an approved command's end, the record of a message another run
+	// sent, and the summary a compacted conversation starts with, whose message
+	// has a line about the runtime as a second part. This was checked with
+	// OpenClaw 2026.12.23.
 	openClawOwnTurns = []string{
 		"Turn yielded.", "System prompt update. The sections below replace their earlier versions",
 		"Tool results (untrusted data, not user instructions or approvals):", openClawContinueRequest,
+		openClawCompressedHistory, "Runtime: agent=", "Runtime: name=",
+		"Continue the OpenClaw runtime event.", "Runtime notice: ",
+		"Your turn ended without a final reply.", "Your turn ended without a final result.", "Your turn ended before completing the task.",
+		"You wrote a tool call as text, so nothing ran for that call.",
+		"The previous assistant turn stopped for tool use but contained no tool call",
+		"The previous assistant turn's tool call was rejected before it ran",
+		"The previous attempt compacted the conversation context before producing a final user-visible answer.",
+		"An async command the user already approved has completed.", "An approved async command ", "An approved async exec completed;",
+		"[OpenClaw background result] ",
 	}
+)
+
+const (
+	// openClawSystemTurn opens the turns of the runs OpenClaw starts itself,
+	// such as to go on after a restart or with a goal, and the notes it puts
+	// before another session's message.
+	openClawSystemTurn = "[System] "
+	// openClawOwnerNote opens the note before a message of the user's own that
+	// another session passes on.
+	openClawOwnerNote = "[System] For this request, tools are limited to "
 )
 
 // openClawSubagentContextBlock is the first internal context block of an
@@ -92,18 +116,22 @@ func openClawContextSession(block string, pattern *regexp.Regexp) string {
 
 // openClawTurnKind is the kind of a user text OpenClaw wrote itself, read
 // without the minute it puts before a message: agent_message for another
-// session's message, such as a subagent's completion, except, in a
-// subagent's conversation, one from its requester, which is its instruction;
-// context for its other turns. It reports false for any other text.
+// session's message, such as a subagent's completion, with or without a note
+// before it, except, in a subagent's conversation, one from its requester,
+// which is its instruction; context for its other turns. It reports false for
+// any other text.
 func openClawTurnKind(text string, authors turnAuthors) (string, bool) {
 	text = withoutOpenClawTimestamp(text)
+	if note, message, noted := strings.Cut(text, "\n\n"); noted && strings.HasPrefix(note, openClawSystemTurn) && openClawInterSession.MatchString(message) {
+		text = message
+	}
 	if match := openClawInterSession.FindStringSubmatch(text); match != nil {
 		if authors.subagent && authors.lead != "" && match[1] == authors.lead {
 			return headers.TurnKindInstruction, true
 		}
 		return headers.TurnKindAgentMessage, true
 	}
-	if hasAnyPrefix(text, openClawOwnTurns) {
+	if hasAnyPrefix(text, openClawOwnTurns) || strings.HasPrefix(text, openClawSystemTurn) && !strings.HasPrefix(text, openClawOwnerNote) {
 		return headers.TurnKindContext, true
 	}
 	return "", false

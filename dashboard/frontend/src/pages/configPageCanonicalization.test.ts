@@ -176,4 +176,42 @@ describe('manager load and save', () => {
     expect(defaultRecipe.decisions[0].priority).toBe(300)
     expect(defaultRecipe.signals.keywords[0].keywords).toEqual(['price', 'cost'])
   })
+
+  it('round-trips a weighted default entrypoint without injecting a phantom default recipe', () => {
+    const rsiCanary = {
+      version: 'v0.5',
+      providers: { models: [{ name: 'model-a' }] },
+      recipes: [
+        { name: 'rsi', decisions: [route('base-route', 'model-a')] },
+        { name: 'rsi~canary', decisions: [route('canary-route', 'model-a')] },
+      ],
+      entrypoints: [
+        {
+          model_names: ['vllm-sr/auto'],
+          default: true,
+          targets: [
+            { recipe: 'rsi', weight: 90 },
+            { recipe: 'rsi~canary', weight: 10 },
+          ],
+        },
+      ],
+    } as unknown as ConfigData
+
+    const view = projectCanonicalConfigForManager(rsiCanary)
+    expect(view.default_recipe?.name).toBe('rsi')
+    expect(view.recipes?.map((recipe) => recipe.name)).toEqual(['rsi~canary'])
+    expect(view.entrypoints?.[0]).toEqual({
+      model_names: ['vllm-sr/auto'],
+      default: true,
+      targets: [
+        { recipe: 'default', weight: 90 },
+        { recipe: 'rsi~canary', weight: 10 },
+      ],
+    })
+    expect('recipe' in (view.entrypoints?.[0] ?? {})).toBe(false)
+
+    const saved = canonicalizeConfigForManagerSave(view)
+    expect(saved).toEqual(rsiCanary)
+    expect('recipe' in (saved.entrypoints?.[0] ?? {})).toBe(false)
+  })
 })

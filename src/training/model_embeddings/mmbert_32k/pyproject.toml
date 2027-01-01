@@ -7,12 +7,12 @@ dependencies = [
     # Lower bounds are the ones in requirements.txt; upper bounds stop at the next major.
     # accelerate is not imported by name. SentenceTransformerTrainer needs it.
     "accelerate>=1.12.0,<2",
-    "datasets>=4.5.0,<5",
+    "datasets>=5.0.1,<6",
     # The documented `hf download` command comes from this package.
     "huggingface-hub>=0.36.0,<1",
     "numpy>=2.2.2,<3",
     # foundation_integrity.py imports pyarrow.compute. Not in requirements.txt.
-    # datasets==4.5.0 requires pyarrow>=21. The cap is the next major after 26.
+    # datasets==5.0.1 requires pyarrow>=21. The cap is the next major after 26.
     "pyarrow>=21.0.0,<27",
     "safetensors>=0.5.2,<1",
     # requirements.txt pins 5.6.0. The pooling validator also accepts the 5.3
