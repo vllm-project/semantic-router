@@ -122,6 +122,10 @@ type SessionUsageParams struct {
 	// Reservation, when set, is the ReserveSessionTokens id this usage settles.
 	// It is closed under the same lock that records the usage.
 	Reservation uint64
+	// SettledBefore is what earlier usage of the same turn recorded while the
+	// reservation stayed open. The shared store learns a turn's usage only when
+	// the reservation closes, so it is charged there with this usage.
+	SettledBefore int64
 }
 
 type routerSessionState struct {
@@ -310,7 +314,7 @@ func RecordSessionUsage(p SessionUsageParams) {
 		CacheWrite1hTokens: p.CacheWrite1hTokens,
 		CompletionTokens:   p.CompletionTokens,
 	})
-	charge = int64(usage.PromptTokens + usage.CompletionTokens)
+	charge = int64(usage.PromptTokens+usage.CompletionTokens) + p.SettledBefore
 	st.cumulativePrompt += int64(usage.PromptTokens)
 	st.cumulativeCached += int64(usage.CachedInputTokens)
 	st.cumulativeCacheWrite += int64(usage.CacheWriteTokens)

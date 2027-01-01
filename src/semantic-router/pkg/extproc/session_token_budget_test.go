@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -253,6 +255,52 @@ func TestSessionTokenHoldEndsWithTheUsageItsTurnReports(t *testing.T) {
 			_, refusal = h.reserveTurn(SessionProvenanceHeader)
 			require.Equal(t, test.charged, refusal != nil)
 			require.False(t, refusal != nil && refusal.inFlight, "the hold is still open")
+		})
+	}
+}
+
+// The shared store learns a turn's usage when its hold closes. A Looper stream
+// that was cut short has recorded what its calls reported by then, and the store
+// is charged for that as well.
+func TestSessionTokenBudgetChargesACutLooperRunInTheSharedStore(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		prompt, output     int64
+		upstream, expected int
+	}{
+		{"less than the hold", 5, 5, http.StatusOK, 110},
+		{"more than the hold", 300, 200, http.StatusOK, 500},
+		{"no answer to charge", 5, 5, 0, 10},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newSessionTokenRoute(t, 1000)
+			server := miniredis.RunT(t)
+			store, err := sessiontelemetry.NewRedisRouterSessionStateStore(
+				sessiontelemetry.RedisRouterSessionStoreConfig{Address: server.Addr(), Timeout: time.Second})
+			require.NoError(t, err)
+			sessiontelemetry.SetRouterSessionStateStore(store)
+			t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })
+
+			ctx, refusal := h.reserveTurn(SessionProvenanceHeader)
+			require.Nil(t, refusal)
+			ctx.sessionTokens.prompt, ctx.sessionTokens.output = 10, 100
+			ctx.RequestModel, ctx.UpstreamStatusCode, ctx.LooperStreamingActive = "main-model", test.upstream, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{
+				PromptTokens: test.prompt, CompletionTokens: test.output, TotalTokens: test.prompt + test.output,
+			}
+			h.router.settleAbortedLooperStreamingUsage(ctx, context.Canceled)
+			finishSessionTokens(ctx)
+
+			for _, key := range server.Keys() {
+				if strings.HasSuffix(key, "#reservations") {
+					fields, err := server.HKeys(key)
+					require.NoError(t, err)
+					require.Equal(t, []string{"settled"}, fields)
+					require.Equal(t, strconv.Itoa(test.expected), server.HGet(key, "settled"))
+					return
+				}
+			}
+			t.Fatal("the shared store holds no ledger of the session")
 		})
 	}
 }

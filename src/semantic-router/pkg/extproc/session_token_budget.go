@@ -24,6 +24,9 @@ type sessionTokenHold struct {
 	session        string
 	reservation    uint64
 	prompt, output int
+	// recorded is the usage that the turn added to its session while the hold
+	// stayed open.
+	recorded int64
 }
 
 // reserveSessionTokens holds what a turn may use against its recipe's
@@ -134,6 +137,7 @@ func (ctx *RequestContext) takeSessionReservation(usage responseUsageMetrics) ui
 	if ctx.LooperStreamingActive && (ctx.StreamingAborted || ctx.LooperIntermediateUsage.Unreported) {
 		hold.prompt = max(hold.prompt-usage.promptTokens, 0)
 		hold.output = max(hold.output-usage.completionTokens, 0)
+		hold.recorded += int64(usage.promptTokens) + int64(usage.completionTokens)
 		return 0
 	}
 	ctx.sessionTokens = nil
@@ -161,7 +165,8 @@ func endLooperHold(ctx *RequestContext, usage looper.TokenUsage, charge bool) {
 }
 
 // endSessionHold ends the turn's hold, if it still has one: the session is
-// charged all of it or nothing.
+// charged all of it or nothing. What the turn recorded before reaches the
+// shared store here.
 func endSessionHold(ctx *RequestContext, charge bool) {
 	hold := ctx.sessionTokens
 	if hold == nil {
@@ -169,12 +174,15 @@ func endSessionHold(ctx *RequestContext, charge bool) {
 	}
 	ctx.sessionTokens = nil
 	if !charge {
-		sessiontelemetry.ReleaseSessionTokens(hold.session, hold.reservation)
-		return
+		if hold.recorded == 0 {
+			sessiontelemetry.ReleaseSessionTokens(hold.session, hold.reservation)
+			return
+		}
+		hold.prompt, hold.output = 0, 0
 	}
 	sessiontelemetry.RecordSessionUsage(sessiontelemetry.SessionUsageParams{
 		SessionID: hold.session, Model: ctx.RequestModel, PromptTokens: hold.prompt, CompletionTokens: hold.output,
 		// The estimate must not become the receipt that prices a model switch.
-		Apart: true, Reservation: hold.reservation, Timestamp: time.Now(),
+		Apart: true, Reservation: hold.reservation, SettledBefore: hold.recorded, Timestamp: time.Now(),
 	})
 }
