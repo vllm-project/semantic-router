@@ -16,9 +16,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:agnesai
   monogram: A
-  monochrome: false
+  monochrome: true
 conformance:
   status: unverified
 models: []

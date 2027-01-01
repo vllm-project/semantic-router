@@ -24,19 +24,31 @@ import type {
   InsightsRecord,
 } from './insightsPageTypes'
 import type { RunListResponse, RunSummary } from './insightsRunTypes'
+import {
+  isSessionWindow,
+  SESSION_WINDOW_MS,
+  SESSION_WINDOWS,
+  type SessionWindow,
+} from './sessionWindows'
 
-export type InsightsTab = 'requests' | 'runs' | 'reviews'
+export type InsightsTab = 'requests' | 'sessions' | 'reviews'
 
 export const INSIGHTS_TABS: { value: InsightsTab; label: string }[] = [
   { value: 'requests', label: 'Requests' },
-  { value: 'runs', label: 'Agent runs' },
+  { value: 'sessions', label: 'Sessions' },
   { value: 'reviews', label: 'Reviews' },
 ]
 
-/** The tab a URL opens: `tab`, or `view` as links from before the redesign name it. */
+/**
+ * The tab a URL opens: `tab`, or `view` as links from before the redesign name
+ * it. The Sessions tab was Agent runs, so `tab=runs` still opens it; `view=sessions`
+ * is the Requests tab's own grouping, not this tab.
+ */
 export function readInsightsTab(params: URLSearchParams): InsightsTab {
-  const value = params.get('tab') ?? params.get('view')
-  return value === 'runs' || value === 'reviews' ? value : 'requests'
+  const tab = params.get('tab')
+  const value = tab ?? params.get('view')
+  if (value === 'runs' || tab === 'sessions') return 'sessions'
+  return value === 'reviews' ? value : 'requests'
 }
 
 export const REQUESTS_PAGE_SIZE = DEFAULT_PAGE_SIZE
@@ -48,18 +60,16 @@ const AGGREGATE_INTERVAL_MS = 60_000
 const WINDOW_INTERVAL_MS = 60_000
 const REPLAYS = '/api/router/api/v1/observability/replays'
 
-export type RequestRange = 'all' | '1h' | '24h' | '7d'
+export type RequestRange = 'all' | '1h' | SessionWindow
 const RANGE_MS: Record<Exclude<RequestRange, 'all'>, number> = {
   '1h': 3_600_000,
-  '24h': 86_400_000,
-  '7d': 604_800_000,
+  ...SESSION_WINDOW_MS,
 }
 
 /** The ranges a list offers, shortest first. */
 export const REQUEST_RANGES: { value: RequestRange; label: string }[] = [
   { value: '1h', label: '1h' },
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
+  ...SESSION_WINDOWS,
   { value: 'all', label: 'All' },
 ]
 
@@ -68,11 +78,12 @@ export const RANGE_TEXT: Record<RequestRange, string> = {
   '1h': 'in the last hour',
   '24h': 'in the last 24 hours',
   '7d': 'in the last 7 days',
+  '30d': 'in the last 30 days',
   all: 'in all time',
 }
 
 export function isRequestRange(value: string | null): value is RequestRange {
-  return value === 'all' || value === '1h' || value === '24h' || value === '7d'
+  return value === 'all' || value === '1h' || isSessionWindow(value)
 }
 
 /**
@@ -171,7 +182,9 @@ export function writeRequestFilters(
           ? 'hide'
           : ''
         : String(value ?? '')
-    if (!text || (key !== 'range' && text === 'all')) next.delete(name)
+    // 'all' clears an enum filter such as cache, but it is literal text in the
+    // free-text search term, so q=all stays in the URL.
+    if (!text || (key !== 'range' && key !== 'search' && text === 'all')) next.delete(name)
     else next.set(name, text)
   }
   const range = next.get('range')
@@ -491,9 +504,9 @@ export function useRequestsData({
 }
 
 /**
- * The recent runs by session: their titles and harnesses label the rows of
- * their requests. since bounds the runs to those with calls after it, which
- * spares the router a scan of its whole history.
+ * The recent sessions: their titles and harnesses label the rows of their
+ * requests. since bounds them to those with calls after it, which spares the
+ * router a scan of its whole history.
  */
 export function useRecentRuns(
   enabled: boolean,

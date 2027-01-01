@@ -14,7 +14,12 @@ export interface PreviewOptions extends PreviewEnvelope {
 export function previewRecipeName(
   scopeId?: string,
   model?: string,
-  entrypoints?: Array<{ api?: string; model_names: string[]; recipe: string }>,
+  entrypoints?: Array<{
+    api?: string
+    model_names: string[]
+    recipe?: string
+    targets?: Array<{ recipe: string }>
+  }>,
   defaultRecipeName?: string,
 ): string | undefined {
   const binding = entrypoints?.find(
@@ -22,7 +27,8 @@ export function previewRecipeName(
       (!entrypoint.api || entrypoint.api === 'chat') &&
       entrypoint.model_names.includes(model ?? ''),
   )
-  return binding?.recipe ?? (scopeId === 'default' ? (defaultRecipeName ?? 'default') : scopeId)
+  const boundRecipe = binding?.recipe ?? binding?.targets?.[0]?.recipe
+  return boundRecipe ?? (scopeId === 'default' ? (defaultRecipeName ?? 'default') : scopeId)
 }
 
 export function parsePreviewEnvelope(value: string): PreviewEnvelope {

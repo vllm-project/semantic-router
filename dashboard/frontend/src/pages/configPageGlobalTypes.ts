@@ -228,6 +228,7 @@ export interface RouterCoreConfig {
   config_source?: string
   strategy?: string
   list_backend_models?: boolean
+  entrypoints_only?: boolean
   clear_route_cache?: boolean
   streamed_body?: StreamedBodyConfig
   skip_processing?: { enabled?: boolean }
@@ -326,6 +327,7 @@ export interface CanonicalModelDeployment {
   dtype?: 'auto' | 'float32' | 'bfloat16' | 'float16'
   enable_shared_context?: boolean
   max_model_len?: number
+  batch_invariant?: boolean
   replicas?: ModelReplica[]
   public_name?: string
   endpoint?: string

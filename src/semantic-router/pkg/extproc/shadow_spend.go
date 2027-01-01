@@ -109,10 +109,14 @@ func (d *shadowDispatcher) recordShadowBudgetRefusal(jobs []*shadowJob, reason s
 }
 
 func (s *shadowSpend) account(result shadowResult) {
-	if result.inputKnown && result.outputKnown {
+	switch {
+	case s.usage.billedCost != nil:
+		s.accounted = *s.usage.billedCost
+		s.costSource = "billed"
+	case result.inputKnown && result.outputKnown:
 		s.accounted = costForResponseUsage(s.usage, s.pricing)
 		s.costSource = "usage"
-	} else if s.dispatched {
+	case s.dispatched:
 		s.accounted = s.estimate
 		s.costSource = "estimate"
 	}

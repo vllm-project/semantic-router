@@ -260,7 +260,7 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 	c.askSystemOneRules(ctx, results, &sync.Mutex{}, rules, input.reading())
 	signal := &ResponseSignal{
 		Matched: map[string][]string{}, Reported: map[string][]string{}, Confidences: results.SignalConfidences,
-		Values: results.SignalValues, Errors: results.SignalErrors, Spans: results.SignalSpans,
+		Values: results.SignalValues, Errors: results.SignalErrors, Deployments: results.SignalDeployments, Spans: results.SignalSpans,
 	}
 	for signalType := range selectedTypes {
 		if matched := results.matchedRulesOf(signalType); matched != nil && len(*matched) > 0 {
@@ -480,13 +480,18 @@ func (c *Classifier) askPreset(ctx context.Context, signalType, preset, stage st
 	}
 	results := newResponseSignalResults()
 	var answer modelservice.Answer
+	var answered bool
 	var askErr error
 	call := &systemOneCall{deployment: deployment, request: reading.state(asked.rule), rules: []askedRule{asked}}
 	c.askCall(ctx, results, &sync.Mutex{}, call, func(response modelservice.Response, err error) {
-		answer, askErr = response.Answers[asked.questionID()], err
+		answer, answered = response.Answers[asked.questionID()]
+		askErr = err
 	})
 	if askErr != nil {
 		return modelservice.Answer{}, askErr
+	}
+	if !answered {
+		return modelservice.Answer{}, fmt.Errorf("%s rule %q: %w: missing answer", signalType, asked.rule.Name, modelservice.ErrUnavailable)
 	}
 	if answer.Error != "" {
 		return answer, fmt.Errorf("%w: %s", modelservice.ErrUnavailable, answer.Error)

@@ -48,6 +48,11 @@ func validateResponseEnvelope(response Response, limits Limits) error {
 		exceeds(response.MatchedStopSequence, limits.StopBytes) {
 		return NewError(ErrorUpstreamUnavailable, "response_field_limit", "upstream response identity or model exceeds the configured limit", nil)
 	}
+	for _, sourceStop := range response.AlternativeSourceStopReasons {
+		if exceeds(sourceStop, limits.IdentifierBytes) {
+			return NewError(ErrorUpstreamUnavailable, "response_field_limit", "upstream response identity or model exceeds the configured limit", nil)
+		}
+	}
 	return nil
 }
 
@@ -317,18 +322,25 @@ func validUsageProvenance(provenance UsageProvenance) bool {
 		provenance == UsageEstimated || provenance == UsageUnknown
 }
 
+// validateUsageTotals refuses input and cache accounting that does not add up,
+// and any total that overflows. An output or overall total that disagrees with
+// its parts never fails the reply: a provider may count its reasoning outside
+// its output, and ReconcileUsageTotals derives such totals from their parts.
 func validateUsageTotals(usage Usage) error {
-	checks := [][2]bool{
-		usageSumStatus(usage.InputTotal, usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite),
-		usageSumStatus(usage.InputCacheWrite, usage.InputCacheWrite5m, usage.InputCacheWrite1h),
-		usageSumStatus(usage.OutputTotal, usage.OutputReasoning, usage.OutputOther),
-		usageSumStatus(usage.Total, usage.InputTotal, usage.OutputTotal),
+	checks := []struct {
+		status  [2]bool
+		refused bool
+	}{
+		{usageSumStatus(usage.InputTotal, usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite), true},
+		{usageSumStatus(usage.InputCacheWrite, usage.InputCacheWrite5m, usage.InputCacheWrite1h), true},
+		{usageSumStatus(usage.OutputTotal, usage.OutputReasoning, usage.OutputOther), false},
+		{usageSumStatus(usage.Total, usage.InputTotal, usage.OutputTotal), false},
 	}
 	for _, check := range checks {
-		if check[1] {
+		if check.status[1] {
 			return NewError(ErrorUpstreamUnavailable, "usage_overflow", "upstream usage totals overflow", nil)
 		}
-		if !check[0] {
+		if !check.status[0] && check.refused {
 			return NewError(ErrorUpstreamUnavailable, "usage_total_mismatch", "upstream usage totals are inconsistent", nil)
 		}
 	}

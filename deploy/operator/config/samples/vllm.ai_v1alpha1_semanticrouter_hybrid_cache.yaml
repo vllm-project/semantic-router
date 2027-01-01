@@ -60,15 +60,11 @@ spec:
       backend_type: hybrid
       similarity_threshold: "0.85"
       ttl_seconds: 3600
+      # The hybrid backend does not read max_entries or eviction_policy. Its
+      # in-memory HNSW index uses the Router's built-in settings, which no field
+      # here changes. milvus.collection.index below is Milvus's own index.
       max_entries: 5000
       eviction_policy: lru
-
-      # HNSW configuration for hybrid backend
-      hnsw:
-        use_hnsw: true
-        hnsw_m: 32  # Higher for better recall
-        hnsw_ef_construction: 128
-        max_memory_entries: 5000
 
       # Milvus configuration for persistent storage
       # NOTE: Update host to match your Milvus deployment namespace

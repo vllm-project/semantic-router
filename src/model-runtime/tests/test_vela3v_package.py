@@ -12,6 +12,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from vllm_srun.errors import PackageError
+from vllm_srun.families.vela3 import vision_package
 from vllm_srun.families.vela3.family import Vela3Family
 from vllm_srun.families.vela3.vision_images import ImageSettings
 from vllm_srun.families.vela3.vision_package import (
@@ -33,7 +34,6 @@ CASES = json.loads(
     .read_text(encoding="utf-8")
 )
 RELEASE = CASES["package"]
-NOT_SERVED = "image serving path is not implemented"
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def _edit_tensors(root: Path, name: str, change: Callable[[dict], None]) -> None
     write_sums(root)
 
 
-def test_the_decision_files_are_verified_and_serving_is_still_refused(package) -> None:
+def test_the_decision_files_are_verified(package) -> None:
     verified = verify(package, None)
     assert verified.task == DecisionTask(
         file="decision_adapter.safetensors",
@@ -93,10 +93,22 @@ def test_the_decision_files_are_verified_and_serving_is_still_refused(package) -
     }
     assert verified.parameters == sum(t.numel() for t in tensors.values())
     assert verified.max_input_tokens == 2048
-    with pytest.raises(PackageError, match=NOT_SERVED):
-        Vela3Family().verify(PackageRef(package))
     (package / "processor_config.json").unlink()
     with pytest.raises(PackageError, match="package file is missing"):
+        verify(package, None)
+
+
+def test_the_family_refuses_pytorch_older_than_2_12_before_hashing(
+    package, monkeypatch
+) -> None:
+    def hashed(*args):
+        raise AssertionError("a file was hashed")
+
+    monkeypatch.setattr(vision_package, "named_files", hashed)
+    monkeypatch.setattr(torch, "__version__", "2.10.0+cu126")
+    with pytest.raises(
+        PackageError, match=r"PyTorch 2\.12 or newer \(this is 2\.10\.0\+cu126\)"
+    ):
         Vela3Family().verify(PackageRef(package))
 
 
@@ -245,6 +257,58 @@ REFUSALS = {
     "backbone type": (
         _set("config.json", ("model_type",), "modernvbert"),
         "UltraVBERT backbone",
+    ),
+    "layer type": (
+        _set("config.json", ("text_config", "layer_types", 1), "chunked_attention"),
+        "full_attention or sliding_attention",
+    ),
+    "layer count": (
+        _set("config.json", ("text_config", "layer_types"), ["full_attention"]),
+        "must give every layer",
+    ),
+    "window": (
+        _set("config.json", ("text_config", "sliding_window"), 4.5),
+        "sliding_window must be an integer",
+    ),
+    "no rotary bases": (
+        _set("config.json", ("text_config", "rope_parameters"), _DELETE),
+        "rope_parameters must be an object",
+    ),
+    "rotary base for a layer type": (
+        _set(
+            "config.json",
+            ("text_config", "rope_parameters", "sliding_attention"),
+            _DELETE,
+        ),
+        "rope_parameters.sliding_attention must be an object",
+    ),
+    "scaled rotary": (
+        _set(
+            "config.json",
+            ("text_config", "rope_parameters", "full_attention", "rope_type"),
+            "yarn",
+        ),
+        "must be default rotary embeddings",
+    ),
+    "rotary base": (
+        _set(
+            "config.json",
+            ("text_config", "rope_parameters", "full_attention", "rope_theta"),
+            0,
+        ),
+        "rope_theta must be a positive number",
+    ),
+    "activation": (
+        _set("config.json", ("text_config", "hidden_act"), "gelu"),
+        "must use SiLU",
+    ),
+    "grouped keys": (
+        _set("config.json", ("text_config", "num_key_value_heads"), 1),
+        "as many key and value heads",
+    ),
+    "no pooling head": (
+        _set("config.json", ("vision_config", "vision_use_head"), False),
+        "attention pooling head",
     ),
     "text biases": (
         _set("config.json", ("text_config", "attention_bias"), True),

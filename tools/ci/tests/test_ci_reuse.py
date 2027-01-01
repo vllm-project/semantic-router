@@ -13,11 +13,21 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_ci_gate import evaluate_gate, load_receipts, receipt_artifact_names
 from ci_plan import digest, github_outputs, make_plan
-from ci_reuse import reuse_automatic_results, select_receipts
+from ci_reuse import (
+    capture_receipt_handoff,
+    controller_receipts,
+    reuse_automatic_results,
+    select_receipts,
+)
 from execution_batches import scheduled_verifications
 from test_ci_gate import completed
 
 ENVIRONMENT = {"GITHUB_ACTIONS": "true", "CI_RUNNER_ENVIRONMENT": "github-hosted"}
+MODEL_PATH = "src/model-runtime/pyproject.toml"
+ROUTER_CLI_PATHS = [
+    "src/semantic-router/pkg/config/config.go",
+    "src/vllm-sr/cli/core.py",
+]
 
 # The artifact index whose archive carries the receipts in this fixture.
 RECEIPT_INDEX = 2
@@ -259,8 +269,10 @@ class ReuseTests(unittest.TestCase):
             return archive(files)
 
         client.raw.side_effect = damaged_archive
-        reuse_automatic_results(
-            plan, self.root / "ci-result-reused", client=client, environ=env
+        self.assertIsNone(
+            reuse_automatic_results(
+                plan, self.root / "ci-result-reused", client=client, environ=env
+            )
         )
         assert failed["id"] not in plan["reused_verification_ids"]
         automatic = [
@@ -268,7 +280,8 @@ class ReuseTests(unittest.TestCase):
             for r in scheduled_verifications(plan)
             if r["execution"] == "automatic"
         ]
-        assert automatic == [failed["id"]]
+        # Surviving artifacts alone cannot authorize skipping the fresh install.
+        assert set(automatic) == {failed["id"], "model-runtime"}
         assert any(
             failed["id"] in [r["id"] for r in b["verifications"]]
             for b in plan["component_batches"]
@@ -292,3 +305,331 @@ class ReuseTests(unittest.TestCase):
 
     def test_missing_artifacts(self):
         check_missing_artifacts_falls_back_to_running(self.root)
+
+    def handoff_transport(self, paths=None):
+        paths = paths or ROUTER_CLI_PATHS
+        previous, plan, receipts = plans(paths)
+        _, _, env, run, client = transport(self.root, paths)
+        event_path = Path(env["GITHUB_EVENT_PATH"])
+        event = json.loads(event_path.read_text())
+        event["number"] = 35
+        event_path.write_text(json.dumps(event))
+        record = {
+            "repository": "owner/repo",
+            "pr_number": 35,
+            "pr_run_id": 42,
+            "head_sha": run["head_sha"],
+            "base_sha": previous["base_sha"],
+            "source_sha": previous["source_sha"],
+            "controller_run_id": 99,
+            "controller_run_attempt": 1,
+            "comment_id": 12,
+            "plan_sha256": previous["plan_sha256"],
+        }
+        candidates = [("ci-plan", {"plan.json": previous})]
+        job_names = []
+        by_id = {r["id"]: r for r in receipts}
+        for identity, artifact, job in (
+            ("core", "ci-result-core", "Components / Router / Router Contracts"),
+            (
+                "cli-unit",
+                "ci-result-components-cli-unit",
+                "Components (CLI Unit Tests) / Execute Contracts",
+            ),
+            (
+                "model-runtime",
+                "ci-result-components-model-runtime",
+                "Components (Model Runtime) / Execute Contracts",
+            ),
+        ):
+            if identity in by_id:
+                candidates.append((artifact, {f"{identity}.json": by_id[identity]}))
+                job_names.append(f"CI / Tests / {job}")
+        artifacts = [
+            {
+                "id": index,
+                "name": name,
+                "size_in_bytes": 1000,
+                "workflow_run": {"id": 42},
+            }
+            for index, (name, _) in enumerate(candidates, 1)
+        ]
+        archive_by_id = {
+            index: archive(files) for index, (_, files) in enumerate(candidates, 1)
+        }
+        jobs = [
+            {
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "run_id": 42,
+                "run_attempt": 1,
+            }
+            for name in job_names
+        ]
+
+        def request(endpoint):
+            if "/jobs?" in endpoint:
+                return {"jobs": jobs}
+            if "/artifacts?" in endpoint:
+                return {"artifacts": artifacts}
+            if endpoint.endswith("workflows/pr.yml"):
+                return {"id": 7}
+            return run
+
+        client.request.side_effect = request
+        client.raw.side_effect = lambda endpoint: archive_by_id[
+            int(endpoint.split("/")[-2])
+        ]
+        return record, plan, env, run, jobs, client
+
+    def consume_handoff(self, record, plan, env, run, client, snapshot):
+        source = {
+            key: record[key]
+            for key in (
+                "controller_run_id",
+                "controller_run_attempt",
+                "comment_id",
+                "plan_sha256",
+            )
+        }
+        handoff = {
+            "id": 6,
+            "name": "ci-manual-reuse-42-2",
+            "size_in_bytes": 1000,
+            "workflow_run": {"id": 99},
+        }
+
+        def read_after_rerun(endpoint):
+            if endpoint.endswith("/attempts/1"):
+                return run
+            if endpoint.endswith("workflows/pr.yml"):
+                return {"id": 7}
+            if endpoint.startswith("repos/owner/repo/actions/artifacts?"):
+                return {"artifacts": [handoff]}
+            return {"artifacts": []}
+
+        client.request.side_effect = read_after_rerun
+        client.raw.side_effect = lambda _: archive({"handoff.json": snapshot})
+        return reuse_automatic_results(
+            plan,
+            self.root / "reused",
+            client=client,
+            environ=env,
+            authorization_sources=[source],
+        )
+
+    def test_model_handoff_keeps_fresh_check_scheduled(self):
+        for others in ([], ROUTER_CLI_PATHS):
+            with self.subTest(others=others):
+                record, plan, env, run, _, client = self.handoff_transport(
+                    [MODEL_PATH, *others]
+                )
+                snapshot = capture_receipt_handoff(client, record)
+                self.assertIsNotNone(snapshot)
+                receipts = {r["id"]: r for r in snapshot["receipts"]}
+                full = ["cli-unit", "core"] if others else []
+                self.assertEqual(set(receipts), {"model-runtime", *full})
+                expected = self.consume_handoff(
+                    record, plan, env, run, client, snapshot
+                )
+                model = receipts["model-runtime"]
+                self.assertEqual(expected, digest(model))
+                self.assertEqual(plan.get("reused_verification_ids", []), full)
+                self.assertEqual(
+                    json.loads(
+                        (self.root / "reused/model-runtime/evidence.json").read_text()
+                    ),
+                    model["evidence"],
+                )
+                self.assertFalse((self.root / "reused/model-runtime.json").exists())
+                self.assertIn(
+                    "ci-result-components-model-runtime", receipt_artifact_names(plan)
+                )
+                self.assertIn(
+                    "Model Runtime",
+                    json.loads(github_outputs(plan)["dispatch"])["tools"],
+                )
+
+    def test_gate_rejects_skipping_the_entire_model_contract(self):
+        plan, receipts, builds = completed(
+            [MODEL_PATH],
+            require_approval=True,
+            authorization={"authorized": True, "scopes": ["affected"]},
+            execution_environment=ENVIRONMENT,
+        )
+        self.assertTrue(
+            evaluate_gate(plan, receipts, builds=builds, require_actions=True).passed
+        )
+        plan["reused_verification_ids"] = ["model-runtime"]
+        plan["component_batches"] = []
+        plan["expected_dispatch_jobs"].remove("tools")
+        plan["plan_sha256"] = digest(
+            {k: v for k, v in plan.items() if k != "plan_sha256"}
+        )
+        self.assertFalse(
+            evaluate_gate(plan, receipts, builds=builds, require_actions=True).passed
+        )
+
+    def test_model_handoff_requires_the_successful_producer_from_this_attempt(self):
+        for change in (
+            {"conclusion": "failure"},
+            {"run_attempt": 2},
+            {"run_id": 43},
+            {"name": "CI / Tests / Components (CLI Unit Tests) / Execute Contracts"},
+        ):
+            with self.subTest(change=change):
+                record, _, _, _, jobs, client = self.handoff_transport([MODEL_PATH])
+                jobs[0].update(change)
+                self.assertIsNone(capture_receipt_handoff(client, record))
+
+    def test_bad_model_evidence_does_not_discard_other_verified_receipts(self):
+        record, plan, env, run, _, client = self.handoff_transport(
+            [MODEL_PATH, *ROUTER_CLI_PATHS]
+        )
+        snapshot = capture_receipt_handoff(client, record)
+        model = next(r for r in snapshot["receipts"] if r["id"] == "model-runtime")
+        model["evidence"] = None
+        self.assertIsNone(
+            self.consume_handoff(record, plan, env, run, client, snapshot)
+        )
+        self.assertEqual(plan.get("reused_verification_ids"), ["cli-unit", "core"])
+        self.assertIn(
+            "ci-result-components-model-runtime", receipt_artifact_names(plan)
+        )
+
+    def test_model_handoff_revalidates_the_contract_and_evidence(self):
+        for damage in (
+            "environment",
+            "case",
+            "contract",
+            "duplicate",
+            "missing",
+            "revision",
+        ):
+            with self.subTest(damage=damage):
+                record, plan, env, run, _, client = self.handoff_transport([MODEL_PATH])
+                snapshot = capture_receipt_handoff(client, record)
+                self.assertIsNotNone(snapshot)
+                model = snapshot["receipts"][0]
+                if damage == "environment":
+                    model["execution"]["runner_environment"] = "local"
+                elif damage == "case":
+                    model["evidence"]["cases"] = []
+                    model["evidence_sha256"] = digest(model["evidence"])
+                elif damage == "contract":
+                    model["contract_sha256"] = "0" * 64
+                elif damage == "duplicate":
+                    snapshot["receipts"].append(model)
+                elif damage == "missing":
+                    snapshot["receipts"].clear()
+                else:
+                    snapshot["base_sha"] = "c" * 40
+                self.assertIsNone(
+                    self.consume_handoff(record, plan, env, run, client, snapshot)
+                )
+                self.assertFalse((self.root / "reused").exists())
+                self.assertIn(
+                    "ci-result-components-model-runtime", receipt_artifact_names(plan)
+                )
+
+    def test_handoff_survives_full_rerun_without_original_artifacts(self):
+        record, plan, env, run, _, client = self.handoff_transport()
+        snapshot = capture_receipt_handoff(client, record)
+        self.assertEqual({r["id"] for r in snapshot["receipts"]}, {"core", "cli-unit"})
+        self.consume_handoff(record, plan, env, run, client, snapshot)
+        self.assertEqual(plan["reused_verification_ids"], ["cli-unit", "core"])
+        self.assertFalse(json.loads(github_outputs(plan)["core"]))
+        self.assertTrue(
+            any(row["execution"] == "approved" for row in scheduled_verifications(plan))
+        )
+        finished, all_receipts, builds = completed(
+            plan["paths"],
+            require_approval=True,
+            base_sha=plan["base_sha"],
+            authorization={"authorized": True, "scopes": ["affected"]},
+            execution_environment=ENVIRONMENT,
+        )
+        plan["image_sources"] = finished["image_sources"]
+        plan["plan_sha256"] = digest(
+            {k: v for k, v in plan.items() if k != "plan_sha256"}
+        )
+        jobs = {name: {"result": "success"} for name in plan["expected_dispatch_jobs"]}
+        self.assertTrue(
+            evaluate_gate(
+                plan, all_receipts, builds=builds, jobs=jobs, require_actions=True
+            ).passed
+        )
+        approved_job = next(
+            row["dispatch_job"]
+            for row in scheduled_verifications(plan)
+            if row["execution"] == "approved"
+        )
+        jobs[approved_job] = {"result": "failure"}
+        self.assertFalse(
+            evaluate_gate(
+                plan, all_receipts, builds=builds, jobs=jobs, require_actions=True
+            ).passed
+        )
+
+    def test_capture_excludes_failed_pr_job_and_does_not_wait_for_ci(self):
+        record, _, _, run, jobs, client = self.handoff_transport()
+        jobs[0]["conclusion"] = "failure"
+        self.assertEqual(
+            [r["id"] for r in capture_receipt_handoff(client, record)["receipts"]],
+            ["cli-unit"],
+        )
+        run["status"] = "in_progress"
+        client.raw.reset_mock()
+        self.assertIsNone(capture_receipt_handoff(client, record))
+        client.raw.assert_not_called()
+
+    def test_snapshot_requires_exact_pr_revision_attempt_and_authorization(self):
+        record, plan, env, _, _, client = self.handoff_transport()
+        snapshot = capture_receipt_handoff(client, record)
+        event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        source = snapshot["authorization"]
+        artifact = {
+            "id": 8,
+            "name": "ci-manual-reuse-42-2",
+            "size_in_bytes": 1000,
+            "workflow_run": {"id": 99},
+        }
+        client.request.side_effect = None
+        client.request.return_value = {"artifacts": [artifact]}
+        for key, wrong in (
+            ("pr_number", 36),
+            ("head_sha", "e" * 40),
+            ("base_sha", "d" * 40),
+            ("source_sha", "d" * 40),
+            ("pr_run_id", 41),
+            ("from_attempt", 0),
+            ("to_attempt", 3),
+            ("authorization", {**source, "controller_run_attempt": 2}),
+        ):
+            with self.subTest(key=key):
+                client.raw.side_effect = None
+                client.raw.return_value = archive(
+                    {"handoff.json": {**snapshot, key: wrong}}
+                )
+                self.assertEqual(
+                    controller_receipts(
+                        client, "owner/repo", 42, 2, plan, event, [source]
+                    ),
+                    [],
+                )
+        for artifacts in (
+            [],
+            [{**artifact, "workflow_run": {"id": 42}}],
+            [artifact, artifact],
+        ):
+            with self.subTest(artifacts=artifacts):
+                client.request.return_value = {"artifacts": artifacts}
+                client.raw.reset_mock()
+                self.assertEqual(
+                    controller_receipts(
+                        client, "owner/repo", 42, 2, plan, event, [source]
+                    ),
+                    [],
+                )
+                client.raw.assert_not_called()

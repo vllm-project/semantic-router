@@ -136,7 +136,7 @@ func stickyToolTrustViolation(ctx *RequestContext, recipeName string) string {
 // request_context.go for why each of the other values is excluded.
 func isTrustedStickySessionProvenance(provenance SessionProvenance) bool {
 	switch provenance {
-	case SessionProvenanceResponseAPI, SessionProvenanceHeader:
+	case SessionProvenanceResponseAPI, SessionProvenanceHeader, SessionProvenanceHarness:
 		return true
 	default:
 		return false

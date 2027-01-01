@@ -56,7 +56,9 @@ func TestCandidateEstimatesClone(t *testing.T) {
 	probability, tokens, capacity, cost, enabled := .86, 1180, 6400, .00041, true
 	bands := map[string]float64{"under_256": .1, "256_to_1k": .3, "1k_to_4k": .5, "over_4k": .1}
 	ref := config.ModelRef{Model: "qwen3-8b", ModelReasoningControl: config.ModelReasoningControl{UseReasoning: &enabled, ReasoningEffort: "high"}}
-	original := &MultiFactorObjective{Estimates: &CandidateEstimates{Mode: "observe", Candidates: []CandidateEstimate{
+	base, chosen := config.ModelRef{Model: "qwen3-8b"}, ref
+	chosen.UseReasoning = &enabled
+	original := &MultiFactorObjective{Estimates: &CandidateEstimates{Mode: "apply", Applied: true, BaseChoice: &base, EstimateChoice: &chosen, Candidates: []CandidateEstimate{
 		{Candidate: ref, Status: EstimateAvailable, SuccessProbability: &probability, ExpectedOutputTokens: &tokens, OutputLengthProbabilities: bands, OutputCapacity: &capacity, EstimatedCost: &cost, Currency: "USD", Source: EstimateSourceSystemOne, Deployment: "primary"},
 		{Candidate: config.ModelRef{Model: "qwen3-8b"}, Status: EstimateDeadlineExceeded, Reason: "timeout", Source: EstimateSourceSystemOne},
 	}}}
@@ -71,7 +73,10 @@ func TestCandidateEstimatesClone(t *testing.T) {
 	*cloned.Estimates.Candidates[0].EstimatedCost = 0
 	*cloned.Estimates.Candidates[0].Candidate.UseReasoning = false
 	cloned.Estimates.Candidates[1].Status = EstimateAvailable
-	if probability != .86 || tokens != 1180 || bands["over_4k"] != .1 || capacity != 6400 || cost != .00041 || !enabled || original.Estimates.Candidates[1].Status != EstimateDeadlineExceeded {
+	cloned.Estimates.BaseChoice.Model = "changed"
+	cloned.Estimates.EstimateChoice.ReasoningEffort = "low"
+	if probability != .86 || tokens != 1180 || bands["over_4k"] != .1 || capacity != 6400 || cost != .00041 || !enabled || original.Estimates.Candidates[1].Status != EstimateDeadlineExceeded ||
+		base.Model != "qwen3-8b" || chosen.ReasoningEffort != "high" {
 		t.Fatal("clone mutation crossed the persistence boundary")
 	}
 	for _, trace := range []*MultiFactorObjective{
@@ -91,7 +96,28 @@ func TestEstimatesOnlyTraceOmitsObjectiveMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(encoded) != `{"estimates":{"mode":"observe","candidates":[]}}` {
+	if string(encoded) != `{"estimates":{"mode":"observe","applied":false,"candidates":[]}}` {
+		t.Fatalf("encoded %s", encoded)
+	}
+}
+
+// A fallback records why the estimates did not choose, and the base choice.
+func TestEstimateFallbackJSON(t *testing.T) {
+	encoded, err := json.Marshal(&CandidateEstimates{
+		Mode: "apply", FallbackReason: FallbackEstimateUnavailable,
+		BaseChoice: &config.ModelRef{Model: "tiny"}, Candidates: []CandidateEstimate{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["applied"] != false || decoded["fallback_reason"] != "estimate_unavailable" || decoded["estimate_choice"] != nil {
+		t.Fatalf("encoded %s", encoded)
+	}
+	if choice, ok := decoded["base_choice"].(map[string]any); !ok || choice["Model"] != "tiny" {
 		t.Fatalf("encoded %s", encoded)
 	}
 }

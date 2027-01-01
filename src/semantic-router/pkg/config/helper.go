@@ -58,17 +58,8 @@ func (rc *RouterConfig) ModelNameMatches(candidateName string, modelName string)
 }
 
 func (c *RouterConfig) resolveModelConfigKey(modelName string) (string, bool) {
-	if _, ok := c.ModelConfig[modelName]; ok {
-		return modelName, true
-	}
-	for configuredName, params := range c.ModelConfig {
-		for _, extID := range params.ExternalModelIDs {
-			if extID == modelName {
-				return configuredName, true
-			}
-		}
-	}
-	return "", false
+	name, _, ok := c.resolveModelConfigEntry(modelName)
+	return name, ok
 }
 
 func normalizeEntrypointNames(names []string) []string {
@@ -186,6 +177,17 @@ func (c *RouterConfig) GetModelAPIFormat(modelName string) string {
 		return CanonicalAPIFormat(baseConfig.APIFormat)
 	}
 	return APIFormatChatCompletions
+}
+
+// ModelPublisher is the publisher of the model card named modelName, such as
+// Anthropic or OpenAI; empty when the card names none or there is no such
+// card. An adapter's publisher is its base model's, read by the base's name:
+// adapter names are not unique across model cards.
+func (c *RouterConfig) ModelPublisher(modelName string) string {
+	if c == nil || c.ModelConfig == nil {
+		return ""
+	}
+	return c.ModelConfig[modelName].Publisher
 }
 
 // GetModelAccessKey returns the access key for the given model.

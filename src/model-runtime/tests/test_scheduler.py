@@ -1,8 +1,10 @@
 import dataclasses
 import threading
 import time
+import types
 
 import pytest
+import torch
 from vllm_srun.config import (
     DEFAULT_MAX_NUM_BATCHED_TOKENS,
     DEFAULT_MAX_NUM_SEQS,
@@ -29,6 +31,7 @@ from vllm_srun.scheduler.scheduler import (
     Scheduler,
     SchedulerLimits,
 )
+from vllm_srun.supervision.metrics import RuntimeMetrics
 from vllm_srun.timing import RunTiming
 
 ALONE = EngineArgs(max_num_seqs=1)
@@ -276,6 +279,52 @@ def test_a_reference_runs_each_job_in_its_released_forwards():
     assert all(batch.exact for batch in batches)
 
 
+@pytest.mark.parametrize("golden", [True, False], ids=["reference", "shared"])
+@pytest.mark.parametrize(
+    "split",
+    [[[0, 0]], [[0], [0]], [[0]], [[], [0, 1]], [[0, 2]], [[0, -1]], [[0, True]]],
+)
+def test_bad_family_split_fails_before_dispatch_and_keeps_serving(golden, split):
+    model = FakeModel()
+    model.exact_batches = lambda items: split
+    model.shared_context = lambda items, budget: 1
+    model.context_split = lambda items, budget: [(indices, 8) for indices in split]
+    model.run_shared = lambda items, prefix: model.run(items)
+    shared = SharedContext(SharePolicy(min_shared_tokens=0))
+    scheduler = Scheduler(model, batcher(model, shared=shared))
+    rows = [item("a", 4), item("b", 6)]
+    scheduler.start()
+    try:
+        bad = scheduler.submit(rows, deadline=None, reference=golden)
+        with pytest.raises(ValueError, match="custom split"):
+            bad.result(timeout=5)
+        assert model.calls == [] and scheduler.failure is None
+
+        split = [[1, 0]]
+        good = scheduler.submit(rows, deadline=None, reference=golden)
+        assert good.result(timeout=5) == [[0.0, 4.0], [0.0, 6.0]]
+        assert model.calls == [["b", "a"]]
+    finally:
+        assert scheduler.stop()
+
+
+def test_context_split_owns_indices_and_counts_nonnegative_tokens():
+    model = FakeModel()
+    model.shared_context = lambda items, budget: 1
+    indices = [0]
+    model.context_split = lambda items, budget: [(indices, 0), ([1], 9)]
+    shared = SharedContext(SharePolicy(min_shared_tokens=0))
+    planner = batcher(model, shared=shared)
+    request = job([item("a", 4), item("b", 6)])
+    batches = planner.plan([request], None)
+    indices.clear()
+    assert [batch.tokens for batch in batches] == [0, 9]
+    assert [batch.parts[0][1] for batch in batches] == [[0], [1]]
+    model.context_split = lambda items, budget: [([0, 1], -1)]
+    with pytest.raises(ValueError, match="invalid token count"):
+        planner.plan([request], None)
+
+
 def test_merged_forwards_cover_every_item_once_within_the_budget():
     jobs = [job([item(f"{j}{i}", 8 * (i + j + 1)) for i in range(5)]) for j in range(4)]
     planner = batcher(FakeModel(), EngineArgs(max_num_batched_tokens=256))
@@ -388,6 +437,9 @@ def test_the_cpu_row_cap_never_binds_at_the_cpu_token_budget():
         ({"max_num_seqs": 0}, "max_num_seqs must be at least 1"),
         ({"max_num_batched_tokens": 4}, "max_num_batched_tokens must be at least 8"),
         ({"batch_window_ms": -1.0}, "batch_window_ms must be between 0 and 1000"),
+        ({"layer_yield_tokens": -1}, "layer_yield_tokens must be at least 0"),
+        ({"layer_yield_tokens": 1.5}, "layer_yield_tokens must be an integer"),
+        ({"layer_yield_tokens": True}, "layer_yield_tokens must be an integer"),
         ({"dtype": "fp16"}, "dtype must be one of auto, float32, bfloat16, float16"),
         ({"enable_shared_context": "yes"}, "enable_shared_context must be a boolean"),
     ],
@@ -452,6 +504,39 @@ def test_merged_forwards_hold_one_lane_so_text_rows_are_not_padded_to_image_rows
     assert all(not b.exact for b in turn.sub)
     text = turn.sub[1].items()
     assert len(text) * max(len(r.ids) for r in text) == 120
+
+
+def test_padded_forwards_cut_at_a_shorter_length_class_once_they_hold_cut_tokens():
+    rows = [item("a", 500), item("b", 496), item("c", 490), item("d", 100)]
+    # Without a cut every row pads to the longest in one forward.
+    assert [len(b.items()) for b in coalesced([job(rows)], 65_536, 256)] == [4]
+    # Past 1000 padded tokens, c still shares the longest row's length class and
+    # stays; d is of a shorter class and starts the next forward.
+    cut = coalesced([job(rows)], 65_536, 256, cut_tokens=1000)
+    assert [sorted(r.question_id for r in b.items()) for b in cut] == [
+        ["a", "b", "c"],
+        ["d"],
+    ]
+    # A forward below the cut keeps the shorter rows: splitting it costs more
+    # than its padding.
+    assert [
+        len(b.items()) for b in coalesced([job(rows)], 65_536, 256, cut_tokens=2000)
+    ] == [4]
+    # Packed forwards never pad, so the cut does not apply.
+    packed = coalesced([job(rows)], 65_536, 256, packed=True, cut_tokens=1000)
+    assert [len(b.items()) for b in packed] == [4]
+
+
+def test_the_batcher_cuts_by_length_only_for_a_model_that_sets_length_cut_tokens():
+    rows = [item("a", 500), item("b", 400), item("c", 100), item("d", 90)]
+    args = EngineArgs(max_num_seqs=256, max_num_batched_tokens=65_536)
+    model = FakeModel()
+    assert [len(b.items()) for b in batcher(model, args).plan([job(rows)], None)] == [4]
+    model.length_cut_tokens = 1000
+    assert [len(b.items()) for b in batcher(model, args).plan([job(rows)], None)] == [
+        2,
+        2,
+    ]
 
 
 def test_packed_forwards_count_real_tokens_in_arrival_order():
@@ -764,6 +849,61 @@ def test_an_idle_scheduler_runs_the_group_on_the_calling_thread():
         assert expired[0].result() is DEADLINE
     finally:
         scheduler.stop()
+
+
+@pytest.mark.parametrize("boundary", ["budget", "queue", "forward"])
+def test_inline_scheduler_failure_settles_admitted_and_waiting_jobs(boundary):
+    model = WorkerModel()
+    error = RuntimeError(f"injected {boundary} failure")
+    reported, queued = [], []
+
+    def fail():
+        # The caller owns the model, so the worker cannot take this job yet.
+        # Fail only once. A second fault on the worker thread would settle
+        # the leaked inline futures and hide the original admission leak.
+        if queued:
+            return None
+        queued.append(scheduler.submit([item("waiting", 8)], deadline=None))
+        raise error
+
+    if boundary == "budget":
+        model.forward_token_budget = fail
+    scheduler = Scheduler(
+        model,
+        batcher(model),
+        observe=lambda event, values: fail() if event == boundary else None,
+        on_failure=reported.append,
+    )
+    scheduler.start()
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            scheduler.run_now([[item("a", 8)], [item("b", 8)]], deadlines=[None, None])
+        assert caught.value is error
+        assert queued[0].exception(timeout=5) is error
+        scheduler._thread.join(timeout=5)
+        assert not scheduler._thread.is_alive()
+        assert scheduler.failure is error and reported == [error]
+        assert scheduler.depth() == 0
+        assert scheduler._pending_jobs == scheduler._pending_tokens == 0
+        assert not scheduler._futures
+        with pytest.raises(RuntimeServiceError, match="worker failed"):
+            scheduler.submit([item("later", 8)], deadline=None)
+    finally:
+        assert scheduler.stop()
+
+
+def test_bad_inline_input_releases_ownership_without_failing_the_worker():
+    model = WorkerModel()
+    scheduler = Scheduler(model, batcher(model))
+    scheduler.start()
+    try:
+        with pytest.raises(ValueError):
+            scheduler.run_now([[item("bad", 8)]], deadlines=[])
+        assert scheduler.failure is None
+        futures = scheduler.run_now([[item("later", 8)]], deadlines=[None])
+        assert futures is not None and futures[0].result(timeout=5) == [[0.0, 8.0]]
+    finally:
+        assert scheduler.stop()
 
 
 def test_run_now_declines_device_thread_models_and_a_busy_scheduler():
@@ -1273,6 +1413,293 @@ def test_a_job_past_its_deadline_skips_its_remaining_batches():
         gate.set()
         assert future.result(timeout=5) is DEADLINE
         assert model.calls == [["long0"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_a_job_whose_deadline_passes_during_its_last_forward_is_answered_deadline():
+    gate = threading.Event()
+    model = GatedModel(gates={"only": gate})
+    scheduler = started(model)
+    try:
+        future = scheduler.submit([item("only", 8)], deadline=time.monotonic() + 0.05)
+        assert model.entered.wait(5)
+        time.sleep(0.1)
+        gate.set()
+        assert future.result(timeout=5) is DEADLINE
+        assert model.calls == [["only"]]
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def dropped_questions(metrics):
+    return metrics.registry.get_sample_value(
+        "vllm_srun_deadline_dropped_questions_total"
+    )
+
+
+@pytest.mark.parametrize(
+    ("names", "calls", "dropped"),
+    [
+        (["only"], [["only"]], 0),
+        (["first", "second"], [["first"]], 1),
+        (["first", "second", "third"], [["first"]], 2),
+    ],
+)
+def test_questions_whose_forward_finished_late_are_not_queue_drops(
+    names, calls, dropped
+):
+    gate = threading.Event()
+    model = GatedModel(budget=64, gates={names[0]: gate})
+    metrics = RuntimeMetrics()
+    scheduler = started(model)
+    scheduler.observe = metrics.observe
+    try:
+        deadline = time.monotonic() + 0.2
+        future = scheduler.submit([item(name, 64) for name in names], deadline=deadline)
+        assert model.entered.wait(5)
+        leave("past its deadline", future, deadline)
+        gate.set()
+        assert future.result(timeout=5) is DEADLINE
+        # The worker counts after it answers.
+        assert scheduler.stop()
+        assert model.calls == calls
+        assert dropped_questions(metrics) == dropped
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_a_late_forward_shared_with_another_job_counts_only_the_late_jobs_rows():
+    gate = threading.Event()
+    model = GatedModel(gates={"late0": gate})
+    metrics = RuntimeMetrics()
+    scheduler = Scheduler(
+        model,
+        batcher(model, EngineArgs(max_num_batched_tokens=24)),
+        observe=metrics.observe,
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        late, other = scheduler.submit_group(
+            [
+                [item("late0", 8), item("late1", 8), item("late2", 24)],
+                [item("other", 8)],
+            ],
+            deadlines=[deadline, None],
+        )
+        assert model.entered.wait(5)
+        leave("past its deadline", late, deadline)
+        gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert other.result(timeout=5) == [[0.0, 8.0]]
+        assert scheduler.stop()
+        assert [sorted(call) for call in model.calls] == [["late0", "late1", "other"]]
+        assert dropped_questions(metrics) == 1
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+@pytest.mark.parametrize("names", [["a"], ["a", "b"]])
+@pytest.mark.parametrize("planned", [False, True])
+def test_questions_that_expire_before_their_first_forward_are_queue_drops(
+    names, planned
+):
+    """Whether the deadline passes before the job is planned or while its batches wait."""
+    gate = threading.Event()
+    model = GatedModel(budget=64, gates={"blocker": gate})
+    metrics = RuntimeMetrics()
+    scheduler = started(model)
+    scheduler.observe = metrics.observe
+    try:
+        deadline = time.monotonic() + 0.2
+        items = [item(name, 64) for name in names]
+        if planned:
+            # One group is planned at once; the blocker's batch runs first.
+            _, late = scheduler.submit_group(
+                [[item("blocker", 8)], items], deadlines=[None, deadline]
+            )
+            assert model.entered.wait(5)
+        else:
+            scheduler.submit([item("blocker", 8)], deadline=None)
+            assert model.entered.wait(5)
+            late = scheduler.submit(items, deadline=deadline)
+        leave("past its deadline", late, deadline)
+        gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert scheduler.stop()
+        assert model.calls == [["blocker"]]
+        assert dropped_questions(metrics) == len(names)
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+class Layer(torch.nn.Module):
+    """A layer of ``LayeredModel``: records that it ran; the first waits for the model's gate."""
+
+    def __init__(self, model, index):
+        super().__init__()
+        self.owner, self.index = model, index
+
+    def forward(self, x):
+        if self.index == 0:
+            self.owner.entered.set()
+            self.owner.gate.wait(5)
+        self.owner.layers_run.append(self.index)
+        return x
+
+
+class LayeredModel(FakeModel):
+    """A forward of four torch layers, which its engine declares as stop points."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.layers_run = []
+        self.layers = torch.nn.ModuleList(Layer(self, index) for index in range(4))
+        self.engine_model = types.SimpleNamespace(stop_points=lambda: self.layers)
+
+    def run(self, items):
+        hidden = torch.zeros(1)
+        for layer in self.layers:
+            hidden = layer(hidden)
+        return super().run(items)
+
+
+def leave(leaves, future, deadline):
+    """The job of ``future`` stops wanting its forward: its client leaves or its deadline passes."""
+    if leaves == "cancelled":
+        assert future.cancel()
+    else:
+        time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_no_job_wants_stops_at_its_next_layer(leaves):
+    model = LayeredModel()
+    events = []
+    metrics = RuntimeMetrics()
+
+    def observe(event, values):
+        events.append(event)
+        metrics.observe(event, values)
+
+    scheduler = Scheduler(model, batcher(model), observe=observe)
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [0] and model.calls == []
+        # Not a device fault, and no forward measured.
+        assert scheduler.failure is None and scheduler._token_cost == {}
+        assert "forward" not in events
+        assert events.count("deadline") == (leaves != "cancelled")
+        # Its question had left the queue.
+        assert dropped_questions(metrics) == 0
+        after = scheduler.submit([item("after", 8)], deadline=None)
+        assert after.result(timeout=5) == [[0.0, 8.0]]
+        assert model.layers_run == [0, 0, 1, 2, 3] and model.calls == [["after"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "past its deadline"])
+def test_a_forward_another_job_still_wants_runs_to_its_end(leaves):
+    model = LayeredModel()
+    scheduler = Scheduler(
+        model,
+        batcher(model, EngineArgs(max_num_batched_tokens=16)),
+        SchedulerLimits(batch_window_ms=20),
+    )
+    scheduler.start()
+    try:
+        deadline = time.monotonic() + 0.2
+        gone = scheduler.submit(
+            [item("gone", 8)], deadline=None if leaves == "cancelled" else deadline
+        )
+        kept = scheduler.submit([item("kept", 8)], deadline=None)
+        assert model.entered.wait(5)
+        leave(leaves, gone, deadline)
+        model.gate.set()
+        assert kept.result(timeout=5) == [[0.0, 8.0]]
+        assert model.calls == [["gone", "kept"]] and model.layers_run == [0, 1, 2, 3]
+        if leaves != "cancelled":
+            assert gone.result(timeout=5) is DEADLINE
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_stop_points_stop_only_their_own_thread_and_never_a_graph_capture(
+    monkeypatch,
+):
+    model = LayeredModel()
+    scheduler = started(model)
+    try:
+        gone = scheduler.submit([item("gone", 8)], deadline=None)
+        assert model.entered.wait(5)
+        assert gone.cancel()
+        # Another thread runs the same layers (a family generating while it plans).
+        hidden = torch.zeros(1)
+        for layer in model.layers[1:]:
+            hidden = layer(hidden)
+        model.gate.set()
+        wait_until(lambda: scheduler.forward is None)
+        assert model.layers_run == [1, 2, 3, 0]
+        monkeypatch.setattr(scheduler_module, "_capturing", lambda: True)
+        model.gate.clear()
+        model.entered.clear()
+        model.layers_run.clear()
+        deadline = time.monotonic() + 0.2
+        late = scheduler.submit([item("late", 8)], deadline=deadline)
+        assert model.entered.wait(5)
+        leave("past its deadline", late, deadline)
+        model.gate.set()
+        assert late.result(timeout=5) is DEADLINE
+        assert model.layers_run == [0, 1, 2, 3] and scheduler.failure is None
+    finally:
+        model.gate.set()
+        scheduler.stop()
+
+
+def test_a_caller_that_left_runs_none_of_its_remaining_batches():
+    gate = threading.Event()
+    model = GatedCallerModel(budget=64, gates={"long0": gate})
+    scheduler = started(model)
+    left = threading.Event()
+    ran = {}
+
+    def caller():
+        ran["futures"] = scheduler.run_now(
+            [[item("long0", 64), item("long1", 64)]], deadlines=[None], left=left
+        )
+
+    thread = threading.Thread(target=caller, name="caller")
+    try:
+        thread.start()
+        assert model.entered.wait(5)
+        left.set()
+        gate.set()
+        thread.join(5)
+        assert ran["futures"][0].cancelled()
+        assert model.calls == [["long0"]]
+        wait_until(lambda: scheduler._pending_jobs == 0)
     finally:
         gate.set()
         scheduler.stop()

@@ -17,9 +17,12 @@ decision task, the only one the runtime reads: the decision-trained
 UltraVBERT backbone ``backbone_h2.safetensors`` (254,088,960 parameters),
 the rank-0 decision head ``decision_adapter.safetensors`` (592,897), and the
 configs, processor and tokenizer files they are read with. The identity is
-the digest set of those two weight files and the parameter count the sum of
-their safetensors headers. The package's other backbones and task adapters
-(span, box, OCR) and its nested ``text/`` package are not part of the pin.
+the digest set of those two weight files. The parameter count is the
+engine's loaded count plus the head, which equals the sum of the two files'
+safetensors headers: the engine loads the SigLIP pooling head (7,087,104),
+as the release does, and never runs it. The package's other backbones and
+task adapters (span, box, OCR) and its nested ``text/`` package are not
+part of the pin.
 """
 
 from __future__ import annotations

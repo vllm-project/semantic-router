@@ -1,9 +1,11 @@
 ---
+title: 信号
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
   source_file: "docs/tutorials/signal/overview.md"
   outdated: false
+description: 信号把请求的事实（例如长度、语言、主题或风险）变成路由决策可以复用的名字。
 ---
 
 # 信号 {#signal}
@@ -131,7 +133,9 @@ recipes:
 
 ## 选择信号读取的用户文本 {#choose-the-user-text-signals-read}
 
-信号读取最后一条含文本的用户消息。有些客户端会在那里放入并非用户问题的文本，`global.router.routing_input` 告诉 Router 把它们排除在外：
+信号读取用户最新的指令：最后一条含文本、且不是智能体的 harness 自己写的用户消息。harness 会把自己的消息作为用户消息发送，而且常常排在指令之后，例如 DeepSeek Harness 的会话提醒、OpenClaw 的运行时上下文、子代理的报告，或 Antigravity 关于后台任务的通知。Router [按格式认出它们](../learning/protection#hold-the-decision-on-tool-turns)，并越过它们读取。在子代理的对话中，主代理发给它的任务就是指令，即使任务采用了这类消息的格式。对话压缩后作为开头的摘要不是指令，但它仍留在下一条指令所接续的较早轮次中。如果每条用户消息都是 harness 写的，信号读取最后一条。
+
+其他客户端也可能在那里放入并非用户问题的文本，`global.router.routing_input` 告诉 Router 把它们排除在外：
 
 ```yaml
 global:
@@ -140,19 +144,26 @@ global:
       # A user message whose text matches one of these RE2 patterns is never
       # routing text.
       skip_user_messages_matching:
-        - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
+        - '^\[build status\]'
       # Spans between these literal markers are cut from the routing text.
       strip_blocks:
         - start: '<relevant-memories>'
           end: '</relevant-memories>'
         - start: '<recalled-memories>'
           end: '</recalled-memories>'
+      # 在剥离区块之后，从路由文本中删去这些 RE2 模式的匹配。
+      strip_matching:
+        - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
 ```
 
-- **运行时上下文轮次。** OpenClaw 2026.10.4 及更高版本在每个轮次（包括工具结果轮次）的末尾附加一条只包含运行时元数据的独立用户消息。没有跳过模式时，每个请求都会按这些元数据路由。
+- **时间戳。** OpenClaw 会在每条用户消息前加上时间，例如 `[Mon 2026-11-30 09:15 GMT+1]`。删去后，turn-relation 和 user-feedback 问题读到的是用户自己的话。`strip_matching` 的模式在区块之后按顺序删去每一处匹配；用 `^` 锚定，只删消息开头的内容。匹配空文本的模式会在加载配置时被拒绝。
+
+- **你自己的客户端发送的消息。** 如果客户端把状态或自己的元数据作为单独的用户消息发送，没有跳过模式时请求就会按它路由，因为 Router 不认识它的格式。
 - **召回的记忆。** OpenClaw 的记忆插件会在每个轮次把召回的记忆加到提示前面：memory-lancedb-pro 用 `<relevant-memories>` 包裹，mem0 的插件用 `<relevant-memories>` 或 `<recalled-memories>` 包裹。剥离它们可以让问题保持清晰，也让决策模型不必读取它们。
 
-路由文本是最后一条未被跳过、且剥离后仍有文本的用户消息。如果没有剩下任何用户消息（每条都被跳过或被剥离为空），路由文本就是最后一条含文本的用户消息，按不启用 `routing_input` 时的方式读取，Router 会记录 `routing_input_fallback` 日志：这样的请求会被路由，而不会被拒绝。在以下场景中，路由文本取代最后一条用户消息：
+harness 写在用户的话旁边、位于同一条消息中的内容会留在路由文本里，例如 Claude Code 在指令前加入的 `<system-reminder>` 块。剥离块可以去掉它。
+
+路由文本是最后一条未被跳过（不是 harness 写的，也不匹配任何模式）、且剥离后仍有文本的用户消息。如果没有剩下任何用户消息（每条都被跳过或被剥离为空），路由文本就是 harness 所写、且经 `routing_input` 处理后仍有文本的最后一条；如果也没有这样的消息，就是最后一条含文本的用户消息：这样的请求会被路由，而不会被拒绝。如果是 `routing_input` 使得没有消息剩下，Router 会记录 `routing_input_fallback` 日志。在以下场景中，路由文本取代最后一条用户消息：
 
 - 每个路由信号，以及它们读取的对话事实；
 - 语义缓存的查询；
@@ -164,16 +175,15 @@ global:
 - Replay 的提示；
 - 路由预览、classify 和 eval API。
 
-被跳过的消息不计为用户轮次。因此，工具结果之后的运行时上下文轮次仍使请求保持为工具循环轮次，用户反馈和轮次关系信号也不会在其上触发。发给模型的请求保持不变，上下文长度估算仍会计入全部内容。
+被跳过的消息不计为用户轮次。因此，工具结果之后的运行时上下文轮次仍使请求保持为工具循环轮次，用户反馈和轮次关系信号也不会在其上触发。其中的中断标记仍计入 [`interrupted_turn`](./heuristic/conversation) 事实。发给模型的请求保持不变，上下文长度估算仍会计入全部内容。
 
 :::warning 安全类信号仍会读取全部内容
-越狱、PII 和安全信号会继续读取被跳过的消息和被剥离的块，工具结果检查也不受影响。客户端无法把内容藏在伪造的记忆块或运行时上下文轮次里躲过它们。其他所有信号（包括关键词规则）只读取路由文本。
+越狱、PII 和安全信号会继续读取被跳过的消息和被剥离的块，工具结果检查也不受影响。客户端无法把内容藏在伪造的记忆块或运行时上下文轮次里躲过它们。同时读取请求和工具结果的 `keyword` 规则也会读取 harness 在指令之后写的内容，因此仍能发现子代理报告中的凭据。其他所有信号（包括关键词规则）只读取路由文本。
 :::
 
 - 模式使用 Go RE2 语法，除非用 `^` 和 `$` 锚定，否则可在文本任意位置匹配。能匹配空文本的模式会在加载配置时被拒绝。
 - 只有内容全部为文本的消息才能被跳过。同时包含图片、音频或工具结果的消息总是参与路由。
 - 标记是字面量且区分大小写。块从左到右剥离，不能嵌套：块在其起始标记之后的第一个结束标记处结束。之后没有结束标记的起始标记会留在路由文本中。
-- 当所有用户消息都被跳过时，路由按没有用户文本的请求处理。
 - 语义缓存比较的是路由文本，但被跳过的消息和被剥离的块也必须一致，才会复用缓存的答案。
 - `llm_routing_input_removed_total` 统计被跳过的消息和被剥离的块，Replay 的路由诊断按请求记录这两个数量。被移除的文本从不写入日志。
 

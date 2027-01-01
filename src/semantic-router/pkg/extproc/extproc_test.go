@@ -1983,11 +1983,35 @@ func (m *MockResponseStore) DeleteResponse(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *MockResponseStore) DeleteResponseIf(ctx context.Context, id string, authorize func(responseapi.ResponseOrigin) error) error {
+	record, err := m.GetResponse(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := authorize(record.Origin); err != nil {
+		return err
+	}
+	return m.DeleteResponse(ctx, id)
+}
+
 func (m *MockResponseStore) GetConversationChain(_ context.Context, responseID string) ([]*responseapi.StoredResponse, error) {
 	if response, ok := m.responses[responseID]; ok {
 		return []*responseapi.StoredResponse{response}, nil
 	}
 	return nil, responsestore.ErrNotFound
+}
+
+func (m *MockResponseStore) ReadAuthorizedChain(ctx context.Context, id string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, error) {
+	records, err := m.GetConversationChain(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		if err := authorize(record.Origin); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
 }
 
 func (m *MockResponseStore) ListResponsesByConversation(_ context.Context, _ string, _ responsestore.ListOptions) ([]*responseapi.StoredResponse, error) {

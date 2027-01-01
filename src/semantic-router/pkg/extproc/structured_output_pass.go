@@ -68,21 +68,22 @@ func planStructuredOutputPass(dispatch *providerDispatch, ctx *RequestContext) *
 // format kept. What the format loses toward the backend joins the request's
 // diagnostics; the tool_choice none the call asks with is the Router's.
 func (r *OpenAIRouter) encodeStructuredOutputRequest(dispatch *providerDispatch, ctx *RequestContext) ([]byte, error) {
-	engine, err := r.protocolEngine()
+	engine, err := r.protocolEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	format := dispatch.targetFormat
+	format, model := dispatch.targetFormat, dispatch.effectiveBackendModel()
 	request := llmprotocol.ConstrainedAnswerRequest(*ctx.SemanticRequest)
-	if policyErr := r.applyPromptCachePolicy(&request, ctx, format); policyErr != nil {
+	if policyErr := r.applyPromptCachePolicy(&request, ctx, format, model); policyErr != nil {
 		return nil, policyErr
 	}
 	request, _ = llmprotocol.ProjectToolChoiceNone(request, format)
-	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(request, dispatch.effectiveBackendModel(), format)
+	request, diagnostics, err := r.projectRequestForBackendWithDiagnostics(ctx, request, model, format)
 	if err != nil {
 		return nil, err
 	}
-	r.requestUnstoredOnCallerLogin(format, &request)
+	r.requestClientStore(ctx, format, &request)
+	r.keepPromptCached(&request, ctx, format, model)
 	encoded, err := engine.EncodeRequest(format, request, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, err
@@ -171,7 +172,7 @@ func (r *OpenAIRouter) sendStructuredOutputCall(ctx *RequestContext, pass *struc
 	body, status, err := r.dispatchProviderHTTP(callCtx, ctx, dispatch, providerCall{
 		name:    "structured_output_pass",
 		body:    pass.body,
-		headers: fallbackRequestHeaders(ctx, dispatch.profile, r.fallbackOrchestratorForContext(ctx)),
+		headers: fallbackRequestHeaders(ctx, dispatch, r.fallbackOrchestratorForContext(ctx)),
 		timeout: r.structuredOutputTimeout(ctx, dispatch),
 	})
 	if err != nil || status < http.StatusOK || status >= http.StatusMultipleChoices {

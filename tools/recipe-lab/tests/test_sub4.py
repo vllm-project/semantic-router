@@ -8,11 +8,11 @@ import json
 from pathlib import Path
 
 import yaml
-from recipe_lab.contract import ExperimentSpec
-from recipe_lab.ledger import Ledger
-from recipe_lab.next import render_next_context
-from recipe_lab.provenance import build_run_manifest
-from recipe_lab.report import render_run_report
+from recipe_lab.core.contract import ExperimentSpec
+from recipe_lab.core.provenance import build_run_manifest
+from recipe_lab.evidence.ledger import Ledger
+from recipe_lab.report.next import render_next_context
+from recipe_lab.report.report import render_run_report
 from tests.fixtures import VALID_SPLITS_SPEC
 
 REPLAY = {
@@ -84,7 +84,7 @@ def test_report_keeps_reasons_units_and_unguarded_pass():
     assert "Replay inconsistencies" not in report
     assert "Replay inconsistencies" in render_run_report([dict(LIVE, gates=None)])
 
-    from recipe_lab.report import render_promotion_draft
+    from recipe_lab.report.report import render_promotion_draft
 
     draft = render_promotion_draft(LIVE)
     assert "DRAFT" in draft and "human review" in draft.lower()
@@ -551,7 +551,7 @@ def test_next_reads_the_attribution_artifact_once(tmp_path, monkeypatch):
 
 def test_next_diagnosis_sections_and_citable_refs(tmp_path):
     from recipe_lab.cli import main
-    from recipe_lab.insights import _DIAG_RE, resolve_insight_refs
+    from recipe_lab.evidence.insights import _DIAG_RE, resolve_insight_refs
 
     spec_path = _next_spec(tmp_path)
     ledger_path = _next_ledger(tmp_path, with_attribution=False)
@@ -600,7 +600,7 @@ def test_next_diagnosis_sections_and_citable_refs(tmp_path):
     citable = context.split("## Citable insight refs")[1].split("##")[0]
     refs = [line[2:] for line in citable.strip().splitlines() if line.startswith("- ")]
     refs = [r for r in refs if not r.startswith("paste one")]
-    from recipe_lab.ledger import Ledger
+    from recipe_lab.evidence.ledger import Ledger
 
     resolved = resolve_insight_refs(refs, Ledger(ledger_path))
     diag_refs = [r for r in resolved if r.startswith("diag:")]

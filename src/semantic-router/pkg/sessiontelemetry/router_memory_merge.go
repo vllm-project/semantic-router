@@ -49,9 +49,13 @@ func mergeRouterSessionSnapshots(remote, local RouterSessionSnapshot) RouterSess
 		return local
 	}
 
-	now := time.Now()
+	return mergeRouterSessionFacts(remote, local, newerRouterSessionSnapshot(remote, local), time.Now())
+}
+
+// Fold the counters and evidence into the chosen session without changing
+// which dispatch owns the model, candidate, user and policy.
+func mergeRouterSessionFacts(remote, local, merged RouterSessionSnapshot, now time.Time) RouterSessionSnapshot {
 	size, windowTTL := mergedWindowPolicy(remote, local)
-	merged := newerRouterSessionSnapshot(remote, local)
 
 	merged.RecentOutcomes = mergeTurnOutcomeWindows(remote.RecentOutcomes, local.RecentOutcomes, size, windowTTL, now)
 	merged.SwitchTimestamps = mergeSwitchTimestamps(remote.SwitchTimestamps, local.SwitchTimestamps, windowTTL, now)
@@ -105,17 +109,52 @@ func mergedWindowPolicy(remote, local RouterSessionSnapshot) (int, time.Duration
 	return normalizeWindowPolicy(size, time.Duration(ttlSeconds)*time.Second)
 }
 
-// mergeTurnOutcomeWindows unions two writers' windows. appendTurnOutcome
-// already folds two observations of the same turn and inserts by event time.
+// These are overlapping snapshots, not streams of new events. For outcomes
+// without request IDs, only exact copies can be matched across snapshots.
+// Keep the larger multiplicity so replay is stable and repeated observations
+// within one window survive. Identified turns still merge by request and model.
 func mergeTurnOutcomeWindows(remote, local []TurnOutcome, size int, ttl time.Duration, now time.Time) []TurnOutcome {
-	merged := pruneTurnOutcomes(remote, ttl, now)
-	for _, outcome := range local {
-		merged = appendTurnOutcome(merged, outcome, now, size, ttl)
+	remote = pruneTurnOutcomes(remote, ttl, now)
+	local = pruneTurnOutcomes(local, ttl, now)
+	if len(remote) == 0 {
+		return trimTurnOutcomes(local, size)
 	}
-	if len(merged) == 0 {
-		return nil
+	if len(local) == 0 {
+		return trimTurnOutcomes(remote, size)
 	}
-	return merged
+
+	// Match before trimming. Keep overlaps in local order so an older copy
+	// replayed at the same millisecond cannot displace a retained observation.
+	matched := make([]bool, len(remote))
+	merged := make([]TurnOutcome, len(remote), len(remote)+len(local))
+	for _, observation := range local {
+		// Equal-time local copies form the suffix of a previous merge.
+		for i := len(remote) - 1; i >= 0; i-- {
+			prior := remote[i]
+			if matched[i] {
+				continue
+			}
+			if sameTurn(prior, observation) {
+				observation = mergeTurnOutcome(prior, observation)
+			} else if prior != observation {
+				continue
+			}
+			matched[i] = true
+			break
+		}
+		merged = append(merged, observation)
+	}
+	// Place unmatched shared observations first for equal timestamps.
+	start := len(remote)
+	for i := len(remote) - 1; i >= 0; i-- {
+		if !matched[i] {
+			start--
+			merged[start] = remote[i]
+		}
+	}
+	merged = merged[start:]
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Timestamp < merged[j].Timestamp })
+	return trimTurnOutcomes(merged, size)
 }
 
 // mergeSwitchTimestamps unions and de-duplicates the model-change series so a

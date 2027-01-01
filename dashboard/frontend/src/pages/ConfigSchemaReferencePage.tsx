@@ -39,6 +39,7 @@ import {
   type ConfigSchemaIndex,
   type ConfigSchemaNode,
 } from './configSchemaReferenceSupport'
+import { withBasePath } from '../utils/basePath'
 
 interface SchemaSource {
   source: 'runtime' | 'bundled' | 'unknown'
@@ -486,7 +487,9 @@ function Detail({
                 size="icon-xs"
                 className="ml-auto"
                 aria-label="Copy a link to this view"
-                onClick={() => copy(window.location.href)}
+                onClick={() => {
+                  void copy(window.location.href)
+                }}
               >
                 <Link2 />
               </Button>
@@ -660,7 +663,11 @@ export default function ConfigSchemaReferencePage() {
     <>
       {index ? sourceBadge : null}
       <Button asChild variant="outline" size="sm">
-        <a href="/api/router/config/schema?view=full" target="_blank" rel="noreferrer">
+        <a
+          href={withBasePath('/api/router/config/schema?view=full')}
+          target="_blank"
+          rel="noreferrer"
+        >
           <FileJson />
           Full JSON Schema
           <ArrowUpRight />

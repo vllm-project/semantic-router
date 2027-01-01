@@ -50,17 +50,17 @@ Gateway mode: {{ include "semantic-router.gatewayMode" . }}
     -d '{"text": "What is machine learning?"}'
 
 3. Access metrics:
-  kubectl --namespace {{ include "semantic-router.namespace" . }} port-forward svc/{{ include "semantic-router.fullname" . }}-metrics 9190:9190
+  kubectl --namespace {{ include "semantic-router.namespace" . }} port-forward svc/{{ include "semantic-router.serviceName" (dict "root" . "suffix" "metrics") }} 9190:9190
   curl http://localhost:9190/metrics
 
 4. Access the Dashboard:
 {{- if .Values.dashboard.enabled }}
-  kubectl --namespace {{ include "semantic-router.namespace" . }} port-forward svc/{{ include "semantic-router.fullname" . }}-dashboard {{ .Values.dashboard.service.port }}:{{ .Values.dashboard.service.port }}
+  kubectl --namespace {{ include "semantic-router.namespace" . }} port-forward svc/{{ include "semantic-router.serviceName" (dict "root" . "suffix" "dashboard") }} {{ .Values.dashboard.service.port }}:{{ .Values.dashboard.service.port }}
   echo "Visit http://localhost:{{ .Values.dashboard.service.port }}"
 {{- else }}
   The Dashboard runs as its own Deployment and Service, and it is disabled by
   default. Reinstall or upgrade with --set dashboard.enabled=true, then
-  port-forward svc/{{ include "semantic-router.fullname" . }}-dashboard on port {{ .Values.dashboard.service.port }}.
+  port-forward svc/{{ include "semantic-router.serviceName" (dict "root" . "suffix" "dashboard") }} on port {{ .Values.dashboard.service.port }}.
 {{- end }}
 {{- if not $standalone }}
 

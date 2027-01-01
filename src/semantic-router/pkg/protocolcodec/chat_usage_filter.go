@@ -10,19 +10,19 @@ import (
 
 // ChatUsageStreamFilter frames a same-format Chat stream before exposing it to
 // the client. It removes Router-requested accounting evidence when the client
-// did not opt into usage, and provider decorations that the neutral codec
-// reports as dropped. When the client opted into usage, a chunk without usage
-// gains "usage": null and keeps its other bytes; other undecorated frames
-// retain their original bytes. A provider error event ends the public stream:
-// the filter drops it and every later frame, and UpstreamFailed reports it.
-// Tool-call argument fragments are additionally held until their call
-// finishes, so an upstream that dies mid-call cannot feed the client an
-// arguments string no JSON decoder can read.
+// did not opt into usage, provider decorations that the neutral codec reports
+// as dropped, and the whitespace a reasoning parser leaves in front of the
+// answer. When the client opted into usage, a chunk without usage gains
+// "usage": null and keeps its other bytes; other undecorated frames retain
+// their original bytes. A chunk with several tool calls becomes one chunk per
+// call (splitChatToolCalls). A provider error event ends the public stream: the
+// filter drops it and every later frame, and UpstreamFailed reports it.
 type ChatUsageStreamFilter struct {
 	framer          sseFramer
 	stripUsage      bool
 	publicModel     string
 	seenFinish      map[int]bool
+	answer          answerSeparator
 	frames          int
 	pendingTerminal []byte
 	failure         error
@@ -34,19 +34,20 @@ type ChatUsageStreamFilter struct {
 	// the Router then reports as the stop, as the neutral stream decodes it.
 	outputLimit int64
 	held        *heldChatFinish
-	// Tool-call argument fragments held until their call finishes.
-	// releaseHeldToolFrames sends them verbatim when the call finishes as
-	// sent, and repairHeldToolCalls closes them when the stream ends without
-	// one.
-	heldFrames   [][]byte
-	heldFirst    []byte
-	heldOrder    []heldChatToolKey
-	heldCalls    map[heldChatToolKey]*heldChatToolCall
-	maximumDepth int
-	// The public filter can release its hold before the codec rejects the
-	// same read. Keep the prior frames available until the caller decides
-	// which output to send.
-	heldBeforeRead [][]byte
+	// toolCallID gives the id the client receives for a provider's tool-call
+	// id; nil leaves every id as the provider sent it.
+	toolCallID func(string) string
+	// toolIndexes numbers the tool calls a provider streams without an index,
+	// as the neutral stream reads them. OpenAI's SDKs refuse such a call.
+	toolIndexes chatToolIndexAssigner
+}
+
+// SetToolCallIDMapper rewrites each streamed tool-call id to the one mapper
+// gives, such as a short id for a provider id too long for clients to keep.
+func (filter *ChatUsageStreamFilter) SetToolCallIDMapper(mapper func(string) string) {
+	if filter != nil {
+		filter.toolCallID = mapper
+	}
 }
 
 // heldChatFinish holds a frame that ends the choice for its tool calls and the
@@ -70,51 +71,18 @@ func (filter *ChatUsageStreamFilter) SetPublicModel(model string) {
 	}
 }
 
-// heldChatToolCall accumulates one streamed tool call's identity and argument
-// fragments. The key pairs the choice index with the call's index inside the
-// choice, because one choice can stream several calls in parallel.
-type heldChatToolKey struct {
-	choice int
-	tool   int
-}
-
-type heldChatToolCall struct {
-	id        string
-	name      string
-	callType  string
-	arguments []byte
-}
-
-// chatFilterToolCallWire is the tool-call delta the public filter reads to
-// hold a call's arguments together.
-type chatFilterToolCallWire struct {
-	Index    int    `json:"index"`
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
 // errChatUpstreamErrorFrame marks a provider error event. The filter drops it
 // and every frame after it; the Router sends its own error frame instead.
 var errChatUpstreamErrorFrame = errors.New("chat stream carried a provider error event")
 
 func NewChatUsageStreamFilter(limit int) *ChatUsageStreamFilter {
-	return NewChatPublicStreamFilter(limit, false, llmprotocol.DefaultPolicy().Limits.JSONDepth)
+	return NewChatPublicStreamFilter(limit, false)
 }
 
 // NewChatPublicStreamFilter preserves opted-in usage while removing provider
-// decorations that cannot appear in the public Chat response contract. The
-// maximumDepth bounds the JSON a held call's arguments may nest when the
-// stream ends without a finish and the repair closes them.
-func NewChatPublicStreamFilter(limit int, includeUsage bool, maximumDepth int) *ChatUsageStreamFilter {
-	return &ChatUsageStreamFilter{
-		framer: newSSEFramer(limit), stripUsage: !includeUsage,
-		seenFinish:   make(map[int]bool),
-		maximumDepth: maximumDepth,
-	}
+// decorations that cannot appear in the public Chat response contract.
+func NewChatPublicStreamFilter(limit int, includeUsage bool) *ChatUsageStreamFilter {
+	return &ChatUsageStreamFilter{framer: newSSEFramer(limit), stripUsage: !includeUsage, seenFinish: make(map[int]bool)}
 }
 
 func (filter *ChatUsageStreamFilter) Push(chunk []byte) ([]byte, error) {
@@ -127,7 +95,6 @@ func (filter *ChatUsageStreamFilter) Push(chunk []byte) ([]byte, error) {
 	if filter.finalized {
 		return nil, llmprotocol.NewError(llmprotocol.ErrorConflict, "stream_terminal", "stream is already finalized", nil)
 	}
-	filter.heldBeforeRead = filter.heldFrames
 	frames, err := filter.framer.Push(chunk)
 	if err != nil {
 		return nil, filter.poison(err)
@@ -161,22 +128,11 @@ func (filter *ChatUsageStreamFilter) Finalize() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if repaired, ok := filter.repairHeldToolCalls(); ok {
-		mainHeld, heldErr := filter.releaseHeld(false)
-		if heldErr != nil {
-			return nil, filter.poison(heldErr)
-		}
-		return append(append(output, mainHeld...), repaired...), nil
-	}
-	if released := filter.routeRelease(filter.releaseHeldToolFrames()); len(released) != 0 {
-		output = append(output, released...)
-	}
-	mainHeld, err := filter.releaseHeld(false)
+	held, err := filter.releaseHeld(false)
 	if err != nil {
 		return nil, filter.poison(err)
 	}
-	output = append(output, mainHeld...)
-	output = append(output, filter.pendingTerminal...)
+	output = append(append(output, held...), filter.pendingTerminal...)
 	filter.pendingTerminal = nil
 	return output, nil
 }
@@ -192,19 +148,19 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 		if filter.outputLimit > 0 {
 			evidence = &chatFrameEvidence{}
 		}
-		filtered, keep, hasData, terminal, choices, err := filterChatUsageFrame(
-			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence,
+		filter.toolIndexes.parallel = false
+		filtered, keep, hasData, terminal, err := filterChatUsageFrame(
+			frame, filter.framer.limit, first, filter.stripUsage, filter.seenFinish, filter.publicModel, evidence, filter.toolCallID, &filter.answer, &filter.toolIndexes,
 		)
 		filter.frames++
 		if errors.Is(err, errChatUpstreamErrorFrame) {
 			if len(filter.pendingTerminal) == 0 {
 				filter.upstreamFailed = true
-				output.Write(filter.routeRelease(filter.releaseHeldToolFrames()))
-				mainHeld, heldErr := filter.releaseHeld(false)
+				held, heldErr := filter.releaseHeld(false)
 				if heldErr != nil {
 					return nil, filter.poison(heldErr)
 				}
-				output.Write(mainHeld)
+				output.Write(held)
 				continue
 			}
 			// After [DONE], an error event is data after the terminal, as before.
@@ -220,48 +176,34 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 			))
 		}
 		if terminal {
-			output.Write(filter.routeRelease(filter.releaseHeldToolFrames()))
-			mainHeld, heldErr := filter.releaseHeld(false)
+			held, heldErr := filter.releaseHeld(false)
 			if heldErr != nil {
 				return nil, filter.poison(heldErr)
 			}
-			output.Write(mainHeld)
+			output.Write(held)
 			filter.pendingTerminal = append(filter.pendingTerminal[:0], filtered...)
 			continue
 		}
-		if keep && hasData && filter.holdToolFrame(filtered, choices) {
-			continue
+		parts := [][]byte{filtered}
+		if keep && filter.toolIndexes.parallel {
+			if parts, err = splitChatToolCalls(filtered, filter.framer.limit, first); err != nil {
+				return nil, filter.poison(err)
+			}
 		}
-		// The held fragments go out only when the call's fate is decided: a
-		// finish reason completes or abandons the call, [DONE] and provider
-		// error events release below, and a stream that ends without either
-		// reaches the repair. Frames that carry no finish — usage-only
-		// chunks, empty deltas, content — say nothing about the call and
-		// keep the hold.
-		if keep && hasData && chatChoicesCarryFinish(choices) {
-			output.Write(filter.routeRelease(filter.releaseHeldToolFrames()))
+		for index, part := range parts {
+			// What the frame ends and counts is in its last part.
+			told := evidence
+			if evidence != nil && index < len(parts)-1 {
+				told = &chatFrameEvidence{}
+			}
+			passed, passErr := filter.pass(part, keep, first && index == 0, told)
+			if passErr != nil {
+				return nil, filter.poison(passErr)
+			}
+			output.Write(passed)
 		}
-		passed, err := filter.pass(filtered, keep, first, evidence)
-		if err != nil {
-			return nil, filter.poison(err)
-		}
-		output.Write(passed)
 	}
 	return output.Bytes(), nil
-}
-
-// routeRelease returns the released tool-argument frames, or queues them
-// behind the output limit's held frames when that hold is active, so both
-// holds emit the stream in arrival order.
-func (filter *ChatUsageStreamFilter) routeRelease(frames [][]byte) []byte {
-	if len(frames) == 0 {
-		return nil
-	}
-	if filter.held != nil {
-		filter.held.frames = append(filter.held.frames, frames...)
-		return nil
-	}
-	return bytes.Join(frames, nil)
 }
 
 // pass returns what the client gets now of a filtered frame. A frame that
@@ -304,204 +246,12 @@ func (filter *ChatUsageStreamFilter) releaseHeld(atLimit bool) ([]byte, error) {
 	return bytes.Join(held.frames, nil), nil
 }
 
-// holdToolFrame buffers a frame whose choices stream tool-call arguments. The
-// Router cannot know a call is complete until its finish arrives, so holding
-// the fragments keeps an upstream that dies mid-call from feeding the client
-// an arguments string no JSON decoder can read. A choice that already carries
-// its finish finished as sent. It reports whether the frame was held.
-func (filter *ChatUsageStreamFilter) holdToolFrame(frame []byte, choices []json.RawMessage) bool {
-	held := false
-	for _, raw := range choices {
-		var choice struct {
-			Index        *int    `json:"index"`
-			FinishReason *string `json:"finish_reason"`
-			Delta        struct {
-				ToolCalls []chatFilterToolCallWire `json:"tool_calls"`
-			} `json:"delta"`
-		}
-		if err := json.Unmarshal(raw, &choice); err != nil ||
-			choice.Index == nil || choice.FinishReason != nil || len(choice.Delta.ToolCalls) == 0 {
-			continue
-		}
-		held = true
-		for _, toolCall := range choice.Delta.ToolCalls {
-			key := heldChatToolKey{choice: *choice.Index, tool: toolCall.Index}
-			call := filter.heldCalls[key]
-			if call == nil {
-				call = &heldChatToolCall{}
-				if filter.heldCalls == nil {
-					filter.heldCalls = make(map[heldChatToolKey]*heldChatToolCall)
-				}
-				filter.heldCalls[key] = call
-				filter.heldOrder = append(filter.heldOrder, key)
-			}
-			if call.id == "" && toolCall.ID != "" {
-				call.id = toolCall.ID
-			}
-			if call.name == "" && toolCall.Function.Name != "" {
-				call.name = toolCall.Function.Name
-			}
-			if call.callType == "" && toolCall.Type != "" {
-				call.callType = toolCall.Type
-			}
-			call.arguments = append(call.arguments, toolCall.Function.Arguments...)
-		}
-	}
-	if held {
-		filter.heldFrames = append(filter.heldFrames, append([]byte(nil), frame...))
-		if filter.heldFirst == nil {
-			filter.heldFirst = append([]byte(nil), frame...)
-		}
-	}
-	return held
-}
-
-// releaseHeldToolFrames forgets the held frames and returns them in their
-// arrival order. The held frames carry no finish or usage, so sending them
-// verbatim preserves the bytes the provider sent.
-func (filter *ChatUsageStreamFilter) releaseHeldToolFrames() [][]byte {
-	frames := filter.heldFrames
-	filter.heldFrames = nil
-	filter.heldFirst = nil
-	filter.heldCalls = nil
-	filter.heldOrder = nil
-	return frames
-}
-
-// ReleaseHeldForAbort returns the tool-argument frames held before the read
-// that failed the stream, verbatim, and drops the rest. A stream failure
-// switches the client to the codec's frames, which carry only the failing
-// read's output, so the prefix earlier reads held back — the accepted part of
-// a call the provider later broke — must ride along or the client loses bytes
-// it would have received read by read. The frames the failing read held stay
-// dropped: the failure names them broken, as the pass-through filter's own
-// output was dropped on this path before the hold existed.
-func (filter *ChatUsageStreamFilter) ReleaseHeldForAbort() []byte {
-	if filter == nil {
-		return nil
-	}
-	prefix := filter.heldBeforeRead
-	filter.heldBeforeRead = nil
-	filter.releaseHeldToolFrames()
-	return bytes.Join(prefix, nil)
-}
-
-// repairHeldToolCalls closes the held calls when the stream ended without a
-// finish: an upstream that died mid-call leaves arguments that stop inside a
-// JSON object, and the members the model finished still close into a valid
-// call. The synthesized frames carry the complete arguments, the limit stop
-// the output limit's own cut uses and the [DONE] sentinel, so the client keeps
-// a call it can act on instead of a broken one. Anything the close cannot
-// finish releases verbatim instead.
-func (filter *ChatUsageStreamFilter) repairHeldToolCalls() ([]byte, bool) {
-	if filter.upstreamFailed || len(filter.pendingTerminal) != 0 || len(filter.heldCalls) == 0 {
-		return nil, false
-	}
-	envelope, ok := filter.heldCallEnvelope()
-	if !ok {
-		return nil, false
-	}
-	type repairedCall struct {
-		choice   int
-		tool     int
-		id       string
-		name     string
-		callType string
-		members  string
-	}
-	calls := make([]repairedCall, 0, len(filter.heldOrder))
-	for _, key := range filter.heldOrder {
-		call := filter.heldCalls[key]
-		if call.id == "" || call.name == "" {
-			return nil, false
-		}
-		members, ok := llmprotocol.TruncatedJSONObject(string(call.arguments), filter.maximumDepth)
-		if !ok {
-			return nil, false
-		}
-		calls = append(calls, repairedCall{
-			choice: key.choice, tool: key.tool, id: call.id, name: call.name,
-			callType: call.callType, members: members,
-		})
-	}
-	toolCallsByChoice := make(map[int][]map[string]any, len(calls))
-	choiceOrder := make([]int, 0, len(calls))
-	for _, call := range calls {
-		if _, seen := toolCallsByChoice[call.choice]; !seen {
-			choiceOrder = append(choiceOrder, call.choice)
-		}
-		callType := call.callType
-		if callType == "" {
-			callType = "function"
-		}
-		toolCallsByChoice[call.choice] = append(toolCallsByChoice[call.choice], map[string]any{
-			"index": call.tool,
-			"id":    call.id,
-			"type":  callType,
-			"function": map[string]any{
-				"name":      call.name,
-				"arguments": call.members,
-			},
-		})
-	}
-	deltaChoices := make([]map[string]any, 0, len(choiceOrder))
-	finishChoices := make([]map[string]any, 0, len(choiceOrder))
-	for _, choice := range choiceOrder {
-		deltaChoices = append(deltaChoices, map[string]any{
-			"index":         choice,
-			"delta":         map[string]any{"tool_calls": toolCallsByChoice[choice]},
-			"finish_reason": nil,
-		})
-		finishChoices = append(finishChoices, map[string]any{
-			"index":         choice,
-			"delta":         map[string]any{},
-			"finish_reason": "length",
-		})
-	}
-	deltaEncoded, err := json.Marshal(deltaChoices)
-	if err != nil {
-		return nil, false
-	}
-	finishEncoded, err := json.Marshal(finishChoices)
-	if err != nil {
-		return nil, false
-	}
-	envelope["choices"] = deltaEncoded
-	deltaFrame, err := encodeSSE("", envelope)
-	if err != nil {
-		return nil, false
-	}
-	envelope["choices"] = finishEncoded
-	finishFrame, err := encodeSSE("", envelope)
-	if err != nil {
-		return nil, false
-	}
-	filter.releaseHeldToolFrames()
-	return append(append(deltaFrame, finishFrame...), []byte("data: [DONE]\n\n")...), true
-}
-
-// heldCallEnvelope decodes the first held frame's envelope, so the synthesized
-// frames name the same response, model and creation the provider sent.
-func (filter *ChatUsageStreamFilter) heldCallEnvelope() (map[string]json.RawMessage, bool) {
-	parsed, err := parseSSEFrameAtPosition(filter.heldFirst, filter.framer.limit, false)
-	if err != nil || !parsed.HasData {
-		return nil, false
-	}
-	var envelope map[string]json.RawMessage
-	if err := decodeProviderWire(parsed.Data, &envelope, llmprotocol.DefaultPolicy()); err != nil {
-		return nil, false
-	}
-	delete(envelope, "choices")
-	return envelope, true
-}
-
 func (filter *ChatUsageStreamFilter) poison(err error) error {
 	if err != nil && filter.failure == nil {
 		filter.failure = err
 	}
 	filter.pendingTerminal = nil
 	filter.held = nil
-	filter.releaseHeldToolFrames()
 	return filter.failure
 }
 
@@ -536,21 +286,6 @@ func chatFinishAtOutputLimit(frame []byte, limit int, first bool) ([]byte, error
 		return nil, err
 	}
 	return encodeSSE(parsed.Event, object)
-}
-
-// chatChoicesCarryFinish reports whether any choice in the frame declares a
-// finish reason: the moment the call's fate is decided, the held fragments go
-// out verbatim with it.
-func chatChoicesCarryFinish(choices []json.RawMessage) bool {
-	for _, raw := range choices {
-		var choice struct {
-			FinishReason *string `json:"finish_reason"`
-		}
-		if json.Unmarshal(raw, &choice) == nil && choice.FinishReason != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // chatChoicesEndForToolCalls reports choices that end choice 0 for its tool
@@ -588,27 +323,28 @@ func chatUsageCompletionTokens(raw json.RawMessage) *int64 {
 
 func filterChatUsageFrame(
 	frame []byte, limit int, first, stripUsage bool, seenFinish map[int]bool, publicModel string, evidence *chatFrameEvidence,
-) ([]byte, bool, bool, bool, []json.RawMessage, error) {
+	toolCallID func(string) string, answer *answerSeparator, toolIndexes *chatToolIndexAssigner,
+) ([]byte, bool, bool, bool, error) {
 	parsed, err := parseSSEFrameAtPosition(frame, limit, first)
 	if err != nil {
-		return nil, false, false, false, nil, err
+		return nil, false, false, false, err
 	}
 	if !parsed.HasData {
-		return frame, true, false, false, nil, nil
+		return frame, true, false, false, nil
 	}
 	if bytes.Equal(bytes.TrimSpace(parsed.Data), []byte("[DONE]")) {
-		return frame, true, true, true, nil, nil
+		return frame, true, true, true, nil
 	}
 	var object map[string]json.RawMessage
 	if err := decodeProviderWire(parsed.Data, &object, llmprotocol.DefaultPolicy()); err != nil {
-		return nil, false, true, false, nil, err
+		return nil, false, true, false, err
 	}
 	if raw, failed := object["error"]; failed && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return nil, false, true, false, nil, errChatUpstreamErrorFrame
+		return nil, false, true, false, errChatUpstreamErrorFrame
 	}
 	changed, err := deleteChatServerMembers(object)
 	if err != nil {
-		return nil, false, true, false, nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
+		return nil, false, true, false, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
 	}
 	if publicModel != "" {
 		if rawModel, ok := object["model"]; ok && !bytes.Equal(bytes.TrimSpace(rawModel), []byte("null")) {
@@ -628,29 +364,52 @@ func filterChatUsageFrame(
 	var choices []json.RawMessage
 	if rawChoices, exists := object["choices"]; exists && !bytes.Equal(bytes.TrimSpace(rawChoices), []byte("null")) {
 		if err := json.Unmarshal(rawChoices, &choices); err != nil {
-			return nil, false, true, false, nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
+			return nil, false, true, false, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
 		}
 	}
+	numbered, err := toolIndexes.number(parsed.Data, choices)
+	if err != nil {
+		return nil, false, true, false, err
+	}
+	changed = changed || numbered
 	for index, rawChoice := range choices {
 		choice, removed, choiceErr := removeChatJSONFields(rawChoice, "native_finish_reason")
 		if choiceErr != nil {
-			return nil, false, true, false, nil, choiceErr
+			return nil, false, true, false, choiceErr
 		}
-		if removed {
+		choice, normalized, normErr := normalizeChatMistralDeltaChoice(choice, llmprotocol.DefaultPolicy())
+		if normErr != nil {
+			return nil, false, true, false, normErr
+		}
+		if removed || normalized {
 			choices[index] = choice
+			changed = true
+		}
+		if toolCallID != nil {
+			choice, renamed, choiceErr := renameChatChoiceToolCallIDs(choices[index], toolCallID)
+			if choiceErr != nil {
+				return nil, false, true, false, choiceErr
+			}
+			if renamed {
+				choices[index] = choice
+				changed = true
+			}
+		}
+		if trimmed := answer.trimChatChoice(choices[index]); trimmed != nil {
+			choices[index] = trimmed
 			changed = true
 		}
 	}
 	var removedRepeatedFinish bool
 	choices, removedRepeatedFinish, err = removeRepeatedChatFinishChoices(choices, seenFinish)
 	if err != nil {
-		return nil, false, true, false, nil, err
+		return nil, false, true, false, err
 	}
 	changed = changed || removedRepeatedFinish
 	if changed && (len(choices) > 0 || removedRepeatedFinish) {
 		encoded, marshalErr := json.Marshal(choices)
 		if marshalErr != nil {
-			return nil, false, true, false, nil, marshalErr
+			return nil, false, true, false, marshalErr
 		}
 		object["choices"] = encoded
 	}
@@ -662,32 +421,32 @@ func filterChatUsageFrame(
 		}
 	}
 	if removedRepeatedFinish && len(choices) == 0 && (!hasUsage || bytes.Equal(bytes.TrimSpace(usage), []byte("null"))) {
-		return nil, false, true, false, choices, nil
+		return nil, false, true, false, nil
 	}
 	if hasUsage && stripUsage {
 		if len(choices) == 0 && !bytes.Equal(bytes.TrimSpace(usage), []byte("null")) {
-			return nil, false, true, false, choices, nil
+			return nil, false, true, false, nil
 		}
 		delete(object, "usage")
 		changed = true
 	} else if hasUsage && !bytes.Equal(bytes.TrimSpace(usage), []byte("null")) {
 		usage, changed, err = stripOpenRouterUsageDecorations(usage, changed)
 		if err != nil {
-			return nil, false, true, false, choices, err
+			return nil, false, true, false, err
 		}
 		object["usage"] = usage
 	} else if !hasUsage && !stripUsage {
 		if !changed {
 			frame, err = encodeNullUsageFrame(parsed.Event, parsed.Data)
-			return frame, err == nil, true, false, choices, err
+			return frame, err == nil, true, false, err
 		}
 		object["usage"] = json.RawMessage("null")
 	}
 	if !changed {
-		return frame, true, true, false, choices, nil
+		return frame, true, true, false, nil
 	}
 	filtered, err := encodeSSE(parsed.Event, object)
-	return filtered, err == nil, true, false, choices, err
+	return filtered, err == nil, true, false, err
 }
 
 // encodeNullUsageFrame gives a chunk without usage the "usage": null that
@@ -826,4 +585,135 @@ func stripOpenRouterUsageDecorations(raw json.RawMessage, changed bool) (json.Ra
 	}
 	encoded, err := json.Marshal(usage)
 	return encoded, true, err
+}
+
+// normalizeChatMistralDeltaChoice rewrites a same-format Chat stream choice
+// carrying Mistral's structured delta.content array into canonical plain-string
+// content and separate reasoning_content. Non-array choices pass through
+// untouched.
+func normalizeChatMistralDeltaChoice(rawChoice json.RawMessage, policy llmprotocol.Policy) (json.RawMessage, bool, error) {
+	if !bytes.Contains(rawChoice, []byte("[")) {
+		return rawChoice, false, nil
+	}
+	var choice map[string]json.RawMessage
+	if err := json.Unmarshal(rawChoice, &choice); err != nil {
+		return rawChoice, false, nil
+	}
+	rawDelta, hasDelta := choice["delta"]
+	if !hasDelta || bytes.Equal(bytes.TrimSpace(rawDelta), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(rawDelta, &delta); err != nil {
+		return rawChoice, false, nil
+	}
+	rawContent, hasContent := delta["content"]
+	if !hasContent || !hasJSONArrayEnvelope(rawContent) {
+		return rawChoice, false, nil
+	}
+	parts, err := decodeChatMistralContentParts(rawContent, policy, false)
+	if err != nil {
+		return nil, false, err
+	}
+	if parts.hasText && parts.answerText != "" {
+		encoded, marshalErr := json.Marshal(parts.answerText)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		delta["content"] = encoded
+	} else {
+		delete(delta, "content")
+	}
+	if parts.thinkingText != "" {
+		combined := parts.thinkingText
+		if existingRaw, exists := delta["reasoning_content"]; exists {
+			var existing string
+			if json.Unmarshal(existingRaw, &existing) == nil {
+				combined = existing + combined
+			}
+		}
+		encoded, marshalErr := json.Marshal(combined)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		delta["reasoning_content"] = encoded
+	}
+	encodedDelta, err := json.Marshal(delta)
+	if err != nil {
+		return nil, false, err
+	}
+	choice["delta"] = encodedDelta
+	encodedChoice, err := json.Marshal(choice)
+	if err != nil {
+		return nil, false, err
+	}
+	return encodedChoice, true, nil
+}
+
+// renameChatChoiceToolCallIDs gives each tool call of a stream choice's delta
+// the id rename returns. The choice's other members keep their values.
+func renameChatChoiceToolCallIDs(rawChoice json.RawMessage, rename func(string) string) (json.RawMessage, bool, error) {
+	return rewriteChatChoiceToolCalls(rawChoice, func(_ int, call map[string]json.RawMessage) (bool, error) {
+		var id string
+		if rawID, ok := call["id"]; !ok || json.Unmarshal(rawID, &id) != nil || id == "" {
+			return false, nil
+		}
+		next := rename(id)
+		if next == id {
+			return false, nil
+		}
+		encoded, err := json.Marshal(next)
+		call["id"] = encoded
+		return true, err
+	})
+}
+
+// rewriteChatChoiceToolCalls has rewrite change the tool calls of a stream
+// choice's delta, given their positions in it, and reports whether one changed.
+func rewriteChatChoiceToolCalls(
+	rawChoice json.RawMessage, rewrite func(position int, call map[string]json.RawMessage) (bool, error),
+) (json.RawMessage, bool, error) {
+	invalid := func(err error) error {
+		return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_chat_stream", "Chat stream choices are invalid", err)
+	}
+	var choice map[string]json.RawMessage
+	if err := json.Unmarshal(rawChoice, &choice); err != nil {
+		return nil, false, invalid(err)
+	}
+	rawDelta, ok := choice["delta"]
+	if !ok || bytes.Equal(bytes.TrimSpace(rawDelta), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var delta map[string]json.RawMessage
+	if err := json.Unmarshal(rawDelta, &delta); err != nil {
+		return nil, false, invalid(err)
+	}
+	rawCalls, ok := delta["tool_calls"]
+	if !ok || bytes.Equal(bytes.TrimSpace(rawCalls), []byte("null")) {
+		return rawChoice, false, nil
+	}
+	var calls []map[string]json.RawMessage
+	if err := json.Unmarshal(rawCalls, &calls); err != nil {
+		return nil, false, invalid(err)
+	}
+	changed := false
+	for position, call := range calls {
+		rewritten, err := rewrite(position, call)
+		if err != nil {
+			return nil, false, err
+		}
+		changed = changed || rewritten
+	}
+	if !changed {
+		return rawChoice, false, nil
+	}
+	var err error
+	if delta["tool_calls"], err = json.Marshal(calls); err != nil {
+		return nil, false, err
+	}
+	if choice["delta"], err = json.Marshal(delta); err != nil {
+		return nil, false, err
+	}
+	encoded, err := json.Marshal(choice)
+	return encoded, err == nil, err
 }

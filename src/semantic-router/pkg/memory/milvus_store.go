@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/milvus-io/milvus-proto/go-api/v2/milvuspb"
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
+	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -22,6 +25,11 @@ const (
 
 // MilvusStore provides memory retrieval from Milvus with similarity threshold filtering
 type MilvusStore struct {
+	// Serialize local updates and deletes. Remote updates coordinate through
+	// the claims collection, initialized lazily under the same mutex.
+	mutationMu   sync.Mutex
+	updateClaims string
+
 	client          client.Client
 	collectionName  string
 	config          config.MemoryConfig
@@ -31,9 +39,16 @@ type MilvusStore struct {
 	embeddingConfig EmbeddingConfig // Unified embedding configuration
 }
 
+// MilvusUpdateWriter lets custom Milvus clients participate in Update.
+// UpsertOnce sends at most one full-row write. Return the server's response
+// for a confirmed outcome and a transport error for an unknown outcome.
+type MilvusUpdateWriter interface {
+	UpsertOnce(ctx context.Context, collection string, columns ...entity.Column) (*milvuspb.MutationResult, error)
+}
+
 // MilvusStoreOptions contains configuration for creating a MilvusStore
 //
-//	Client is the Milvus client instance
+//	Client is the SDK client. Custom clients must implement MilvusUpdateWriter for Update.
 //	CollectionName is the name of the Milvus collection
 //	Config is the memory configuration
 //	Enabled controls whether the store is active

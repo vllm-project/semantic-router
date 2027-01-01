@@ -35,7 +35,7 @@ import {
   type TimelineBreak,
   type TimelineMark,
 } from './insightsRunTimeline'
-import type { RunCall, RunSummary } from './insightsRunTypes'
+import type { RunCall, RunSummary, RunToolCall } from './insightsRunTypes'
 
 function modelTitle(labels: Record<string, string>, model: string): string {
   return model ? modelText(labels, model) : 'no model'
@@ -935,7 +935,7 @@ const statusTone = (call: RunCall) =>
 export function RunCallDetails({ call, currency }: { call: RunCall; currency?: string }) {
   const labels = useModelLabels()
   const method = [call.selection_method, call.session_action].filter(Boolean).join(' · ')
-  const reason = call.reason === '' ? 'Hidden from this viewer' : call.reason
+  const reason = call.reason === '' ? 'Content hidden' : call.reason
   const events = callEvents(call)
   const cost = callCostText(call, currency)
   return (
@@ -1006,7 +1006,10 @@ export function RunCallDetails({ call, currency }: { call: RunCall; currency?: s
               : undefined
           }
         >
-          {call.cost !== undefined ? cost : 'No price'}
+          {call.cost === undefined
+            ? 'No price'
+            : cost +
+              (cost !== '—' && call.pricing_source === 'catalog_list_price' ? ' list price' : '')}
         </Row>
         <Row label="Duration">{formatRunDuration(call.duration_ms)}</Row>
         {(call.router_calls ?? []).map((entry) => (
@@ -1044,8 +1047,8 @@ export function RunCallDetails({ call, currency }: { call: RunCall; currency?: s
         </div>
         <Row label="Tools">
           {call.tool_results
-            ? `${call.tool_results} returned · ${call.tool_failures ?? 0} failed`
-            : 'None returned'}
+            ? `${call.tool_results} results sent · ${call.tool_failures ?? 0} failed`
+            : 'No results sent'}
         </Row>
         {call.hops?.length ? (
           <Row label="Hops">
@@ -1111,6 +1114,7 @@ export function RunSegmentPanel({
           {countText(segment.calls.length, 'call')}
         </span>
       </header>
+      <RunToolList calls={segment.calls} />
       {segment.calls.length > 1 ? (
         <ol className="flex max-h-60 flex-col overflow-y-auto rounded-xl border border-border bg-card">
           {segment.calls.map((entry) => (
@@ -1127,7 +1131,9 @@ export function RunSegmentPanel({
                 <span className="hidden font-mono tabular text-subtle-foreground sm:inline">
                   {clock(Date.parse(entry.timestamp))}
                 </span>
-                <span className="truncate font-medium">{entry.decision || '—'}</span>
+                <span className="truncate font-medium">
+                  {entry.request_kind || entry.decision || '—'}
+                </span>
                 <Badge size="sm" tone={statusTone(entry)}>
                   {describeCallStatus(entry)}
                 </Badge>
@@ -1146,5 +1152,80 @@ export function RunSegmentPanel({
         <p className="text-[13px] text-muted-foreground">Pick a call for its card.</p>
       )}
     </aside>
+  )
+}
+
+function msBetween(from: string, to: string): number {
+  return Date.parse(to) - Date.parse(from)
+}
+
+// A tool call's time as the run reads it. A plugin's report is the tool's
+// own run, with the time it waited for approval apart, or, where the harness
+// does not know when the tool started, the time from the ask to its end; the
+// gateway's window is an estimate, marked ≈, that the calls of one response
+// share.
+function toolTimeText(tool: RunToolCall): string {
+  if (tool.timing_source !== 'plugin') {
+    return tool.client_ms === undefined ? '' : `≈${formatRunDuration(tool.client_ms)}`
+  }
+  const { started_at: started, ended_at: ended, approval_requested_at: asked } = tool
+  if (started && ended) {
+    const ran = `ran ${formatRunDuration(msBetween(started, ended))}`
+    return tool.approval_ms === undefined
+      ? ran
+      : `${ran}, waited ${formatRunDuration(tool.approval_ms)} for approval`
+  }
+  if (asked && ended && tool.status !== 'denied') {
+    return `${formatRunDuration(msBetween(asked, ended))}, approval wait included`
+  }
+  return asked ? 'asked for approval' : ''
+}
+
+function toolStatusText(status?: string): string {
+  if (status === 'succeeded') return 'ok'
+  if (status === 'failed') return 'failed'
+  if (status === 'denied') return 'refused'
+  return 'no result yet'
+}
+
+// How long a tool call took on the client, and whose clock says so.
+function ToolDuration({ tool }: { tool: RunToolCall }) {
+  const text = toolTimeText(tool)
+  if (!text) return <span />
+  const source =
+    tool.timing_source === 'plugin'
+      ? "As the harness's vSR plugin reported it: the tool's own run, and its approval wait apart"
+      : 'Estimated by the gateway: from the response that asked for the call to the request that carried its result, shared by the calls of one response'
+  return (
+    <span title={source} data-timing={tool.timing_source}>
+      {text}
+    </span>
+  )
+}
+
+// Every tool call of a block's turns with its arguments and result.
+function RunToolList({ calls }: { calls: RunCall[] }) {
+  const rows = calls.flatMap((entry) =>
+    (entry.tool_calls ?? []).map((tool, index) => ({ entry, tool, index })),
+  )
+  if (rows.length === 0) return null
+  return (
+    <ol
+      className="m-0 grid list-none grid-cols-[minmax(0,max-content)_minmax(0,1fr)_auto_auto] gap-x-2 gap-y-1 p-0"
+      aria-label="Tool calls"
+    >
+      {rows.map(({ entry, tool, index }) => (
+        <li
+          key={`${entry.record_id}-${tool.id || index}`}
+          data-status={tool.status}
+          className="col-span-full grid grid-cols-subgrid items-baseline text-xs text-muted-foreground data-[status=failed]:[&>span]:text-destructive-foreground"
+        >
+          <strong className="truncate font-mono font-semibold text-foreground">{tool.name}</strong>
+          <code className="truncate">{tool.arguments || tool.summary || 'arguments not kept'}</code>
+          <ToolDuration tool={tool} />
+          <span>{toolStatusText(tool.status)}</span>
+        </li>
+      ))}
+    </ol>
   )
 }

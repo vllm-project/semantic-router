@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -71,12 +72,13 @@ func (r *OpenAIRouter) newRoutingSession(ctx context.Context, release func()) *r
 		// Request bodies arrive whole, as Envoy delivers them in BUFFERED mode.
 		ctx: &RequestContext{
 			Headers: make(map[string]string), TraceContext: ctx, BufferedRequestBody: true,
-			ConfigVersion: r.configVersion.Load(),
+			ConfigVersion: r.configVersion.Load(), ConfigTag: r.loadConfigTag(),
 		},
 	}
 	if hop, ok := routing.HopFrom(ctx); ok {
 		session.ctx.Hop = &hop
 		session.ctx.replayRunParent = replayRunParentFrom(ctx)
+		session.ctx.entrypoint = hopEntrypointFrom(ctx)
 	} else {
 		// A hop's context derives from its client request's, so only a
 		// client request takes the listener's restriction.
@@ -169,6 +171,30 @@ func (s *routingSession) ResponseBodyCut(cause error) (*routing.Effect, error) {
 	}, func(response *ext_proc.ProcessingResponse) {
 		responseBodyReplySent(s.ctx, response, true)
 	})
+}
+
+// ResponseStreamCut ends a streamed answer that its upstream broke off with the
+// error event of the client's protocol, or with nothing when the Router has no
+// codec for the stream.
+func (s *routingSession) ResponseStreamCut(cause error) (*routing.Effect, error) {
+	s.ctx.streamCut = cutStreamError(cause)
+	return s.ResponseBody(nil, true)
+}
+
+// LocalReplyHeader gives a local reply the headers of any other failure: the model, its
+// decision and the Replay record.
+func (s *routingSession) LocalReplyHeader() routing.Header {
+	s.router.finishRequestSpend(s.ctx) // The call has cost nothing.
+	s.ctx.ResponsePath = headers.ResponsePathError
+	mutation := routingHeaderMutation(buildResponseHeaderMutation(s.ctx))
+	if mutation == nil {
+		return nil
+	}
+	var header routing.Header
+	for _, option := range mutation.Set {
+		header.Add(option.Name, option.Value)
+	}
+	return header
 }
 
 func (s *routingSession) Evidence() routing.Evidence {

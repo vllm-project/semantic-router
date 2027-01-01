@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -205,6 +206,44 @@ func TestLooperHopSpendsItsClientRequestBudgets(t *testing.T) {
 	}
 	if refusal := router.reserveDispatchSpend(spendTestContext(t, "alice", "s1", ""), "priced", spendTestRequest(1000)); refusal == nil {
 		t.Fatal("the hop's reservation is not in alice's run")
+	}
+}
+
+// A Looper hop refused only because its sibling held the room, rechecked
+// once that sibling settled below its estimate, still asks for a retry and
+// reports what the budget has left after the settlement, not before it.
+func TestARecheckedHopThatFitsReportsTheBalanceAfterSettlement(t *testing.T) {
+	router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 1.5}})
+	client := spendTestContext(t, "alice", "s1", "")
+	if refusal := router.refuseExhaustedSpend(client); refusal != nil {
+		t.Fatal(refusal.message)
+	}
+	sibling := &RequestContext{Headers: map[string]string{}, TraceContext: client.TraceContext, LooperRequest: true}
+	if refusal := router.reserveDispatchSpend(sibling, "priced", spendTestRequest(1000)); refusal != nil {
+		t.Fatal(refusal.message)
+	}
+	hop := &RequestContext{Headers: map[string]string{}, TraceContext: client.TraceContext, LooperRequest: true}
+	refusal := router.reserveDispatchSpend(hop, "priced", spendTestRequest(1000))
+	if refusal == nil || !refusal.inFlight {
+		t.Fatalf("a hop estimated at about 1 beside a sibling holding about 1 of 1.5: %+v", refusal)
+	}
+	sibling.RequestCost, sibling.RequestCostCurrency, sibling.RequestCostPriced = 0.25, "USD", true
+	router.finishRequestSpend(sibling)
+
+	again := client.spend.recheck(refusal)
+	if !again.inFlight || again.status.Remaining != 1.25 {
+		t.Fatalf("rechecked refusal: in flight %v, remaining %v; want a retry and the 1.25 left after the sibling settled", again.inFlight, again.status.Remaining)
+	}
+	if !strings.HasSuffix(again.message, "estimated at 1.000006: retry") {
+		t.Fatalf("rechecked refusal message %q", again.message)
+	}
+	response := router.budgetRefusalResponse(client, again)
+	headerValues := map[string]string{}
+	for _, option := range response.GetImmediateResponse().GetHeaders().GetSetHeaders() {
+		headerValues[option.GetHeader().GetKey()] = string(option.GetHeader().GetRawValue())
+	}
+	if headerValues[headers.VSRBudgetRemaining] != "1.250000" || headerValues[headers.XShouldRetry] != "true" {
+		t.Fatalf("headers %v", headerValues)
 	}
 }
 

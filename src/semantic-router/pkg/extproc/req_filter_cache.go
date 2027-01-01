@@ -144,7 +144,8 @@ func selectedCacheModel(requestModel string, selectedModels []string) string {
 
 // responseCachePolicyFingerprint is what besides the request decides its
 // answer: the plugins it runs, a decision's or, without one, the layered
-// defaults, and the decision's models and output contract.
+// defaults, the decision's models and output contract, and the translation
+// losses its entrypoint accepts when it sets its own.
 func responseCachePolicyFingerprint(cfg *config.RouterConfig, ctx *RequestContext) string {
 	if ctx == nil {
 		return ""
@@ -152,6 +153,9 @@ func responseCachePolicyFingerprint(cfg *config.RouterConfig, ctx *RequestContex
 	policy := map[string]interface{}{
 		"plugins":         requestPlugins(cfg, ctx),
 		"client_protocol": string(ctx.SourceFormat),
+	}
+	if ctx.entrypoint != nil && ctx.entrypoint.AllowLossyTranslation != nil {
+		policy["accepted_losses"] = *ctx.entrypoint.AllowLossyTranslation
 	}
 	if decision := ctx.VSRSelectedDecision; decision != nil {
 		policy["decision"] = decision.Name
@@ -175,8 +179,10 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 
 // Version guard behavior separately from its configuration. Earlier routers
 // omitted tool arguments from the answer they inspected, then ignored rules'
-// coverage of tool results in the grounding context.
-const responseGuardCacheRevision = "grounding-coverage-v2"
+// coverage of tool results in the grounding context, then read only the first
+// choice, then wrote a note in front of every text block of an answer without
+// moving its citations.
+const responseGuardCacheRevision = "single-note-v4"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))
@@ -315,7 +321,7 @@ func (r *OpenAIRouter) performCacheLookup(
 		// The cache partition includes the selected backend, independently of
 		// the public entrypoint and any provider alias in the cached body.
 		r.startRouterReplay(ctx, ctx.CacheRequestModel, ctx.CacheSelectedModel, categoryName)
-		r.reportCacheHitTelemetry(ctx, cachedResponse, lookupDuration)
+		r.reportCacheHitTelemetry(ctx, cachedResponse)
 		logging.LogEvent("cache_hit", map[string]interface{}{
 			"request_id":     ctx.RequestID,
 			"model":          requestModel,
@@ -353,10 +359,11 @@ func (r *OpenAIRouter) createCacheHitResponse(
 		return r.createErrorResponse(502, "The cached response is invalid")
 	}
 	refreshCachedSemanticResponse(semanticResponse, ctx)
+	r.recordToolCallExtraContent(ctx, semanticResponse, ctx.CacheSelectedModel)
 	contentType := "application/json"
 	var responseBody []byte
 	if ctx.ExpectStreamingResponse {
-		engine, engineErr := r.protocolEngine()
+		engine, engineErr := r.protocolEngine(ctx)
 		if engineErr == nil {
 			responseBody, ctx.ProtocolDiagnostics, engineErr = encodeCachedSemanticStream(
 				engine, ctx, *semanticResponse, ctx.ProtocolDiagnostics,
@@ -393,18 +400,11 @@ func refreshCachedSemanticResponse(response *llmprotocol.Response, ctx *RequestC
 	if response == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = &RequestContext{}
+	}
 	response.Generation++
-	requestID := ""
-	if ctx != nil {
-		requestID = ctx.RequestID
-	}
-	response.ID = llmprotocol.StableID("cache-response", requestID)
-	if ctx != nil && ctx.SourceFormat == llmprotocol.OpenAIResponsesV1 {
-		response.ID = "resp_" + strings.TrimPrefix(response.ID, "item_")
-	}
-	if publicID := responseObjectPublicID(ctx); publicID != "" {
-		response.ID = publicID
-	}
+	response.ID = routerResponseID(ctx, "cache-response")
 	response.CreatedAt = time.Now().UTC()
 	for index := range response.Output {
 		response.Output[index].ID = llmprotocol.StableID(response.ID, fmt.Sprint(index))

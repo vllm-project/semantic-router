@@ -53,7 +53,7 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 		modelNames = append(modelNames, "structured_json")
 	}
 	if request.ReasoningMode != llmprotocol.ReasoningModeDisabled &&
-		(request.ReasoningMode == llmprotocol.ReasoningModeEnabled || request.ReasoningMode == llmprotocol.ReasoningModeAdaptive ||
+		(request.ReasoningMode != "" ||
 			(request.ReasoningEffort != "" && !strings.EqualFold(strings.TrimSpace(request.ReasoningEffort), "none")) || request.ReasoningBudgetTokens != nil) {
 		modelNames = append(modelNames, "reasoning")
 	}
@@ -81,7 +81,7 @@ func DemandForRequest(request *llmprotocol.Request) CandidateDemand {
 
 // EffectiveCandidateDemand previews deterministic policy without changing ingress.
 func EffectiveCandidateDemand(request *llmprotocol.Request, decision *config.Decision) (CandidateDemand, error) {
-	view, err := EffectiveCandidateRequest(request, decision)
+	view, err := CandidateView(request, decision)
 	if err != nil {
 		return CandidateDemand{}, err
 	}

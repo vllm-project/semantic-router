@@ -32,11 +32,13 @@ var errContextMedia = errors.New("the request carries media, whose tokens no tex
 
 // contextCountKey names one count: a tokenizer's count of the request at one
 // generation, as sent ("") or as a decision reshapes its prompt. The byte
-// bound, which needs no tokenizer, leaves tokenizer empty.
+// bound, which needs no tokenizer, leaves tokenizer empty, and is another one
+// for a model that gets files as notes.
 type contextCountKey struct {
-	tokenizer  string
-	shape      string
-	generation uint64
+	tokenizer    string
+	shape        string
+	generation   uint64
+	filesAsNotes bool
 }
 
 type contextCount struct {
@@ -55,14 +57,18 @@ func contextByteBound(request *llmprotocol.Request, decision *config.Decision) i
 	return tokens
 }
 
-// requestContextByteBound is contextByteBound of the request in flight, kept
-// for its generation and prompt shape.
-func requestContextByteBound(ctx *RequestContext, decision *config.Decision) int {
-	key := contextCountKey{shape: promptShape(decision), generation: ctx.SemanticRequest.Generation}
+// requestContextByteBound is contextByteBound of the request in flight, with
+// its files as they are or as notes, kept for its generation and prompt shape.
+func requestContextByteBound(ctx *RequestContext, decision *config.Decision, filesAsNotes bool) int {
+	key := contextCountKey{shape: promptShape(decision), generation: ctx.SemanticRequest.Generation, filesAsNotes: filesAsNotes}
 	if bound, cached := ctx.contextBounds[key]; cached {
 		return bound
 	}
-	bound := contextByteBound(ctx.SemanticRequest, decision)
+	request := *ctx.SemanticRequest
+	if filesAsNotes {
+		request, _ = llmprotocol.ProjectUnreadableFiles(request, ctx.TargetFormat)
+	}
+	bound := contextByteBound(&request, decision)
 	if ctx.contextBounds == nil {
 		ctx.contextBounds = make(map[contextCountKey]int)
 	}
@@ -182,7 +188,7 @@ func (r *OpenAIRouter) contextTokens(ctx *RequestContext, decision *config.Decis
 	case requestCarriesMedia(request):
 		err = errContextMedia
 	case key.shape != "":
-		request, err = selection.EffectiveCandidateRequest(request, decision)
+		request, err = selection.CandidateView(request, decision)
 	}
 	count := contextCount{}
 	if err == nil {
@@ -214,6 +220,9 @@ func (r *OpenAIRouter) cachedContextTokens(ctx *RequestContext, decision *config
 }
 
 func logContextCount(ctx *RequestContext, key contextCountKey, count contextCount, err error, elapsed time.Duration) {
+	if ctx.contextPreview {
+		return
+	}
 	fields := map[string]interface{}{
 		"request_id": ctx.RequestID,
 		"tokenizer":  key.tokenizer,

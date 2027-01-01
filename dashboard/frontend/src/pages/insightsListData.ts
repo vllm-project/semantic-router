@@ -166,6 +166,7 @@ export interface ReplayPage<T> {
   total?: number
   count?: number
   has_more?: boolean
+  refreshed_at?: string
 }
 
 /**
@@ -179,7 +180,7 @@ export async function fetchReplayWindow<T>(
   size: number,
   keyOf: (row: T) => string,
   signal: AbortSignal,
-): Promise<{ rows: T[]; total: number }> {
+): Promise<{ rows: T[]; total: number; refreshedAt?: string }> {
   const first = await fetchAbortableInsightsJSON<ReplayPage<T>>(
     pageUrl(Math.min(WINDOW_PAGE, size), 0),
     label,
@@ -212,6 +213,7 @@ export async function fetchReplayWindow<T>(
       return true
     }),
     total,
+    refreshedAt: first.refreshed_at,
   }
 }
 
@@ -253,6 +255,8 @@ export function useWindowQuery(
 export interface ReplayWindow<T> {
   rows: T[]
   total: number
+  /** When the Router's scan behind this window finished. */
+  refreshedAt?: string
   /** The rows answer the current scope. */
   loaded: boolean
   loading: boolean
@@ -273,6 +277,7 @@ export function useReplayWindow<T>(
   const [state, setState] = useState<{
     rows: T[]
     total: number
+    refreshedAt?: string
     scope: string | null
     loading: boolean
     error: string | null
@@ -297,15 +302,22 @@ export function useReplayWindow<T>(
       requestedAt.current = Date.now()
       setState((current) => (current.loading ? current : { ...current, loading: true }))
       try {
-        const { rows, total } = await fetchReplayWindow(pageUrl, label, size, keyOf, abort.signal)
+        const { rows, total, refreshedAt } = await fetchReplayWindow(
+          pageUrl,
+          label,
+          size,
+          keyOf,
+          abort.signal,
+        )
         if (abort.signal.aborted) return
-        setState({ rows, total, scope, loading: false, error: null })
+        setState({ rows, total, refreshedAt, scope, loading: false, error: null })
       } catch (error) {
         if (abort.signal.aborted || isAbortError(error)) return
         const unavailable = insightsUnavailableReason(error)
         setState((current) => ({
           rows: current.scope === scope ? current.rows : [],
           total: current.scope === scope ? current.total : 0,
+          refreshedAt: current.scope === scope ? current.refreshedAt : undefined,
           scope: current.scope === scope ? scope : null,
           loading: false,
           error: unavailable ? null : messageOf(error),
@@ -328,6 +340,7 @@ export function useReplayWindow<T>(
   return {
     rows: loaded ? state.rows : [],
     total: loaded ? state.total : 0,
+    refreshedAt: loaded ? state.refreshedAt : undefined,
     loaded,
     loading: state.loading,
     error: state.error,

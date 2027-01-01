@@ -19,11 +19,13 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 		Version:    CanonicalConfigVersion,
 		Listeners:  append([]Listener(nil), cfg.Listeners...),
 		Evaluation: cloneCanonicalEvaluation(cfg.Evaluation),
+		Tag:        cfg.Tag,
 		Providers: CanonicalProviders{
 			Defaults: CanonicalProviderDefaults{
 				DefaultModel:             cfg.DefaultModel,
 				DefaultReasoningEffort:   cfg.DefaultReasoningEffort,
 				ReasoningMinOutputTokens: cfg.ReasoningMinOutputTokens,
+				ReasoningEffortPolicy:    cfg.ReasoningEffortPolicy,
 				TLS:                      cloneProviderDefaultsTLS(cfg.DefaultBackendTLS),
 			},
 			Models: canonicalProviderModelsFromRouterConfig(cfg),
@@ -36,12 +38,33 @@ func CanonicalConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 
 // CanonicalStaticConfigFromRouterConfig exports the static canonical base used
 // by K8s CRD reconciliation. Dynamic routing state is expected to come from the
-// CRDs, so recipes and entrypoints are left empty.
+// CRDs, so recipes and entrypoints are left empty. The reconciler parses this
+// base again, so providers.models keeps its authored order: the data plane's
+// default route serves the first authored model that has a backend and is not a
+// System One backend.
 func CanonicalStaticConfigFromRouterConfig(cfg *RouterConfig) CanonicalConfig {
 	canonical := CanonicalConfigFromRouterConfig(cfg)
 	canonical.Entrypoints = nil
 	canonical.Recipes = nil
+	if cfg != nil {
+		orderProviderModels(canonical.Providers.Models, cfg.ProviderModelOrder)
+	}
 	return canonical
+}
+
+// orderProviderModels sorts models into the given order. A name that stands
+// twice counts at its first place. Models the order does not name follow, as
+// they stood.
+func orderProviderModels(models []CanonicalProviderModel, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		if _, ranked := rank[name]; !ranked {
+			rank[name] = i - len(order) // negative: a model the order does not name has rank 0
+		}
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return rank[models[i].Name] < rank[models[j].Name]
+	})
 }
 
 // ModelCardsFromRouterConfig exports the facts the providers.models[] entries
@@ -115,6 +138,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			ConfigSource:      normalizedConfigSource(cfg.ConfigSource),
 			Strategy:          cfg.RoutingDefaults.Strategy,
 			ListBackendModels: cfg.ListBackendModels,
+			EntrypointsOnly:   cfg.EntrypointsOnly,
 			ClearRouteCache:   cfg.ClearRouteCache,
 			StreamedBody: CanonicalStreamedBody{
 				Enabled:    cfg.StreamedBodyMode,
@@ -128,6 +152,8 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 
 			AllowLossyTranslation:       cfg.AllowLossyTranslation,
 			AllowRequestExtensionFields: cfg.AllowRequestExtensionFields,
+			HostedToolExecutors:         cfg.HostedToolExecutors,
+			MaxToolsPerRequest:          cfg.MaxToolsPerRequest,
 			RoutingInput:                cfg.RoutingInput,
 			Headers:                     cfg.Headers,
 			ContextWindow:               cfg.ContextWindow,
@@ -151,6 +177,7 @@ func CanonicalGlobalFromRouterConfig(cfg *RouterConfig) *CanonicalGlobal {
 			VectorStore:   cloneVectorStoreConfig(cfg.VectorStore),
 			ToolSessions:  cloneToolSessionStoreConfig(cfg.ToolSessions),
 			GuardVerdicts: cloneGuardVerdictStoreConfig(cfg.GuardVerdicts),
+			Redis:         cloneRedisConnectionConfig(cfg.SharedRedis),
 		},
 		Integrations: CanonicalIntegrationGlobal{
 			KVTransfer: cfg.KVTransfer,
@@ -275,6 +302,12 @@ func canonicalProviderModelFromRuntime(
 		providerModel.ProviderModelID = providerModelID
 	}
 	providerModel.UnsupportedCapabilities = append([]string(nil), params.UnsupportedCapabilities...)
+	providerModel.ReasoningHistory = params.ReasoningHistory
+	providerModel.SystemMessages = params.SystemMessages
+	providerModel.ReasoningEfforts = append([]string(nil), params.ReasoningEfforts...)
+	providerModel.SealedReasoning = append([]string(nil), params.SealedReasoning...)
+	providerModel.MaxTools = params.MaxTools
+	providerModel.PromptCache = params.PromptCache
 	if params.Catalog == "" {
 		providerModel.ModelFacts = ModelFacts{
 			ParamSize:         params.ParamSize,

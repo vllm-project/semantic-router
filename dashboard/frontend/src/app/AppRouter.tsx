@@ -11,6 +11,7 @@ import ProductLoadingState from '../components/ProductLoadingState'
 import { loadInviteAcceptPage, loadLoginPage } from './routeLoaders'
 import { useReadonly } from '../contexts/ReadonlyContext'
 import { useCapabilities } from '../contexts/CapabilitiesContext'
+import { appBasePath } from '../utils/basePath'
 
 const AppRouter: React.FC = () => {
   const { setupState, isLoading, error, refreshSetupState } = useSetup()
@@ -43,7 +44,7 @@ const AppRouter: React.FC = () => {
   const setupMode = setupState?.setupMode ?? false
 
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={appBasePath() || undefined}>
       <Routes>
         <Route
           path="/login"

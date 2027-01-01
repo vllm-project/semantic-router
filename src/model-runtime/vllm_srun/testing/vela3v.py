@@ -108,6 +108,11 @@ def ultravbert_config(vocab: int, image_token_id: int) -> dict[str, Any]:
             "num_hidden_layers": 2,
             "layer_types": ["sliding_attention", "full_attention"],
             "sliding_window": 4,
+            # The release's rotary bases, in its spelling.
+            "rope_parameters": {
+                "full_attention": {"rope_theta": 2560000.0, "rope_type": "default"},
+                "sliding_attention": {"rope_theta": 10000.0, "rope_type": "default"},
+            },
             "rms_norm_eps": 1e-6,
             "hidden_act": "silu",
             "attention_bias": False,

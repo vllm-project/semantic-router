@@ -119,4 +119,40 @@ func (s *ClassificationAPIServer) setActiveConfigHeaders(w http.ResponseWriter) 
 	if snapshot.Hash() != "" {
 		w.Header().Set(headers.VSRConfigHash, snapshot.Hash())
 	}
+	if tag := snapshotTag(snapshot); tag != "" {
+		w.Header().Set(headers.VSRConfigTag, tag)
+	}
+}
+
+// activeConfigIdentity names the config that serves: its document hash and,
+// when the configuration lifecycle compiled it, that snapshot's version and
+// operator tag. All three come from one published generation, so a reload
+// between reads cannot pair a hash with another generation's version or tag.
+type activeConfigIdentity struct {
+	hash    string
+	version uint64
+	tag     string
+}
+
+func (s *ClassificationAPIServer) activeConfigIdentity() activeConfigIdentity {
+	if s == nil || s.runtimeRegistry == nil {
+		return activeConfigIdentity{hash: s.activeConfigDocumentHash()}
+	}
+	cfg, snapshot := s.runtimeRegistry.ActiveConfig()
+	if cfg == nil {
+		return activeConfigIdentity{}
+	}
+	identity := activeConfigIdentity{hash: cfg.DocumentHash}
+	if snapshot != nil && identity.hash != "" && snapshot.Hash() == identity.hash {
+		identity.version = snapshot.Version()
+		identity.tag = snapshotTag(snapshot)
+	}
+	return identity
+}
+
+func snapshotTag(snapshot *configsnapshot.Snapshot) string {
+	if snapshot == nil || snapshot.Config() == nil {
+		return ""
+	}
+	return snapshot.Config().Tag
 }

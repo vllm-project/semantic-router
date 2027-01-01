@@ -26,6 +26,7 @@ const DefaultBundleTasks = 64
 type Client struct {
 	endpoint   string
 	base       string
+	transport  *http.Transport
 	httpClient api.HttpRequestDoer
 	api        *api.ClientWithResponses
 	// bundleTasks is the most tasks one /v1/bundle request to this runtime carries.
@@ -57,6 +58,7 @@ func NewAttachedClient(endpoint string, connection config.ModelDeployment) (*Cli
 	if err != nil {
 		return nil, err
 	}
+	transport, _ := httpClient.Transport.(*http.Transport)
 	if connection.Auth != nil || len(connection.Headers) > 0 {
 		httpClient.Transport = authorizingTransport{next: httpClient.Transport, authorize: connector.DeploymentAuthorizer(connection.Auth, connection.Headers, nil)}
 	}
@@ -69,13 +71,22 @@ func NewAttachedClient(endpoint string, connection config.ModelDeployment) (*Cli
 	if err != nil {
 		return nil, err
 	}
-	client := &Client{endpoint: endpoint, base: base, httpClient: physical, api: generated}
+	client := &Client{endpoint: endpoint, base: base, transport: transport, httpClient: physical, api: generated}
 	client.bundleTasks.Store(DefaultBundleTasks)
 	return client, nil
 }
 
 // Endpoint is the address the client calls.
 func (c *Client) Endpoint() string { return c.endpoint }
+
+// Close releases idle connections owned by this client. In-flight requests
+// remain governed by their contexts.
+func (c *Client) Close() error {
+	if c != nil && c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	return nil
+}
 
 // Ready reports whether the runtime answers /health with 200.
 func (c *Client) Ready(ctx context.Context) (bool, string, error) {

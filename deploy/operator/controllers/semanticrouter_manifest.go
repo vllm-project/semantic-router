@@ -269,6 +269,10 @@ func resolveIngressPathType(pathType string, defaultType networkingv1.PathType) 
 		return networkingv1.PathTypeExact
 	case "Prefix":
 		return networkingv1.PathTypePrefix
+	case "ImplementationSpecific":
+		// The IngressClass decides how to match the path, so an explicitly
+		// configured value must survive generation (#8811).
+		return networkingv1.PathTypeImplementationSpecific
 	default:
 		return defaultType
 	}

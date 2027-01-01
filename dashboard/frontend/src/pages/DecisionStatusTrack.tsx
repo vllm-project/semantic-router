@@ -4,10 +4,15 @@ import { Check } from 'lucide-react'
 import { Tooltip, cn } from '../ui'
 import type { DecisionDeploymentProgress, DecisionDeploymentStage } from './decisionModelManagement'
 
-const steps: { key: DecisionDeploymentStage; label: string }[] = [
+const runtimeSteps: { key: DecisionDeploymentStage; label: string }[] = [
   { key: 'saved', label: 'Saved configuration' },
   { key: 'activated', label: 'Activated' },
   { key: 'ready', label: 'Observed ready' },
+]
+const externalSteps: { key: DecisionDeploymentStage; label: string }[] = [
+  { key: 'saved', label: 'Saved configuration' },
+  { key: 'activated', label: 'Activated' },
+  { key: 'ready', label: 'Answering calls' },
 ]
 const order: Record<DecisionDeploymentStage, number> = { saved: 0, activated: 1, ready: 2 }
 
@@ -21,6 +26,7 @@ export default function DecisionStatusTrack({
   className?: string
 }) {
   const reached = order[progress.stage]
+  const steps = progress.external ? externalSteps : runtimeSteps
   const pending = progress.pending
   if (size === 'sm') {
     return (

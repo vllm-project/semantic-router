@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -193,5 +195,39 @@ func TestHandleReadyKeepsBootstrapStatusBackendAcrossRuntimeReload(t *testing.T)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected bootstrap file readiness after runtime backend change, got %d", rr.Code)
+	}
+}
+
+func TestHandleReadyWaitsForTheResponseStore(t *testing.T) {
+	cfg := &config.RouterConfig{}
+	registry := routerruntime.NewRegistry(cfg)
+	if err := registry.StartupStatusWriter(startupstatus.NewFileWriter(filepath.Join(t.TempDir(), "router.yaml"))).
+		Write(startupstatus.State{Phase: "ready", Ready: true}); err != nil {
+		t.Fatal(err)
+	}
+	var connected atomic.Bool
+	registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{Config: cfg, ResponseStoreReady: connected.Load})
+	apiServer := &ClassificationAPIServer{config: cfg, runtimeRegistry: registry}
+
+	rr := httptest.NewRecorder()
+	apiServer.handleReady(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "Responses API store") {
+		t.Fatalf("a Router whose store hasn't connected must not be ready: %d %s", rr.Code, rr.Body.String())
+	}
+
+	connected.Store(true)
+	rr = httptest.NewRecorder()
+	apiServer.handleReady(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("a connected store must not hold readiness: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// A reload opens the store again. If it is away then, a Router that has been
+	// ready stays in service: every Router reloads, and most requests need no store.
+	registry.PublishRouterRuntimeSnapshot(routerruntime.RouterRuntimeSnapshot{Config: cfg, ResponseStoreReady: func() bool { return false }})
+	rr = httptest.NewRecorder()
+	apiServer.handleReady(rr, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("a reload while the store is away must not end readiness: %d %s", rr.Code, rr.Body.String())
 	}
 }

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import grp
 import hashlib
 import json
 import os
+import pwd
 import signal
 import stat
 import time
@@ -341,6 +343,27 @@ def _is_safe_owned_directory(path: Path) -> bool:
     )
 
 
+def _writable_only_by_user(info: os.stat_result) -> bool:
+    """Nobody else can write here: no other-write, and group-write only for the
+    user's own private group, which Ubuntu gives every user under umask 002."""
+
+    mode = stat.S_IMODE(info.st_mode)
+    if mode & 0o002:
+        return False
+    if not mode & 0o020:
+        return True
+    try:
+        user = pwd.getpwuid(os.geteuid()).pw_name
+        group = grp.getgrgid(info.st_gid)
+    except KeyError:
+        return False
+    return (
+        info.st_uid == os.geteuid()
+        and group.gr_name == user
+        and set(group.gr_mem) <= {user}
+    )
+
+
 def _open_private_directory(path: Path) -> int:
     """Open an absolute directory without following any path-component symlink."""
 
@@ -360,9 +383,7 @@ def _open_private_directory(path: Path) -> int:
                 raise RuntimeLifecycleLockError(
                     "The runtime lifecycle lock path must contain only directories."
                 )
-            if info.st_uid not in {0, os.geteuid()} or (
-                stat.S_IMODE(info.st_mode) & 0o022
-            ):
+            if info.st_uid not in {0, os.geteuid()} or not _writable_only_by_user(info):
                 os.close(next_descriptor)
                 raise RuntimeLifecycleLockError(
                     "The runtime lifecycle lock path is not safely owned."

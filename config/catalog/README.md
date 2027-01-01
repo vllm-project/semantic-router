@@ -48,6 +48,28 @@ identity; those are embedded build metadata.
   entry only prices a custom model whose backend calls that ID on that
   provider's own host; it is never a model, so it needs no card or
   evaluations and is not listed or selectable. Credential-bearing headers are forbidden here.
+  A provider's `capabilities` declares what its API takes beyond its protocol:
+  `additional_tools` for an `additional_tools` item anywhere in a Responses input,
+  for models whose card lists it too,
+  `cache_directives` for Anthropic's `cache_control` markers in a Chat
+  Completions request, `deferred_tools` for `defer_loading` and `tool_reference`
+  in a Messages request, `mid_conversation_changes` for those and for tool changes
+  and `clear_at`, which need beta headers, `mid_conversation_effort` for a change
+  of the effort in the conversation, for models whose card lists it too,
+  `thinking_block_binding` for
+  `thinking.block_binding` in a Messages request, and `thought_signatures` for
+  the signature Gemini puts in a tool call's `extra_content` and needs back.
+  Other providers receive none of them.
+  A provider's `unsupported_capabilities` declares request fields or roles its
+  API cannot accept; models using it inherit those defaults, which their own
+  `unsupported_capabilities` list can extend.
+  A provider's `reasoning_history` says what its Chat Completions API does with
+  the `reasoning_content` of earlier replies when it does not just take it:
+  `refused` or `required`. A model's own `reasoning_history` replaces it.
+  A provider's `system_messages` says what its Chat Completions and Responses
+  APIs do with a system message that is not the first message: `anywhere` follows
+  it where it stands, `first` reads one system message alone. A model's own
+  `system_messages` replaces it.
 - `models/single/`: intrinsic facts for physical models, grouped by creator.
 - `models/virtual/`: recipe-backed logical model identities and role contracts.
 - `reasoning-families.yaml`: reusable request projections for reasoning knobs.
@@ -145,7 +167,8 @@ a candidate is mainstream and which recent lines are representative remains a
 review decision rather than a mechanical release-date ranking.
 A creator may carry a reviewed `min_representatives` below the default when it
 has fewer current, separately selectable product lines and the alternative
-would be reviving a retired or deprecated product. Thinking Machines Lab holds
+would be reviving a retired or deprecated product, or when it has only ever
+published one separately selectable line. Thinking Machines Lab holds
 a two-representative exception. Writer holds a one-representative exception:
 its first-party catalog, reviewed on 2026-09-20, lists Palmyra X6 as the only
 line not on a deprecation path, since Palmyra X5 and Palmyra X4 are both
@@ -162,6 +185,11 @@ is verified. LongCat-Next is not a candidate: it is an any-to-any model that
 also generates images and speech, and its results are a chart without
 settings. The other LongCat-Flash models were retired from Meituan's API as
 legacy on 2026-05-29.
+Reflection holds a one-representative exception: its Hugging Face inventory,
+reviewed on 2026-11-22, has one separately selectable model, Beam 1.0. Its FP8
+and NVFP4 repositories are numerics of the same model and its DFlash2
+repository is a speculative-decoding draft, so none of them is a card. Revisit
+the exception when Reflection ships a second model line.
 
 ## User configuration boundary
 

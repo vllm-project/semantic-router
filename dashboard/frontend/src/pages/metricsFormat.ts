@@ -1,3 +1,4 @@
+import { formatMinutesSeconds } from '../utils/dateTime'
 import { isInsightsNoCurrency } from '../utils/insightsCost'
 
 const NONE = '—'
@@ -41,8 +42,7 @@ export function formatSeconds(seconds: number | null | undefined): string {
   if (seconds > 0 && seconds < 0.001) return '<1 ms'
   if (seconds < 1) return `${Math.round(seconds * 1_000)} ms`
   if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 2 : 1)} s`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}m ${Math.round(seconds % 60)}s`
+  return formatMinutesSeconds(seconds)
 }
 
 export function formatSecondsAxis(seconds: number): string {

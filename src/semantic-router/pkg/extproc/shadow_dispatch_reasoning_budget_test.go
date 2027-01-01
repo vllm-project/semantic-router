@@ -12,7 +12,7 @@ func TestShadowChatRequestProjectsReasoningBudgetForVLLM(t *testing.T) {
 	profile := config.ProviderProfile{Type: "vllm", BaseURL: "http://127.0.0.1:8000/v1"}
 	router.Config.ProviderProfiles["provider"] = profile
 	ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
-	engine, err := router.protocolEngine()
+	engine, err := router.protocolEngine(nil)
 	if err != nil {
 		t.Fatalf("protocol engine: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestShadowChatRequestAppliesNonVLLMReasoningBudgetPolicy(t *testing.T) {
 				PreferredEndpoints: []string{"shadow-backend"}, APIFormat: config.APIFormatOpenAI,
 			}
 			ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
-			engine, err := router.protocolEngine()
+			engine, err := router.protocolEngine(nil)
 			if err != nil {
 				t.Fatalf("protocol engine: %v", err)
 			}
