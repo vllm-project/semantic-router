@@ -303,7 +303,8 @@ def _run_harness(argv, env, workdir) -> tuple[str, str, int, bool]:
     with subprocess.Popen(
         argv,
         cwd=workdir,
-        env=env,
+        # OpenCode works in $PWD, not the directory it starts in (1.19.6)
+        env={**env, "PWD": str(workdir)},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -64,10 +64,16 @@ def validate_native_execution(config: UserConfig) -> list[ValidationError]:
                 )
             )
     native_recipes = {
-        entry.recipe for entry in config.entrypoints if entry.api == "systemone"
+        r
+        for entry in config.entrypoints
+        if entry.api == "systemone"
+        for r in entry.target_recipes
     }
     chat_recipes = {
-        entry.recipe for entry in config.entrypoints if entry.api != "systemone"
+        r
+        for entry in config.entrypoints
+        if entry.api != "systemone"
+        for r in entry.target_recipes
     } | {config.default_recipe.name}
     calibrations = (
         {item["name"] for item in config.evaluation.calibrations}

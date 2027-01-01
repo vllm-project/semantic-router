@@ -146,20 +146,20 @@ func TestModelsOnAClaudeOrChatGPTLoginTakeTheirListPrice(t *testing.T) {
 			model: `catalog: anthropic/claude-sonnet-5
       backend_refs:
         - {name: claude, provider: anthropic, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: 0.2, CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: rate(0.2), CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
 		},
 		"claude 5.5": {
 			model: `catalog: anthropic/claude-sonnet-5.5
       backend_refs:
         - {name: claude, provider: anthropic, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: 0.1, CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: rate(0.1), CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
 		},
 		"chatgpt": {
 			model: `catalog: openai/gpt-5.5
       api_format: responses
       backend_refs:
         - {name: chatgpt, endpoint: "https://chatgpt.com/backend-api/codex", provider: openai, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 5, CompletionPer1M: 30, CachedInputPer1M: 0.5},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 5, CompletionPer1M: 30, CachedInputPer1M: rate(0.5)},
 		},
 		// Without catalog, the backend's provider prices the model it is called with.
 		"claude provider_model_id": {
@@ -167,20 +167,20 @@ func TestModelsOnAClaudeOrChatGPTLoginTakeTheirListPrice(t *testing.T) {
       api_format: anthropic
       backend_refs:
         - {name: claude, provider: anthropic, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: 0.1, CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: rate(0.1), CacheWritePer1M: rate(2.5), CacheWrite1hPer1M: rate(4)},
 		},
 		"chatgpt provider_model_id": {
 			model: `provider_model_id: gpt-5.5
       api_format: responses
       backend_refs:
         - {name: chatgpt, endpoint: "https://chatgpt.com/backend-api/codex", provider: openai, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 5, CompletionPer1M: 30, CachedInputPer1M: 0.5},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 5, CompletionPer1M: 30, CachedInputPer1M: rate(0.5)},
 		},
 		"terra native ID after promotion to a card": {
 			model: `provider_model_id: gpt-6.1-terra
       backend_refs:
         - {name: openai, provider: openai, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 5, CachedInputPer1M: 0.05, CacheWritePer1M: rate(1.25)},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 5, CachedInputPer1M: rate(0.05), CacheWritePer1M: rate(1.25)},
 		},
 		// A model ID with only a price list entry, no card.
 		"chatgpt price list": {
@@ -188,7 +188,7 @@ func TestModelsOnAClaudeOrChatGPTLoginTakeTheirListPrice(t *testing.T) {
       api_format: responses
       backend_refs:
         - {name: chatgpt, endpoint: "https://chatgpt.com/backend-api/codex", provider: openai, auth: {credential: caller}}`,
-			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: 0.1, CacheWritePer1M: rate(2.5)},
+			want: ModelPricing{Currency: "USD", PromptPer1M: 2, CompletionPer1M: 10, CachedInputPer1M: rate(0.1), CacheWritePer1M: rate(2.5)},
 		},
 	} {
 		cfg, err := ParseYAMLBytes([]byte(`version: v0.5

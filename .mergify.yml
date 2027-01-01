@@ -12,6 +12,9 @@ queue_rules:
     merge_method: squash
     update_method: merge
     batch_size: 1
+    # The default follows the queue's recent runtimes, mostly 15 minutes, and drops
+    # a pull request whose jobs still wait for runners or run recipe previews.
+    checks_timeout: 6 hours
     # Above 0, Mergify checks each pull request on a draft pull request
     # instead of merging main into its branch. tools/ci/manual_ci.py runs
     # those drafts without a new /ci run (#5581).

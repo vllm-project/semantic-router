@@ -39,13 +39,14 @@ func (ImageEditsCodec) Capabilities() llmprotocol.CapabilitySet {
 }
 
 type imageEditJSONRequestWire struct {
-	Model          string `json:"model,omitempty"`
-	Prompt         string `json:"prompt"`
-	Image          string `json:"image,omitempty"`
-	URL            string `json:"url,omitempty"`
-	Size           string `json:"size,omitempty"`
-	N              *int   `json:"n,omitempty"`
-	ResponseFormat string `json:"response_format,omitempty"`
+	Model          string           `json:"model,omitempty"`
+	Prompt         string           `json:"prompt"`
+	Image          string           `json:"image,omitempty"`
+	URL            string           `json:"url,omitempty"`
+	Size           string           `json:"size,omitempty"`
+	N              *int             `json:"n,omitempty"`
+	Mask           *json.RawMessage `json:"mask,omitempty"`
+	ResponseFormat string           `json:"response_format,omitempty"`
 }
 
 // DecodeRequest accepts a multipart/form-data image-edit request (the wire
@@ -62,6 +63,9 @@ func (ImageEditsCodec) DecodeRequest(body []byte, _ llmprotocol.Policy) (llmprot
 	var wire imageEditJSONRequestWire
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(err)
+	}
+	if wire.Mask != nil {
+		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(fmt.Errorf("image edits do not support mask"))
 	}
 	if strings.TrimSpace(wire.Prompt) == "" {
 		return llmprotocol.Request{}, llmprotocol.Envelope{}, nil, invalidRequestTranslation(fmt.Errorf("image edit prompt is required"))
@@ -125,6 +129,10 @@ func decodeImageEditsMultipart(body []byte) (llmprotocol.Request, bool, error) {
 			return llmprotocol.Request{}, true, fmt.Errorf("invalid multipart image edit: %w", err)
 		}
 		name := part.FormName()
+		if name == "mask" {
+			_ = part.Close()
+			return llmprotocol.Request{}, true, fmt.Errorf("image edits do not support mask")
+		}
 		raw, readErr := io.ReadAll(part)
 		_ = part.Close()
 		if readErr != nil {
@@ -227,6 +235,9 @@ func imageEditImageContent(src string) (llmprotocol.Content, error) {
 func (ImageEditsCodec) EncodeRequest(request llmprotocol.Request, _ llmprotocol.Envelope, _ llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
 	if request.ImageGeneration == nil {
 		return nil, nil, unsupportedDownstreamTranslation(fmt.Errorf("image_edits wire requires a hosted image_generation/edit request"))
+	}
+	if request.ImageGeneration.InputImageMask != nil {
+		return nil, nil, unsupportedDownstreamTranslation(fmt.Errorf("image_edits wire does not support input_image_mask"))
 	}
 	if err := rejectUnsupportedTools(request); err != nil {
 		return nil, nil, err

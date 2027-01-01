@@ -88,8 +88,9 @@ func main() {
 	}
 
 	if err = (&controllers.SemanticRouterReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:    mgr.GetClient(),
+		APIReader: mgr.GetAPIReader(),
+		Scheme:    mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "SemanticRouter")
 		os.Exit(1)

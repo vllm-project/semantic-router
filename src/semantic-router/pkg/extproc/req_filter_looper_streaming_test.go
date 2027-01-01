@@ -355,6 +355,35 @@ func TestLooperStreamingResponse_AuthoritativeUsageSettlement(t *testing.T) {
 	require.Equal(t, 55, usage.totalTokens)      // 40 + 15
 }
 
+func TestLooperStreamingResponse_UsageIncludesIntermediateCacheTokens(t *testing.T) {
+	router := &OpenAIRouter{}
+	count := func(v int64) llmprotocol.TokenCount {
+		return llmprotocol.TokenCount{Value: replayInt64Ptr(v), Provenance: llmprotocol.UsageAuthoritative}
+	}
+	reqCtx := &RequestContext{
+		LooperStreamingActive: true,
+		LooperIntermediateUsage: looper.TokenUsage{
+			PromptTokens: 100, CompletionTokens: 15, TotalTokens: 115,
+			CachedInputTokens: 50, CacheWriteTokens: 10,
+		},
+		SemanticResponse: &llmprotocol.Response{
+			Usage: llmprotocol.Usage{
+				State:      llmprotocol.UsageAvailable,
+				InputTotal: count(100), OutputTotal: count(5), Total: count(105),
+				InputCacheRead: count(30), InputCacheWrite: count(5),
+			},
+		},
+	}
+
+	usage := router.takeNeutralResponseUsage(reqCtx)
+	require.False(t, usage.invalid)
+	require.Equal(t, 200, usage.promptTokens)
+	require.Equal(t, 80, usage.cachedPromptTokens)
+	require.True(t, usage.cachedPromptTokensReported)
+	require.Equal(t, 15, usage.cacheWriteTokens)
+	require.True(t, usage.cacheWriteTokensReported)
+}
+
 func TestLooperStreamingResponse_ClientCancelledEstimatedSettlement(t *testing.T) {
 	coreObs, observedLogs := observer.New(zapcore.InfoLevel)
 	restoreLogger := zap.ReplaceGlobals(zap.New(coreObs))
@@ -755,7 +784,7 @@ func TestLooperStreamingTokenCalibration_UsesPhysicalTargetModelNeverAlias(t *te
 			VSRSelectedModel:         "judge",
 			LooperStreamingActive:    true,
 			LooperTargetModel:        "judge",
-			LooperSynthesisTextBytes: synthesisBytes,
+			responseGroundingRequest: testNeutralRequest("judge", strings.Repeat("a", synthesisBytes)),
 			// Large intermediate panel tokens must NOT poison judge's ratio
 			LooperIntermediateUsage: looper.TokenUsage{
 				PromptTokens:     20000,
@@ -933,12 +962,12 @@ func TestBuildLooperStreamingDispatchResponse_PreservesClientSemanticRequestCont
 			decision := &config.Decision{Name: "test-decision"}
 
 			synthesisBody := []byte(`{"model":"judge","messages":[{"role":"system","content":"synthesis prompt"}]}`)
-			resp, textBytes, err := router.buildLooperStreamingDispatchResponse(synthesisBody, "judge", decision, reqCtx)
+			resp, err := router.buildLooperStreamingDispatchResponse(synthesisBody, "judge", decision, reqCtx)
 			require.NoError(t, err)
 			require.NotNil(t, resp)
 			require.Nil(t, resp.GetImmediateResponse())
 			require.Equal(t, ext_proc.CommonResponse_CONTINUE, resp.GetRequestBody().GetResponse().GetStatus())
-			require.Positive(t, textBytes)
+			require.Equal(t, len("synthesis prompt"), llmprotocol.EstimateInput(reqCtx.responseGroundingRequest).TextBytes, "the synthesis teaches the token rate, not the client's request")
 
 			require.Same(t, originalSemanticReq, reqCtx.SemanticRequest, "reqCtx.SemanticRequest must be restored to client's original request")
 			require.Equal(t, "original-user-model", reqCtx.SemanticRequest.Model)
@@ -1700,7 +1729,7 @@ func TestLooperStreaming_CacheWriteAndLatencyIsolation(t *testing.T) {
 		ExpectStreamingResponse:  true,
 		LooperStreamingActive:    true,
 		LooperTargetModel:        isolatedModel,
-		LooperSynthesisTextBytes: len("do not cache or update latency"),
+		responseGroundingRequest: req,
 		StartTime:                time.Now().Add(-60 * time.Millisecond),
 		ProcessingStartTime:      time.Now().Add(-50 * time.Millisecond),
 		LooperIntermediateUsage: looper.TokenUsage{

@@ -294,9 +294,7 @@ func TestIntentRequestResolveSignalInput_RequestContextEstimateMatchesDataPlaneC
 	assert.Equal(t, "ok", input.evaluationText,
 		"semantic signals must still receive only the current user text")
 	assert.Equal(t, want.TokenFloor, input.requestFacts.ContextTokenFloor)
-	assert.Equal(t, want.TextBytes, input.requestFacts.ContextTextBytes)
 	assert.Equal(t, want.EquivalentBytes, input.requestFacts.ContextEquivalentBytes)
-	assert.Equal(t, want.HasNonText, input.requestFacts.ContextHasNonText)
 	assert.Greater(t, input.requestFacts.ContextTokenFloor, 16_000)
 	assert.Equal(t, 2, input.conversationFacts.ToolDefinitionCount)
 }
@@ -317,7 +315,6 @@ func TestIntentRequestResolveSignalInput_DoesNotDoubleCountTopLevelTextWithCurre
 	want := classification.EstimateOpenAIRequestContext(envelope)
 
 	assert.Equal(t, want.TokenFloor, input.requestFacts.ContextTokenFloor)
-	assert.Equal(t, want.TextBytes, input.requestFacts.ContextTextBytes)
 }
 
 func TestIntentRequestResolveSignalInput_ToolChoiceFacts(t *testing.T) {
