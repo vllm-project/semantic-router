@@ -78,6 +78,24 @@ describe('updateRoute', () => {
     expect(saved.split('\n')[0]).toBe('ROUTE guard_route (on_unknown = "fail_request") {')
   })
 
+  it('keeps the settings of a route whose description has a backslash at the end of a CRLF line', () => {
+    const source = [
+      'ROUTE r (description = "a \\',
+      'b", on_unknown = "no_match") {',
+      '  PRIORITY 1',
+      '  TIER 2',
+      '  MODEL "m"',
+      '}',
+      '',
+    ].join('\r\n')
+
+    const saved = updateRoute(source, 'r', { priority: 5, models: [{ model: 'm' }], plugins: [] })
+
+    expect(saved).toContain('PRIORITY 5')
+    expect(saved).toContain('on_unknown = "no_match"')
+    expect(saved).toContain('TIER 2')
+  })
+
   it('keeps header options written without commas', () => {
     const source = `ROUTE guard_route (description = "Guard." on_unknown = "fail_request") {
   PRIORITY 10

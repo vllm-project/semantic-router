@@ -21,6 +21,10 @@ from cli.sr_bench.store import Store
         ("Reasoning in the visible final. The answer is (B).", False),
         ("The correct answer is **B**.", False),
         ("Final answer: B", False),
+        ("Answer: B, a triangle.", False),
+        ("Answer: B, the triangle.", False),
+        ("The answer is a triangle. Final answer: B", False),
+        ("**Answer:** B, a **square**.", False),
         (r"Thus $\boxed{B}$.", False),
         ("B\nThe answer is (B).", False),
     ],
@@ -137,6 +141,26 @@ def test_no_guessing_from_prose_or_conflicting_answers(final, status):
     grade = basic_grade({"benchmark": "mmlu-pro", "answer": "B"}, final)
     assert grade["answer"] is None
     assert grade["correct"] is False
+    assert grade["details"]["answer_status"] == status
+
+
+@pytest.mark.parametrize("benchmark", ["mmlu-pro", "gpqa-diamond"])
+@pytest.mark.parametrize(
+    "final, answer, status",
+    [
+        ("The answer is a triangle.", None, "unparsed"),
+        ("The answer is **a** only.", "A", "parsed"),
+        ("Answer: a", "A", "parsed"),
+        ("Answer: B, A", None, "ambiguous"),
+        ("Answer: B, a", None, "ambiguous"),
+        ("Answer: a or B", None, "ambiguous"),
+        ("Answer: B, a is correct.", None, "ambiguous"),
+    ],
+)
+def test_article_and_choice_a(benchmark, final, answer, status):
+    grade = basic_grade({"benchmark": benchmark, "answer": "A"}, final)
+    assert grade["answer"] == answer
+    assert grade["correct"] is (answer == "A")
     assert grade["details"]["answer_status"] == status
 
 

@@ -9,10 +9,10 @@ import torch
 from ...execution.payload import Rows, RowValue
 from ...execution.protocol import ProtocolError
 from ...plugins.decisions import SUM_TOLERANCE
-from .answers import tempered
+from .answers import Temperature, temperature_of, tempered
 from .family import MobiusItem
 from .planning import Readout
-from .runner import Read, Temperature, raw_probabilities, temperature_for
+from .runner import Read, raw_probabilities
 from .tp_codec import TextStep
 from .tp_weights import Readouts, TextPackage
 
@@ -99,7 +99,7 @@ def restore(
             raise ProtocolError("truncated MOBIUS probabilities")
         options = list(row[:count])
         if item.extension is None:
-            temp = temperature_for(temperatures, item.task_type, count)
+            temp = temperature_of(temperatures, item.task_type, count)
             results.append(tempered(options, temp))
         else:
             pointer = list(row[count : count + length]) if length else None

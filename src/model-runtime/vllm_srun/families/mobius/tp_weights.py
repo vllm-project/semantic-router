@@ -26,16 +26,9 @@ from ...registry.artifacts import (
     sha256_json,
 )
 from . import extensions as ext
+from .answers import Temperature, read_temperatures
 from .bases import BASES
-from .family import (
-    CODE_COUNT,
-    PREFIX,
-    Extension,
-    MobiusFamily,
-    MobiusPackage,
-    _temperatures,
-)
-from .runner import Temperature
+from .family import CODE_COUNT, PREFIX, Extension, MobiusFamily, MobiusPackage
 
 _TEXT = ("extract", "span", "verify", "relation")
 
@@ -274,7 +267,7 @@ def describe(package: VerifiedPackage) -> TextPackage:
         extensions=extensions,
         multiplier=float(transform["multiplier"]),
         softcap=transform.get("softcap"),
-        temperatures=_temperatures(decision.get("temperature")),
+        temperatures=read_temperatures(decision.get("temperature")),
         fingerprint=fingerprint,
         digest="",
     )

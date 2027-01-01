@@ -13,7 +13,8 @@ from ...execution.protocol import (
     RankStep,
 )
 from ...plugins.base import BranchBatch
-from .family import CODE_COUNT, CORE_TYPES, MAX_POSITIONS
+from .answers import CORE_TYPES
+from .family import CODE_COUNT, MAX_POSITIONS
 from .planning import Readout
 from .tp_weights import TextPackage
 
