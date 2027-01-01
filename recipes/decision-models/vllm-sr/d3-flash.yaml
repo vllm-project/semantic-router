@@ -18,7 +18,7 @@ meta:
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3-flash
   family: decision-3
@@ -47,6 +47,8 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - dgx_spark_gb10
 variants:
   default:
     precision: bf16
@@ -63,3 +65,8 @@ records:
   - amd
   hardware:
   - mi300x
+- source: src/model-runtime/docs/records/d3-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
