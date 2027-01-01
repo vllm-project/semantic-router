@@ -44,6 +44,15 @@ config:
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
         capabilities: [chat]
+      # A Chat backend said to read cache_control, which the Router sends to no
+      # other (protocol-codec-anthropic-cache-tool-loop-chat).
+      - name: mock/cache-directives-chat
+        backend_refs:
+          - name: test-endpoint
+            provider: vllm
+            endpoint: provider-mocker.default.svc.cluster.local:8000
+            weight: 1
+        capabilities: [chat, cache_directives]
       - name: mock/vision
         backend_refs:
           - name: test-endpoint

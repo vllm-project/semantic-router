@@ -739,8 +739,10 @@ class EngineModel(ABC):
         """Whether decoder forwards replay captured device graphs."""
         return False
 
-    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
-        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
+    def replays_shape(
+        self, rows: int, width: int, padded: bool, adapter: AdapterGate | None = None
+    ) -> bool:
+        """Whether a decoder forward of this shape and adapter replays a captured graph or may still capture one."""
         return False
 
     @property
