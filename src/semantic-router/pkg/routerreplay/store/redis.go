@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -21,15 +20,12 @@ const (
 // RedisStore implements Storage using Redis as the backend.
 // Records are stored as JSON with optional TTL expiration.
 type RedisStore struct {
-	client      *redis.Client
-	keyPrefix   string
-	ttl         time.Duration
-	asyncWrites bool
-	asyncChan   chan asyncOp
-	done        chan struct{}
-	writerDone  chan struct{}
-	updateMu    sync.Mutex
-	lifecycle   *storageLifecycle
+	client    *redis.Client
+	keyPrefix string
+	ttl       time.Duration
+	writer    *recordWriter
+	updates   recordLocks
+	lifecycle *storageLifecycle
 }
 
 // NewRedisStore creates a new Redis storage backend.
@@ -82,37 +78,14 @@ func NewRedisStore(cfg *RedisConfig, ttlSeconds int, asyncWrites bool) (*RedisSt
 	}
 
 	store := &RedisStore{
-		client:      client,
-		keyPrefix:   keyPrefix,
-		ttl:         time.Duration(ttlSeconds) * time.Second,
-		asyncWrites: asyncWrites,
-		done:        make(chan struct{}),
-		lifecycle:   newStorageLifecycle(),
-	}
-
-	if asyncWrites {
-		store.asyncChan = make(chan asyncOp, 100)
-		store.writerDone = make(chan struct{})
-		go store.asyncWriter()
+		client:    client,
+		keyPrefix: keyPrefix,
+		ttl:       time.Duration(ttlSeconds) * time.Second,
+		writer:    newRecordWriter(asyncWrites),
+		lifecycle: newStorageLifecycle(),
 	}
 
 	return store, nil
-}
-
-// asyncWriter processes async write operations in the background.
-func (r *RedisStore) asyncWriter() {
-	defer close(r.writerDone)
-	for {
-		select {
-		case op := <-r.asyncChan:
-			err := op.fn()
-			if op.err != nil {
-				op.err <- err
-			}
-		case <-r.done:
-			return
-		}
-	}
 }
 
 // Add inserts a new record into Redis.
@@ -151,14 +124,7 @@ func (r *RedisStore) Add(ctx context.Context, record Record) (string, error) {
 		return r.client.Set(ctx, key, data, 0).Err()
 	}
 
-	if r.asyncWrites {
-		if err := runAsyncOp(ctx, r.asyncChan, fn); err != nil {
-			return "", fmt.Errorf("failed to store record: %w", err)
-		}
-		return record.ID, nil
-	}
-
-	if err := fn(); err != nil {
+	if err := r.writer.run(ctx, record.ID, fn); err != nil {
 		return "", fmt.Errorf("failed to store record: %w", err)
 	}
 
@@ -373,9 +339,9 @@ func (r *RedisStore) UpdateReview(ctx context.Context, id string, review Review)
 	})
 }
 
-// updateRecord serializes Redis read-modify-write operations through the
-// async writer. Reading inside the queued operation prevents a later update
-// from overwriting fields written by an earlier queued operation with a stale
+// updateRecord serializes the read-modify-write operations of one record.
+// Reading inside the queued operation prevents a later update from
+// overwriting fields written by an earlier queued operation with a stale
 // snapshot. Every update waits for persistence so a completed lifecycle never
 // claims that response, tool, or usage metadata was stored when it was not.
 func (r *RedisStore) updateRecord(
@@ -389,8 +355,7 @@ func (r *RedisStore) updateRecord(
 	}
 	defer release()
 	fn := func() error {
-		r.updateMu.Lock()
-		defer r.updateMu.Unlock()
+		defer r.updates.lock(id)()
 		record, found, err := r.getRecord(ctx, id)
 		if err != nil {
 			return err
@@ -411,20 +376,12 @@ func (r *RedisStore) updateRecord(
 		}
 		return r.client.Set(ctx, key, data, 0).Err()
 	}
-	if !r.asyncWrites {
-		return fn()
-	}
-	return runAsyncOp(ctx, r.asyncChan, fn)
+	return r.writer.run(ctx, id, fn)
 }
 
 // Close closes the Redis client and stops async writer.
 func (r *RedisStore) Close() error {
-	return r.lifecycle.close(func() error {
-		if r.asyncWrites {
-			return closeAsyncWriter(r.asyncChan, r.done, r.writerDone, r.client.Close)
-		}
-		return r.client.Close()
-	})
+	return r.lifecycle.close(func() error { return r.writer.close(r.client.Close) })
 }
 
 func generateRedisID() (string, error) {

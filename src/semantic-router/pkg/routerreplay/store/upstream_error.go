@@ -126,8 +126,5 @@ func (p *PostgresStore) setRouteDiagnosticsMember(ctx context.Context, id, membe
 		}
 		return nil
 	}
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }

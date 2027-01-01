@@ -173,14 +173,11 @@ const postgresCreateTableQueryTemplate = `
 
 // PostgresStore implements Storage using PostgreSQL as the backend.
 type PostgresStore struct {
-	db          *sql.DB
-	tableName   string
-	ttl         time.Duration
-	asyncWrites bool
-	asyncChan   chan asyncOp
-	done        chan struct{}
-	writerDone  chan struct{}
-	lifecycle   *storageLifecycle
+	db        *sql.DB
+	tableName string
+	ttl       time.Duration
+	writer    *recordWriter
+	lifecycle *storageLifecycle
 }
 
 // NewPostgresStore creates a new PostgreSQL storage backend.
@@ -197,33 +194,22 @@ func NewPostgresStore(cfg *PostgresConfig, ttlSeconds int, asyncWrites bool) (*P
 		return nil, err
 	}
 
-	store := newPostgresStoreWithDB(db, runtimeCfg.TableName, ttlSeconds, asyncWrites)
+	store := newPostgresStoreWithDB(db, runtimeCfg.TableName, ttlSeconds)
 	if err := store.createTable(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("failed to create table: %w", err)
 	}
-	startPostgresAsyncWriter(store)
+	store.writer = newRecordWriter(asyncWrites)
 	return store, nil
 }
 
-func newPostgresStoreWithDB(db *sql.DB, tableName string, ttlSeconds int, asyncWrites bool) *PostgresStore {
+func newPostgresStoreWithDB(db *sql.DB, tableName string, ttlSeconds int) *PostgresStore {
 	return &PostgresStore{
-		db:          db,
-		tableName:   tableName,
-		ttl:         time.Duration(ttlSeconds) * time.Second,
-		asyncWrites: asyncWrites,
-		done:        make(chan struct{}),
-		lifecycle:   newStorageLifecycle(),
+		db:        db,
+		tableName: tableName,
+		ttl:       time.Duration(ttlSeconds) * time.Second,
+		lifecycle: newStorageLifecycle(),
 	}
-}
-
-func startPostgresAsyncWriter(store *PostgresStore) {
-	if !store.asyncWrites {
-		return
-	}
-	store.asyncChan = make(chan asyncOp, 100)
-	store.writerDone = make(chan struct{})
-	go store.asyncWriter()
 }
 
 // createTable creates the records table if it doesn't exist.
@@ -235,22 +221,6 @@ func (p *PostgresStore) createTable(ctx context.Context) error {
 
 func postgresCreateTableQuery(tableName string) string {
 	return strings.ReplaceAll(postgresCreateTableQueryTemplate+postgresReviewColumnsTemplate, "{{table}}", tableName)
-}
-
-// asyncWriter processes async write operations.
-func (p *PostgresStore) asyncWriter() {
-	defer close(p.writerDone)
-	for {
-		select {
-		case op := <-p.asyncChan:
-			err := op.fn()
-			if op.err != nil {
-				op.err <- err
-			}
-		case <-p.done:
-			return
-		}
-	}
 }
 
 // Add inserts a new record into PostgreSQL.
@@ -273,15 +243,7 @@ func (p *PostgresStore) Add(ctx context.Context, record Record) (string, error) 
 		return err
 	}
 
-	if p.asyncWrites {
-		if err := runAsyncOp(ctx, p.asyncChan, fn); err != nil {
-			return "", fmt.Errorf("failed to insert record: %w", err)
-		}
-		p.schedulePostgresCleanup()
-		return insertRecord.record.ID, nil
-	}
-
-	if err := fn(); err != nil {
+	if err := p.writer.run(ctx, insertRecord.record.ID, fn); err != nil {
 		return "", fmt.Errorf("failed to insert record: %w", err)
 	}
 
@@ -375,11 +337,7 @@ func (p *PostgresStore) UpdateStatus(ctx context.Context, id string, status int,
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 func (p *PostgresStore) UpdateLifecycle(
@@ -418,10 +376,7 @@ func (p *PostgresStore) UpdateLifecycle(
 		// updates are compare-and-set and therefore idempotent.
 		return nil
 	}
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // AttachRequest updates the request body for a record.
@@ -457,11 +412,7 @@ func (p *PostgresStore) AttachRequest(ctx context.Context, id string, body strin
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // AttachResponse updates the response body for a record.
@@ -497,11 +448,7 @@ func (p *PostgresStore) AttachResponse(ctx context.Context, id string, body stri
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // AttachPrompt stores the prompt of a record written without it.
@@ -539,11 +486,7 @@ func (p *PostgresStore) AttachPrompt(ctx context.Context, id string, prompt Stor
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // AppendOutcome links post-route feedback to a replay record.
@@ -578,11 +521,7 @@ func (p *PostgresStore) AppendOutcome(ctx context.Context, id string, outcome Ou
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 const postgresAppendOutcomeQueryTemplate = `
@@ -640,11 +579,7 @@ func (p *PostgresStore) UpdateHallucinationStatus(ctx context.Context, id string
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // UpdateUsageCost updates token usage and pricing-derived cost fields for a record.
@@ -709,11 +644,7 @@ func (p *PostgresStore) UpdateUsageCost(ctx context.Context, id string, usage Us
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // UpdateToolTrace updates tool-calling trace details for a record.
@@ -752,11 +683,7 @@ func (p *PostgresStore) UpdateToolTrace(ctx context.Context, id string, trace To
 		return nil
 	}
 
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
 
 // cleanupOldRecords removes records older than the TTL. It compares timestamp,
@@ -780,16 +707,7 @@ const postgresCleanupQueryTemplate = `
 
 // Close closes the PostgreSQL connection and stops async writer.
 func (p *PostgresStore) Close() error {
-	return p.lifecycle.close(func() error {
-		if p.asyncWrites {
-			return closeAsyncWriter(p.asyncChan, p.done, p.writerDone, p.db.Close)
-		}
-		return p.db.Close()
-	})
-}
-
-func (p *PostgresStore) runAsyncAndWait(ctx context.Context, fn func() error) error {
-	return runAsyncOp(ctx, p.asyncChan, fn)
+	return p.lifecycle.close(func() error { return p.writer.close(p.db.Close) })
 }
 
 func (p *PostgresStore) schedulePostgresCleanup() {

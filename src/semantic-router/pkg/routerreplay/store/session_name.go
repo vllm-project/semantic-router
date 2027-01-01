@@ -92,8 +92,5 @@ func (p *PostgresStore) UpdateSessionName(ctx context.Context, id string, name s
 		}
 		return nil
 	}
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }

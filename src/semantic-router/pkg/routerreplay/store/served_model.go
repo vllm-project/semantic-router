@@ -89,8 +89,5 @@ func (p *PostgresStore) UpdateServedModel(ctx context.Context, id string, served
 		}
 		return nil
 	}
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }

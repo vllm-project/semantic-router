@@ -167,8 +167,5 @@ func (p *PostgresStore) UpdateStageTimings(ctx context.Context, id string, timin
 		}
 		return nil
 	}
-	if p.asyncWrites {
-		return p.runAsyncAndWait(ctx, fn)
-	}
-	return fn()
+	return p.writer.run(ctx, id, fn)
 }
