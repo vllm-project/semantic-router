@@ -229,6 +229,12 @@ spec:
         - apiGroups:
           - ""
           resources:
+          - pods
+          verbs:
+          - list
+        - apiGroups:
+          - ""
+          resources:
           - secrets
           verbs:
           - get
@@ -245,6 +251,14 @@ spec:
           - list
           - patch
           - update
+          - watch
+        - apiGroups:
+          - apps
+          resources:
+          - replicasets
+          verbs:
+          - get
+          - list
           - watch
         - apiGroups:
           - autoscaling

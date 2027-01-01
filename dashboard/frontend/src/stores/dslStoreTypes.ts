@@ -25,6 +25,10 @@ interface DSLState {
   baseConfigYaml: string
   /** Set when baseConfigYaml was loaded from the Router rather than imported. */
   baseConfigFromRouter: boolean
+  /** The hash of the active configuration the draft was loaded from, or ''. */
+  activeConfigHash: string
+  /** Fields of the active config this Dashboard does not know, which the loaded draft leaves out. */
+  activeUnknownFields: string[]
 
   // --- Runtime ---
   compilerReady: boolean
@@ -54,6 +58,12 @@ interface DSLState {
   deployPreviewLoading: boolean
   deployPreviewError: string | null
 }
+
+/**
+ * What a Builder mutation did to the DSL source. A mutation whose target is not in the source
+ * leaves it as written, and so does saving a form without changes; only the first is a failure.
+ */
+export type DslMutationOutcome = 'applied' | 'unchanged' | 'not-found'
 
 interface DSLActions {
   /** Initialize DSL compiler. Called when an authoring page mounts. */
@@ -96,13 +106,13 @@ interface DSLActions {
   loadFromRouter(): Promise<void>
 
   /** Update a model's fields in DSL source text, then re-parse AST. */
-  mutateModel(name: string, fields: DSLFieldObject): void
+  mutateModel(name: string, fields: DSLFieldObject): DslMutationOutcome
 
   /** Add a new model to DSL source text, then re-parse AST. */
   addModel(name: string, fields: DSLFieldObject): void
 
   /** Delete a model from DSL source text, then re-parse AST. */
-  deleteModel(name: string): void
+  deleteModel(name: string): DslMutationOutcome
 
   /** Update a signal's fields in DSL source text, then re-parse AST. */
   mutateSignal(signalType: string, name: string, fields: DSLFieldObject): void

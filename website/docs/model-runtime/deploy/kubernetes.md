@@ -28,7 +28,8 @@ PyTorch for CUDA:
    runs that model on the GPU itself.
 
 `vllm-sr serve --target kubernetes --platform rocm|cuda` writes the image and
-the GPU limit into the chart's values for you.
+the GPU limit into the chart's values for you. The limit covers every GPU a
+deployment's `device` names, a list such as `cuda:0,cuda:1` included.
 
 ## The model volume
 

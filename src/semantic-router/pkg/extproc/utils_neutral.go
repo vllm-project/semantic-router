@@ -3,7 +3,9 @@ package extproc
 import (
 	"cmp"
 	"math"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -20,8 +22,26 @@ func semanticAssistantContent(response *llmprotocol.Response) string {
 	return response.AssistantText(nil)
 }
 
+// semanticAlternativeContents returns each alternative rendered like the
+// primary answer, in order: the choices after the first that a Chat client
+// receives.
+func semanticAlternativeContents(response *llmprotocol.Response) []string {
+	if response == nil {
+		return nil
+	}
+	contents := make([]string, 0, len(response.Alternatives))
+	for _, alternative := range response.Alternatives {
+		contents = append(contents, (&llmprotocol.Response{Output: alternative}).AssistantText(nil))
+	}
+	return contents
+}
+
+// prependSemanticOutputText writes prefix and a blank line at the head of one
+// choice: in front of its first assistant text or refusal block, and nowhere
+// else. That block's citations move by the inserted code points, so each
+// still covers the text it covered before.
 func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) bool {
-	changed := false
+	head := prefix + "\n\n"
 	for itemIndex := range output {
 		if output[itemIndex].Role != llmprotocol.RoleAssistant {
 			continue
@@ -31,28 +51,40 @@ func prependSemanticOutputText(output []llmprotocol.OutputItem, prefix string) b
 			if content.Kind != llmprotocol.ContentText && content.Kind != llmprotocol.ContentRefusal {
 				continue
 			}
-			content.Text = prefix + "\n\n" + content.Text
-			changed = true
+			content.Text = head + content.Text
+			if len(content.Citations) > 0 {
+				shift := int64(utf8.RuneCountInString(head))
+				content.Citations = slices.Clone(content.Citations)
+				for index := range content.Citations {
+					content.Citations[index].StartIndex += shift
+					content.Citations[index].EndIndex += shift
+				}
+			}
+			return true
 		}
 	}
-	return changed
+	return false
 }
 
 // extractSemanticRequestSignals derives routing facts from the neutral request
-// as sent, ignoring routing_input.
+// as sent, ignoring routing_input and who wrote its user messages.
 func extractSemanticRequestSignals(request *llmprotocol.Request) *requestSignalSnapshot {
-	return extractSemanticRequestSignalsWith(request, nil)
+	return extractSemanticRequestSignalsWith(request, nil, nil)
 }
 
 // extractSemanticRequestSignalsWith derives routing facts from the neutral
 // request accepted at ingress. Wire-specific JSON walkers are confined to
-// codecs. The selector applies routing_input: user text and conversation facts
-// describe the routing view, while the jailbreak input and the context
-// estimate keep the request as sent.
-func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector) *requestSignalSnapshot {
+// codecs. The selector applies routing_input, and what the harness among
+// authors wrote is left out too: user text and conversation facts describe the
+// routing view, while the jailbreak input and the context estimate keep the
+// request as sent. What the user wrote is the user's in all but the estimate,
+// also when it came with a tool's results (ownUserMessages).
+func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *routinginput.Selector, authors *turnAuthors) *requestSignalSnapshot {
+	routed := *request
+	routed.Messages = ownUserMessages(request.Messages)
 	result := &requestSignalSnapshot{
 		Model: request.Model, Stream: request.Stream,
-		JailbreakInput: extractJailbreakInput(request),
+		JailbreakInput: extractJailbreakInput(&routed),
 		sourceFormat:   request.Trusted.SourceFormat,
 		toolCalls:      map[string]*llmprotocol.ToolCall{},
 	}
@@ -77,17 +109,23 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 		}
 		recordNonUserSignalMessage(result, string(instruction.Role), text)
 	}
-	routing := selector.Walk(routingUserTexts(selector, request.Messages)...)
-	for index, message := range request.Messages {
-		if message.Role == llmprotocol.RoleUser && selector != nil {
+	routing := selector.Walk(routingUserTexts(routed.Messages, authors)...)
+	for index, message := range routed.Messages {
+		if givesRoutingText(message) {
 			var skipped bool
 			if message, skipped = routedUserMessage(routing, index, message); skipped {
+				// It starts no turn, but it can say that the user stopped the last.
+				result.TurnOutcomes.User(semanticText(message.Content), true)
 				continue
 			}
 		}
 		consumeSemanticMessage(result, message)
 	}
 	result.RoutingInput = routing.Outcome()
+	if len(routed.Messages) != len(request.Messages) {
+		// The index counts the view's messages, and the cache takes it for the request's.
+		result.RoutingInput.MessageIndex = -1
+	}
 	result.Images, result.CurrentUserImages = requestImages(request)
 	result.UserVideos = requestVideos(request)
 	result.ToolDefinitionCount = len(request.Tools)
@@ -99,16 +137,15 @@ func extractSemanticRequestSignalsWith(request *llmprotocol.Request, selector *r
 	result.InvalidToolCalls = classification.InvalidRecentToolCalls(request)
 	estimate := llmprotocol.EstimateInput(request)
 	result.ContextTokenFloor = estimate.Tokens
-	result.ContextTextBytes = estimate.TextBytes
 	result.ContextEquivalentBytes = estimate.EquivalentBytes
-	result.ContextHasNonText = estimate.HasNonText
 	result.ContextReserveTokens = estimate.ReserveTokens
 	return result
 }
 
 //nolint:gocognit,cyclop,funlen // Signal extraction walks the complete neutral message content vocabulary.
 func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.Message) {
-	previousWasTool := result.LastMessageToolResult || result.LastMessageRole == string(llmprotocol.RoleTool)
+	previousRole := result.LastMessageRole
+	previousWasTool := result.LastMessageToolResult || previousRole == string(llmprotocol.RoleTool)
 	role := string(message.Role)
 	text := semanticText(message.Content)
 	// Like the request's instructions, a system or developer message inside
@@ -120,15 +157,25 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		result.LastMessageFlowToolResult = false
 		result.LastAssistantToolCall = false
 		result.LastUserAfterToolResult = false
+		result.StartsInstruction = message.Role == llmprotocol.RoleUser && !message.WithToolResults && classification.IsInstruction(text)
 	}
 	switch message.Role {
 	case llmprotocol.RoleUser:
 		result.UserMessageCount++
-		result.LastUserHasText = strings.TrimSpace(text) != ""
 		result.LastUserAfterToolResult = previousWasTool
+		if message.ToolResultMedia {
+			// Its text is the client's label for a tool result's media: the
+			// user wrote nothing, and the turn's tool loop goes on.
+			result.LastUserHasText = false
+			recordUserInputModalities(result, message.Content, "")
+			break
+		}
+		result.LastUserHasText = strings.TrimSpace(text) != ""
 		if !message.WithToolResults {
 			result.ToolFailures = classification.ToolFailureCount{}
+			result.TurnToolResults, result.TurnToolFailures = 0, 0
 		}
+		result.TurnOutcomes.User(text, message.WithToolResults)
 		recordUserInputModalities(result, message.Content, text)
 		if text != "" {
 			if result.UserContent != "" {
@@ -139,6 +186,13 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 		}
 	case llmprotocol.RoleAssistant:
 		result.AssistantMessageCount++
+		// Consecutive assistant messages are one turn: a Responses history
+		// carries each call of a turn as its own item.
+		if previousRole != string(llmprotocol.RoleAssistant) || previousWasTool {
+			result.LastAssistantToolNames = nil
+			result.LastAssistantToolArgs = nil
+		}
+		result.TurnOutcomes.Assistant()
 		result.HasAssistantReply = result.HasAssistantReply || text != ""
 		recordNonUserSignalMessage(result, role, text)
 		if text != "" {
@@ -172,14 +226,25 @@ func consumeSemanticMessage(result *requestSignalSnapshot, message llmprotocol.M
 			if content.ToolCall != nil {
 				result.toolCalls[content.ToolCall.ID] = content.ToolCall
 			}
+			if message.Role == llmprotocol.RoleAssistant && content.ToolCall != nil && content.ToolCall.Name != "" {
+				result.LastAssistantToolNames = append(result.LastAssistantToolNames, content.ToolCall.Name)
+				result.LastAssistantToolArgs = append(result.LastAssistantToolArgs, content.ToolCall.Arguments)
+			}
 		case llmprotocol.ContentToolResult:
 			result.ToolResultCount++
 			result.LastMessageToolResult = true
 			if content.ToolResult == nil {
 				continue
 			}
-			result.ToolFailures.Observe(classification.ToolResultStatusOf(result.sourceFormat,
-				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, semanticText(content.ToolResult.Content)))
+			resultText := semanticText(content.ToolResult.Content)
+			status := classification.ToolResultStatusOf(result.sourceFormat,
+				result.toolCalls[content.ToolResult.CallID], content.ToolResult.IsError, resultText)
+			result.ToolFailures.Observe(status)
+			result.TurnOutcomes.ToolResult(resultText)
+			result.TurnToolResults++
+			if status == classification.ToolResultFailed {
+				result.TurnToolFailures++
+			}
 			if looper.IsWorkflowToolCallID(content.ToolResult.CallID) {
 				result.LastMessageFlowToolResult = true
 			}

@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -29,6 +29,7 @@ import {
   IconTile,
   InlineCode,
   Input,
+  Pager,
   PageContainer,
   PageHeader,
   ProviderLogo,
@@ -41,6 +42,7 @@ import {
   TabsTrigger,
   cn,
 } from '../ui'
+import { getPageWindow, paginateRows } from '../components/dataTableSupport'
 import {
   playgroundErrorPresentation,
   type PlaygroundErrorPresentation,
@@ -59,6 +61,8 @@ import {
 } from '../generated/vsrHeaders'
 import { useDashboardObservation } from '../utils/useDashboardObservation'
 import { decisionModelHealth } from './dashboardRouterIntelligenceSupport'
+import { configuredDecisionTransport } from './decisionModelSupport'
+import { useDecisionObservations } from './useDecisionObservations'
 import type { ModelRuntimeInventory } from './decisionModelManagement'
 import { formatLatency, timeAgo } from './insightsDisplayFormat'
 import { HarnessLogo } from './InsightsHarness.tsx'
@@ -76,7 +80,8 @@ import {
   listPublicModels,
   normalizeBaseUrl,
   resolveGatewayEndpoint,
-  type AgentHarnessId,
+  selectAgentSnippet,
+  type AgentSnippet,
   type GatewayEndpointSource,
   type PublicModel,
 } from './startSupport'
@@ -91,13 +96,11 @@ import { useAuth } from '../contexts/AuthContext'
 import { canPreviewRouting, canRunInference } from '../utils/accessControl'
 
 const GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness'
-const AGENT_GUIDES: Partial<Record<AgentHarnessId, string>> = {
-  claude_code: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
-  codex: `${GUIDE_URL}#connect-with-vllm-sr-connect`,
-  opencode: `${GUIDE_URL}#opencode`,
-}
+const SUPPORT_GUIDE_URL = 'https://vllm-sr.ai/docs/installation/agent-harness-support'
 const BASE_URL_KEY = 'vsr-get-started-base-url'
 const EASE = [0.16, 1, 0.3, 1] as const
+/** Public models the first step shows at once; a large config pages and searches the rest. */
+const MODEL_CHOICES_PER_PAGE = 9
 
 function readStoredBaseUrl(): string {
   try {
@@ -366,27 +369,56 @@ function EndpointStep({
   )
 }
 
+function SupportGuideLink() {
+  return (
+    <a
+      href={SUPPORT_GUIDE_URL}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+    >
+      Agent harness support
+      <ArrowUpRight className="size-3" />
+    </a>
+  )
+}
+
 function AgentStep({
   snippets,
   agent,
   onAgent,
+  loading,
+  error,
 }: {
-  snippets: ReturnType<typeof buildAgentSnippets>
-  agent: AgentHarnessId
-  onAgent: (agent: AgentHarnessId) => void
+  snippets: AgentSnippet[]
+  agent?: string
+  onAgent: (agent: string) => void
+  loading: boolean
+  error: string | null
 }) {
+  if (loading) return <Skeleton className="h-[148px] rounded-xl" />
+  if (!agent) {
+    return (
+      <p className="rounded-lg border border-dashed border-border-strong px-4 py-3 text-[13px] text-muted-foreground">
+        {error
+          ? `The supported harnesses could not load: ${error}`
+          : 'The installed vllm-sr lists no agent harness.'}{' '}
+        <SupportGuideLink />
+      </p>
+    )
+  }
   return (
-    <Tabs
-      variant="pill"
-      value={agent}
-      onValueChange={(value) => onAgent(value as AgentHarnessId)}
-      className="gap-3"
-    >
+    <Tabs variant="pill" value={agent} onValueChange={onAgent} className="gap-3">
       <TabsList className="max-w-full flex-wrap">
         {snippets.map((snippet) => (
           <TabsTrigger key={snippet.harness} value={snippet.harness}>
-            <HarnessLogo harness={snippet.harness} size={14} />
+            <HarnessLogo harness={snippet.routerId} size={14} />
             {snippet.label}
+            {snippet.level === 'preview' ? (
+              <Badge size="sm" tone="outline">
+                Preview
+              </Badge>
+            ) : null}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -397,14 +429,18 @@ function AgentStep({
           className="flex flex-col gap-2.5"
         >
           <CodeBlock
-            title={snippet.file ?? 'Terminal'}
+            title="Terminal"
             tabs={[{ label: snippet.label, language: snippet.language, code: snippet.code }]}
           />
           <p className="flex flex-wrap items-baseline gap-x-2 text-xs leading-relaxed text-muted-foreground">
-            <span>{snippet.note}</span>
-            {AGENT_GUIDES[snippet.harness] ? (
+            {snippet.note ? (
+              <span>
+                <span className="font-medium text-foreground">What it writes:</span> {snippet.note}
+              </span>
+            ) : null}
+            {snippet.docs ? (
               <a
-                href={AGENT_GUIDES[snippet.harness]}
+                href={snippet.docs}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
@@ -706,6 +742,9 @@ function listenerApis(listeners: unknown, name?: string): string {
 
 export default function GetStartedPage() {
   const data = useGetStartedData()
+  const decisionObservations = useDecisionObservations(
+    configuredDecisionTransport(data.config).provider === 'systemone',
+  )
   const inventory = useDashboardObservation<ModelRuntimeInventory>(
     '/api/router/api/v1/inventory/model-runtime',
   )
@@ -738,12 +777,26 @@ export default function GetStartedPage() {
     chatModels.find((model) => model.name === requested) ??
     chatModels.find((model) => model.isDefault) ??
     chatModels[0]
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelPage, setModelPage] = useState(1)
+  const matchingModels = useMemo(() => {
+    const query = modelQuery.trim().toLowerCase()
+    if (!query) return chatModels
+    return chatModels.filter((model) =>
+      [model.name, model.recipe, model.description ?? ''].some((text) =>
+        text.toLowerCase().includes(query),
+      ),
+    )
+  }, [chatModels, modelQuery])
+  const modelWindow = getPageWindow(matchingModels.length, modelPage, MODEL_CHOICES_PER_PAGE)
+  const visibleModels = paginateRows(matchingModels, modelWindow)
+  // Open the page that holds the selected model, as a link to one selects it,
+  // counted among the models the search shows.
+  const selectedIndex = selected ? matchingModels.indexOf(selected) : -1
+  useEffect(() => {
+    if (selectedIndex >= 0) setModelPage(Math.floor(selectedIndex / MODEL_CHOICES_PER_PAGE) + 1)
+  }, [selectedIndex])
   const modelName = selected?.name ?? DEFAULT_PUBLIC_MODEL
-  const agentParam = params.get('agent')
-  const agent: AgentHarnessId =
-    agentParam === 'codex' || agentParam === 'opencode' || agentParam === 'deepseek_harness'
-      ? agentParam
-      : 'claude_code'
 
   const endpoint = resolveGatewayEndpoint({
     listeners: data.config?.listeners,
@@ -760,14 +813,20 @@ export default function GetStartedPage() {
     requiresKey: endpoint.requiresKey,
   }
   const requestSnippets = buildRequestSnippets(target)
-  const agentSnippets = buildAgentSnippets(target)
+  const agentSnippets = buildAgentSnippets(data.harnesses ?? [], target)
+  const agent = selectAgentSnippet(agentSnippets, params.get('agent'))
   const steps = buildStartChecklist({
     status: data.status,
     statusFailed: data.statusFailed,
     config: data.config,
     replay: data.replay,
     decisionModel: data.config
-      ? decisionModelHealth(data.config, inventory.data, data.status?.models)
+      ? decisionModelHealth(
+          data.config,
+          inventory.data,
+          data.status?.models,
+          decisionObservations.data,
+        )
       : null,
   }).map((step) => (step.id === 'first-request' ? { ...step, to: '/observe/requests' } : step))
   const firstRequestSeen = data.replay.state === 'ready' && data.replay.count > 0
@@ -833,15 +892,48 @@ export default function GetStartedPage() {
                 ))}
               </div>
             ) : chatModels.length ? (
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
-                {chatModels.map((model) => (
-                  <ModelChoice
-                    key={model.name}
-                    model={model}
-                    active={model.name === modelName}
-                    onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+              <div className="flex flex-col gap-3">
+                {chatModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Input
+                    type="search"
+                    value={modelQuery}
+                    onChange={(event) => {
+                      setModelQuery(event.target.value)
+                      setModelPage(1)
+                    }}
+                    placeholder={`Search ${chatModels.length.toLocaleString()} public models`}
+                    aria-label="Search public models"
+                    className="max-w-sm"
                   />
-                ))}
+                ) : null}
+                {visibleModels.length ? (
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 2xl:grid-cols-3">
+                    {visibleModels.map((model) => (
+                      <ModelChoice
+                        key={model.name}
+                        model={model}
+                        active={model.name === modelName}
+                        onSelect={() => updateParam('model', model.isDefault ? null : model.name)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-muted-foreground">
+                    No public model matches “{modelQuery.trim()}”.
+                  </p>
+                )}
+                {matchingModels.length > MODEL_CHOICES_PER_PAGE ? (
+                  <Pager
+                    itemLabel="models"
+                    page={modelWindow.page}
+                    totalPages={modelWindow.totalPages}
+                    total={matchingModels.length}
+                    start={modelWindow.start}
+                    end={modelWindow.end}
+                    onPageChange={setModelPage}
+                    className="mt-0"
+                  />
+                ) : null}
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border-strong px-4 py-3 text-[13px] text-muted-foreground">
@@ -855,9 +947,12 @@ export default function GetStartedPage() {
             {systemOneModels.length ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <BrainCircuit className="size-3.5 text-chart-3" />
-                {systemOneModels.map((model) => (
+                {systemOneModels.slice(0, 8).map((model) => (
                   <InlineCode key={model.name}>{model.name}</InlineCode>
                 ))}
+                {systemOneModels.length > 8 ? (
+                  <span>+{systemOneModels.length - 8} more</span>
+                ) : null}
                 <span>
                   answer{systemOneModels.length === 1 ? 's' : ''} the System One decision API, not
                   chat.
@@ -906,12 +1001,21 @@ export default function GetStartedPage() {
           <Step
             index={4}
             title="Connect a coding agent"
-            description="Route every call an agent makes, its subagents included, through the router."
+            description={
+              <>
+                Route every call an agent makes, its subagents included, through the router, with
+                one command for each harness vLLM-SR supports. <SupportGuideLink />
+              </>
+            }
           >
             <AgentStep
               snippets={agentSnippets}
-              agent={agent}
-              onAgent={(next) => updateParam('agent', next === 'claude_code' ? null : next)}
+              agent={agent?.harness}
+              onAgent={(next) =>
+                updateParam('agent', next === agentSnippets[0]?.harness ? null : next)
+              }
+              loading={data.harnesses === null && !data.harnessesError}
+              error={data.harnessesError}
             />
           </Step>
 

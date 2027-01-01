@@ -21,7 +21,7 @@ func (s *ClassificationService) ClassifyIntentForEval(ctx context.Context, req I
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	input, err := req.resolveSignalInputWith(s.routingInputSelectorSnapshot())
+	input, err := req.resolveSignalInputWith(s.routingInputSnapshot())
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +121,13 @@ func (s *ClassificationService) populateEvalModelSelection(
 		return
 	}
 	demand, _ := modelselection.EffectiveCandidateDemand(input.semanticRequest, decisionResult.Decision)
+	contextTokens, reserveTokens := input.requestFacts.ContextTokenFloor, input.requestFacts.ContextReserveTokens
+	if input.semanticRequest != nil {
+		// Live routing estimates the decoded request's input, without the
+		// output limit.
+		estimate := llmprotocol.EstimateInput(input.semanticRequest)
+		contextTokens, reserveTokens = estimate.Tokens, estimate.ReserveTokens
+	}
 	selection := selector.SelectModelForEval(EvalModelSelectionInput{
 		Context:           input.requestFacts.Context,
 		PreviewContext:    previewContext,
@@ -130,10 +137,10 @@ func (s *ClassificationService) populateEvalModelSelection(
 		Recipe:            response.Recipe,
 		Decision:          decisionResult.Decision,
 		Query:             input.currentUserText,
-		Category:          evalDecisionCategory(decisionResult.MatchedRules),
-		ContextTokenCount: input.requestFacts.ContextTokenFloor,
+		Category:          decision.MatchedDomainName(decisionResult.MatchedRules),
+		ContextTokenCount: contextTokens,
 		// A refusal does not count the estimate's reserves.
-		ContextReserveTokens: input.requestFacts.ContextReserveTokens,
+		ContextReserveTokens: reserveTokens,
 	})
 	response.SelectedModel = selection.SelectedModel
 	response.SelectionStatus = selection.Status
@@ -166,15 +173,6 @@ func (s *ClassificationService) evalDefaultModelSnapshot() string {
 		return ""
 	}
 	return s.config.DefaultModel
-}
-
-func evalDecisionCategory(matchedRules []string) string {
-	for _, rule := range matchedRules {
-		if strings.HasPrefix(rule, "domain:") {
-			return strings.TrimPrefix(rule, "domain:")
-		}
-	}
-	return ""
 }
 
 func evaluateIntentDecision(

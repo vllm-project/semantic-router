@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Search performs a text-based similarity search in a Llama Stack vector store.
@@ -128,14 +129,15 @@ func parseLlamaStackSearchResults(
 }
 
 func llamaStackTextContent(content []map[string]interface{}) string {
+	var textBlocks []string
 	for _, item := range content {
 		if item["type"] != "text" {
 			continue
 		}
 		text, ok := item["text"].(string)
 		if ok {
-			return text
+			textBlocks = append(textBlocks, text)
 		}
 	}
-	return ""
+	return strings.Join(textBlocks, "\n")
 }

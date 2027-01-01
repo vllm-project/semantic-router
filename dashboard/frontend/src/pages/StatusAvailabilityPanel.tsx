@@ -206,7 +206,9 @@ export default function StatusAvailabilityPanel({
     (status?.history?.services ?? []).map((history) => [history.name, history] as const),
   )
   const currentServices = new Map<string, ServiceStatus>(
-    (status?.services ?? []).map((service) => [service.name, service] as const),
+    [...(status?.services ?? []), ...(status?.not_configured ?? [])].map(
+      (service) => [service.name, service] as const,
+    ),
   )
   const serviceNames = orderedServiceNames(status)
   const windowHours = status?.history?.windowHours ?? 90
@@ -224,7 +226,7 @@ export default function StatusAvailabilityPanel({
     {
       label: `Uptime · ${observed} ${observed === 1 ? 'hour' : 'hours'}`,
       value: formatUptime(deploymentUptime(status)),
-      hint: 'observed hours',
+      hint: 'observed time',
     },
     {
       label: 'Last checked',
@@ -393,7 +395,7 @@ export default function StatusAvailabilityPanel({
                       )}
                       <span
                         className="order-4 self-start whitespace-nowrap text-right font-mono text-xs tabular-nums xl:order-3 xl:self-center"
-                        title={uptime === null ? undefined : 'Operational share of observed hours'}
+                        title={uptime === null ? undefined : 'Operational share of observed time'}
                       >
                         <span className="text-subtle-foreground xl:hidden">Uptime </span>
                         {formatUptime(uptime)}

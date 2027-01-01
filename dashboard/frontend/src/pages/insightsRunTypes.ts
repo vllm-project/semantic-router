@@ -47,6 +47,8 @@ export interface RunOutcome {
 
 export interface RunSummary {
   session_id: string
+  /** The session's name in the routing-memory API, from Routers that link the two. */
+  routing_memory_ref?: string
   // The name the harness gave the session: its title, or the user's rename.
   session_name?: string
   harness?: string
@@ -149,4 +151,7 @@ export interface RunListResponse {
   has_more: boolean
   next_offset?: number
   data: RunSummary[]
+  /** When the Router's scan this list comes from finished, and the start of its window. */
+  refreshed_at?: string
+  since?: string
 }

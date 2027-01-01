@@ -1,4 +1,6 @@
 ---
+title: 路由工作流
+description: workflows 在一个 OpenAI 兼容模型名背后，运行有界的多步 Router Flow。
 is_mtpe: false
 translation:
   source_commit: "9fbd7d85183341c61c25dfc526160eb0599434f8"
@@ -177,6 +179,8 @@ Router Flow 为客户端保留普通的 OpenAI 兼容工具调用契约。像对
 5. 继续该智能体的工具循环，直到它产生内容，然后恢复剩余工作流。
 
 每个响应的 `usage` 只统计该请求发起的模型调用，因此恢复后的那一轮不会再次报告之前各轮的调用。与首轮一样，恢复后的工作流的最终回答遵循 `output_contract_spec`；在 `on_error: skip` 下，最终合成失败时会返回某个 worker 的回答。
+
+恢复后的那一轮遵循与首轮相同的步骤规则。收到工具结果后继续执行的步骤或最终合成会重新获得 `round_timeout_seconds` 的时限；在 `on_error: skip` 下，某个 worker 在拿到工具结果后失败时，该步骤会跳过它继续执行。
 
 每个 worker 有自己的消息历史。后续步骤的 `access_list` 只暴露先前步骤或智能体的输出，绝不暴露另一个 worker 的原始工具调用或工具结果轨迹：
 

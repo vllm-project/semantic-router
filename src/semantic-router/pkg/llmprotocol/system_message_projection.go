@@ -6,12 +6,32 @@ import (
 	"slices"
 )
 
+// SystemMessages is what a Chat or Responses backend does with a system message
+// that is not the first message. Neither API says it, so every provider, and
+// every chat template, has a rule of its own.
+type SystemMessages string
+
+const (
+	// SystemMessagesAnywhere follows it where it stands, as OpenAI does.
+	SystemMessagesAnywhere SystemMessages = "anywhere"
+	// SystemMessagesFirst does not read both. Gemini's OpenAI endpoint reads the
+	// last system message alone and says nothing about the others:
+	// https://github.com/gptme/gptme/pull/7182
+	SystemMessagesFirst SystemMessages = "first"
+)
+
+// SystemMessagesValues lists the values a provider or a model can declare.
+func SystemMessagesValues() []string {
+	return []string{string(SystemMessagesAnywhere), string(SystemMessagesFirst)}
+}
+
 // ProjectSystemMessages sends a request's system and developer messages in a
-// form that chat templates accepting one system message, first, can read.
-// Qwen3.5 and later templates reject a second system message, or one after
-// the first position, and others drop it, so the same request would pass or
-// fail with the selected model. The caller applies it only when the operator
-// lists LossyFieldSystemMessageRole and must report the returned diagnostic.
+// form that backends taking one system message, first, can read. Qwen3.5 and
+// later chat templates reject a second system message, or one after the first
+// position, and others drop it, so the same request would pass or fail with the
+// selected model. The caller applies it to a backend that declares
+// SystemMessagesFirst, and when the operator lists LossyFieldSystemMessageRole to
+// one that declares nothing. It must report the returned diagnostic.
 //
 // A Chat backend receives the instructions that lead the conversation as one
 // system message, their content in order with a blank line between them: a
@@ -29,7 +49,13 @@ import (
 // rewritten, which keeps the conversation's cached prefix. A message that also
 // sets per-message effort keeps an empty system turn, so that control is still
 // reported as dropped by the encoder.
+//
+// A Messages backend keeps its instructions in place, except where Anthropic
+// refuses one (projectMisplacedSystemMessages).
 func ProjectSystemMessages(request Request, target WireFormat) (Request, Diagnostics) {
+	if target == AnthropicMessagesV1 {
+		return projectMisplacedSystemMessages(request)
+	}
 	if target != OpenAIChatV1 && target != OpenAIResponsesV1 {
 		return request, nil
 	}

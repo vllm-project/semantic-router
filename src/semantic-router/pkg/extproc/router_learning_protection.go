@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 const (
@@ -28,6 +28,10 @@ type routerLearningProtectionPreflight struct {
 	identity        routerLearningIdentity
 	config          config.RouterLearningProtectionConfig
 	policy          routerLearningPolicy
+	// stays are the models a session that protection binds may be kept on: its
+	// decision's selection, and its own unless the decision drifted. Without
+	// such a session there are none.
+	stays []string
 }
 
 func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) routerLearningProtectionPreflight {
@@ -49,7 +53,7 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 		if input.ctx != nil {
 			input.ctx.VSRLearningSessionID = identity.memoryKey
 			input.ctx.VSRLearningConversationID = identity.declaredConversationID()
-			input.ctx.protectionKeyApart = identity.agentID != "" || identity.sideClass != ""
+			input.ctx.protectionKeyApart = identity.sideClass != ""
 		}
 	}
 	if mode == config.DecisionAdaptationModeBypass {
@@ -73,6 +77,10 @@ func (r *OpenAIRouter) applyProtectionPreflight(input routerLearningInput) route
 	// Sampling and the switch guard must read the same scoped identity, not
 	// the session-only state populated for the base selector.
 	input.selCtx = r.protectionSelectionContext(input.selCtx, input.ctx, identity)
+	preflight.stays = []string{input.selectedModelRef.Model}
+	if session := input.selCtx.AgenticSession; session != nil && (session.HasNonPortableContext || !selectionDecisionDrift(input.selCtx)) {
+		preflight.stays = append(preflight.stays, currentLearningModel(input.selCtx))
+	}
 	samplingAllowed, reason := protectionSamplingDecision(input, mode)
 	preflight.samplingAllowed = samplingAllowed
 	action := routerLearningActionSuppressSampling
@@ -192,7 +200,8 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 	}
 	// A release asks for a fresh decision, so neither the session scope's
 	// held-model shortcut nor rescue evidence applies to it. A decision that
-	// keeps the current model is that fresh decision, and keeps it.
+	// keeps the current model is that fresh decision, and keeps it; a
+	// retention move to another step is not held back by the shortcut.
 	var rescue routerLearningDecision
 	if !release.honored {
 		var rescued bool
@@ -200,6 +209,12 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 		if rescued {
 			return rescue, nil
 		}
+	}
+	if input.ctx.movesStep() {
+		// A move to another step is protection's own action: it routes to its
+		// step, whose failover can list the held model, and neither the held
+		// model's shortcut nor the switch guard keeps the session from it.
+		return r.protectionDecisionFromResult(input, learningCtx, baseResult, preflight, proposal), nil
 	}
 	if protected, ok := heldModelProtectedResult(preflight.config, baseResult, learningCtx, preflight.identity, release.honored, retentionKeepsCurrentModel(input.ctx)); ok {
 		attachRejectedRescue(protected, rescue.selectionResult)
@@ -211,8 +226,7 @@ func (r *OpenAIRouter) applyProtectionSwitch(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return routerLearningDecision{}, err
 		}
-		session := learningCtx.AgenticSession
-		hardOwnership := session != nil && (session.ActiveToolLoop || session.HasNonPortableContext)
+		hardOwnership := progressHardLock(learningCtx) != ""
 		if preflight.mode == config.DecisionAdaptationModeApply && (errors.Is(err, selection.ErrNoEligibleCandidates) || hardOwnership) {
 			return routerLearningDecision{}, fmt.Errorf("router learning protection: %w", err)
 		}
@@ -411,6 +425,7 @@ func (r *OpenAIRouter) protectionDecisionFromResult(
 		}
 	}
 	finalModel := selectedModelName(result)
+	logLoopRelease(input.ctx, result)
 	policy := protectionPolicyFromSelectionResult(
 		result,
 		preflight.identity,
@@ -573,7 +588,8 @@ func holdCurrentModelInResult(
 // protectionConversationID is the conversation id protection keys on, the
 // header it came from and whether the Router derived it: the configured
 // conversation header, else, under scope conversation and only beside a
-// session id, the thread Codex names or the request's conversation start. A
+// session id, the thread Codex names, the conversation Antigravity names or
+// the request's conversation start. A
 // session that sends no conversation header thus keeps each of its
 // conversations, such as an agent's main thread and its side calls, under its
 // own key instead of sharing one.
@@ -592,8 +608,72 @@ func protectionConversationID(
 	if thread, threadHeader := codexConversationThread(ctx); thread != "" {
 		return thread, threadHeader, false
 	}
+	if conversation := ctx.antigravity().conversation; conversation != "" {
+		return conversation, "", false
+	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
 	conversationID := ctx.conversationStart()
 	return conversationID, header, conversationID != ""
+}
+
+// protectionSessionOrSynthesized is the session protection keys on and the
+// header it reads it from. A request that names none, under
+// identity.synthesize: conversation_start, is keyed on its conversation: the
+// one it names, else a Responses chain's root, else the fingerprint of how it
+// starts. The last two are marked synthesized.
+func protectionSessionOrSynthesized(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string, bool) {
+	sessionID, header := namedSession(ctx, cfg)
+	if sessionID != "" || cfg.Identity.Synthesize != config.RouterLearningIdentitySynthesizeConversationStart {
+		return sessionID, header, false
+	}
+	if conversationID, conversationHeader, _ := protectionConversationID(ctx, cfg, ""); conversationID != "" {
+		return conversationID, conversationHeader, false
+	}
+	if root := ctx.responseChainRoot(); root != "" {
+		return root, header, true
+	}
+	if start := ctx.conversationStart(); start != "" {
+		return start, header, true
+	}
+	return "", header, false
+}
+
+// derivedConversationSource is where a derived conversation id came from: a
+// Responses chain's root, or the conversation's start.
+func derivedConversationSource(ctx *RequestContext, conversationID string, derived bool) SessionProvenance {
+	switch {
+	case !derived:
+		return ""
+	case conversationID != "" && conversationID == ctx.responseChainRoot():
+		return SessionProvenanceResponseChain
+	}
+	return SessionProvenanceMessageHash
+}
+
+// responseChainRoot is the conversation of a Responses request whose turns
+// are tied by retained lineage, which carries no conversation start of its
+// own: the root of its previous_response_id chain, or, for the request that
+// starts a stored chain, the response it creates. It is derived, keyed with
+// the deployment's secret as a conversation start is, and never the client's
+// own id.
+func (ctx *RequestContext) responseChainRoot() string {
+	state := ctx.ResponseObjectState
+	if state == nil || state.CarriesWholeConversation() {
+		return ""
+	}
+	root := state.GeneratedResponseID
+	if state.PreviousResponseID != "" {
+		root = ""
+		if len(state.ConversationHistory) > 0 && state.ConversationHistory[0] != nil {
+			root = state.ConversationHistory[0].ID
+		}
+	}
+	if root == "" {
+		return ""
+	}
+	return "resp-root-" + hex.EncodeToString(conversationStartDigest("response-root\n" + root))[:16]
 }
 
 func (r *OpenAIRouter) protectionIdentity(
@@ -601,7 +681,7 @@ func (r *OpenAIRouter) protectionIdentity(
 	cfg config.RouterLearningProtectionConfig,
 ) (routerLearningIdentity, bool) {
 	scope := cfg.EffectiveScope()
-	sessionID, sessionHeader := protectionSessionID(ctx, cfg)
+	sessionID, sessionHeader, synthesized := protectionSessionOrSynthesized(ctx, cfg)
 	agentID, agentHeader := protectionAgentID(ctx, cfg)
 	conversationID, conversationHeader, conversationDerived := protectionConversationID(ctx, cfg, sessionID)
 	if sessionID == "" && scope == config.RouterLearningScopeConversation && conversationID != "" && !conversationDerived {
@@ -624,22 +704,28 @@ func (r *OpenAIRouter) protectionIdentity(
 		// or conversation key has, so the two can never collide.
 		components = append(components, "agent", agentID)
 	}
-	sideClass := protectionSideRequestClass(ctx)
+	sideClass, agentKey := protectionSideRequestClass(ctx), ""
 	if sideClass != "" {
+		agentKey = sessionKey(ctx, config.DefaultRecipeName, components...)
 		components = append(components, "class", sideClass)
 	}
-	return routerLearningIdentity{
+	identity := routerLearningIdentity{
 		sessionID:           sessionID,
 		conversationID:      conversationID,
 		conversationDerived: conversationDerived,
-		memoryKey:           sessiontelemetry.RoutingSessionKey(config.DefaultRecipeName, components...),
+		conversationSource:  derivedConversationSource(ctx, conversationID, conversationDerived),
+		sessionSynthesized:  synthesized,
+		memoryKey:           sessionKey(ctx, config.DefaultRecipeName, components...),
 		scope:               scope,
 		sessionHeader:       sessionHeader,
 		conversationHeader:  conversationHeader,
 		agentID:             agentID,
 		agentHeader:         agentHeader,
 		sideClass:           sideClass,
-	}, true
+		agentKey:            agentKey,
+	}
+	r.continueConversation(ctx, &identity)
+	return identity, true
 }
 
 func (r *OpenAIRouter) protectionSelectionContext(
@@ -648,6 +734,7 @@ func (r *OpenAIRouter) protectionSelectionContext(
 	identity routerLearningIdentity,
 ) *selection.SelectionContext {
 	learningReqCtx := *ctx
+	learningReqCtx.responseThread = nil
 	learningReqCtx.SessionID = identity.sessionID
 	learningReqCtx.PreviousModel = ""
 	learningReqCtx.SessionIdleKnown = false
@@ -655,7 +742,7 @@ func (r *OpenAIRouter) protectionSelectionContext(
 
 	learningCtx := *selCtx
 	learningCtx.SessionID = identity.sessionID
-	learningCtx.SessionStateKey = config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	learningCtx.SessionStateKey = sessionStateKey(ctx, identity.memoryKey)
 	learningCtx.AgenticSession = r.buildAgenticSessionContextForKey(
 		&learningReqCtx,
 		learningCtx.CandidateModels,

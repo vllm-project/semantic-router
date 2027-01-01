@@ -31,9 +31,17 @@ export interface ServiceStatus {
 
 export type StatusHistoryState = 'operational' | 'starting' | 'unavailable' | 'unknown'
 
+/** An hour's observations by state; uptime is the operational share of them. */
+export interface StatusHistorySamples {
+  operational: number
+  starting: number
+  unavailable: number
+}
+
 export interface StatusHistoryHour {
   observedAt: string
   status: StatusHistoryState
+  samples?: StatusHistorySamples
 }
 
 export interface ServiceStatusHistory {
@@ -118,6 +126,8 @@ export interface SystemStatus {
   serving_mode?: 'router' | 'engine' | 'unknown'
   deployment_type: string
   services: ServiceStatus[]
+  /** Checks the deployment does not configure: neither healthy nor unhealthy. */
+  not_configured?: ServiceStatus[]
   version?: string
   router_runtime?: RouterRuntimeStatus
   models?: RouterModelsInfo

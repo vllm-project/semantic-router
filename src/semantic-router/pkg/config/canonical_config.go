@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
@@ -206,6 +207,7 @@ func normalizeCanonicalConfig(canonical *CanonicalConfig, skipExternalAssets boo
 	}
 	cfg.DefaultBackendTLS = cloneProviderDefaultsTLS(canonical.Providers.Defaults.TLS)
 	cfg.ReasoningMinOutputTokens = canonical.Providers.Defaults.ReasoningMinOutputTokens
+	cfg.ReasoningEffortPolicy = canonical.Providers.Defaults.ReasoningEffortPolicy
 	cfg.EffectiveModelRegistry = effective
 	cfg.Evaluation = cloneCanonicalEvaluation(canonical.Evaluation)
 	cfg.Tag = canonical.Tag
@@ -251,7 +253,19 @@ func validateCanonicalContract(canonical *CanonicalConfig) error {
 	if canonical.Providers.Defaults.ReasoningMinOutputTokens < 0 {
 		return fmt.Errorf("providers.defaults.reasoning_min_output_tokens must not be negative")
 	}
+	if err := validateReasoningEffortPolicy("providers.defaults.reasoning_effort_policy", canonical.Providers.Defaults.ReasoningEffortPolicy); err != nil {
+		return err
+	}
 	return validateCanonicalDefaultModel(canonical.Providers, aliases, cards)
+}
+
+func validateReasoningEffortPolicy(path, policy string) error {
+	switch policy {
+	case "", ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever:
+		return nil
+	default:
+		return fmt.Errorf("%s must be %s, %s or %s, got %q", path, ReasoningEffortAlways, ReasoningEffortWhenClientUnset, ReasoningEffortNever, policy)
+	}
 }
 
 // validateCanonicalDelegatedBackends checks every backend_ref whose auth is
@@ -425,6 +439,34 @@ func validateCanonicalProviderModelMetadata(model CanonicalProviderModel) error 
 	if _, err := llmprotocol.ParseUnsupportedCapabilities(model.UnsupportedCapabilities); err != nil {
 		return fmt.Errorf("providers.models[%s].unsupported_capabilities: %w", model.Name, err)
 	}
+	for _, field := range []struct {
+		name, value string
+		values      []string
+	}{
+		{"reasoning_history", model.ReasoningHistory, llmprotocol.ReasoningHistories()},
+		{"system_messages", model.SystemMessages, llmprotocol.SystemMessagesValues()},
+	} {
+		if field.value != "" && !slices.Contains(field.values, field.value) {
+			return fmt.Errorf("providers.models[%s].%s: %q is none of %s", model.Name, field.name, field.value, strings.Join(field.values, ", "))
+		}
+	}
+	for index, effort := range model.ReasoningEfforts {
+		if !slices.Contains(llmprotocol.ReasoningEfforts(), effort) || slices.Contains(model.ReasoningEfforts[:index], effort) {
+			return fmt.Errorf("providers.models[%s].reasoning_efforts: %q is given twice or is none of %s",
+				model.Name, effort, strings.Join(llmprotocol.ReasoningEfforts(), ", "))
+		}
+	}
+	for _, client := range model.SealedReasoning {
+		if !slices.Contains(SealedReasoningClients(), client) {
+			return fmt.Errorf("providers.models[%s].sealed_reasoning: %q is none of %s", model.Name, client, strings.Join(SealedReasoningClients(), ", "))
+		}
+	}
+	if model.MaxTools < 0 {
+		return fmt.Errorf("providers.models[%s].max_tools must not be negative, got %d", model.Name, model.MaxTools)
+	}
+	if err := validateModelPromptCache(model.Name, model.PromptCache); err != nil {
+		return err
+	}
 	if model.Tokenizer != "" {
 		if _, err := tokenizerspec.Parse(model.Tokenizer); err != nil {
 			return fmt.Errorf("providers.models[%s].tokenizer: %w", model.Name, err)
@@ -487,6 +529,15 @@ func validateCanonicalDecisions(path string, decisions []Decision, aliases map[s
 		}
 
 		if err := validateCanonicalDecisionModelRefs(path, decision, aliases, cards); err != nil {
+			return err
+		}
+		if decision.HostedToolExecutors != nil {
+			at := fmt.Sprintf("%s.decisions[%s].hosted_tool_executors", path, decision.Name)
+			if err := validateHostedToolExecutors(at, *decision.HostedToolExecutors, aliases); err != nil {
+				return err
+			}
+		}
+		if err := validateOnRefusal(fmt.Sprintf("%s.decisions[%s]", path, decision.Name), decision.OnRefusal); err != nil {
 			return err
 		}
 		effective, err := effectiveDecisionPlugins(defaults, decision)
@@ -574,6 +625,24 @@ func validateCanonicalModelRefs(path string, refs []ModelRef, aliases map[string
 		}
 	}
 
+	return nil
+}
+
+// validateCanonicalDomainModelScores checks that every domain model_scores
+// entry names a declared provider model or one of its LoRAs, the same set a
+// decision's modelRefs can name. A routing-only fragment declares no
+// providers.models and is skipped, as for modelRefs.
+func validateCanonicalDomainModelScores(path string, signals CanonicalSignals, aliases map[string]CanonicalProviderModel, cards map[string]RoutingModel) error {
+	for _, domain := range signals.Domains {
+		for _, modelScore := range domain.ModelScores {
+			if modelScore.Model == "" {
+				continue
+			}
+			if _, ok := aliases[modelScore.Model]; !ok && len(aliases) > 0 && !aliasLoRAExists(modelScore.Model, aliases, cards) {
+				return fmt.Errorf("%s.signals.domains[%s].model_scores references unknown model %q", path, domain.Name, modelScore.Model)
+			}
+		}
+	}
 	return nil
 }
 
@@ -680,6 +749,7 @@ func copyDecisions(input []Decision) []Decision {
 	copy(output, input)
 	for index := range output {
 		output[index].Algorithm = cloneNativeAlgorithm(input[index].Algorithm)
+		output[index].HostedToolExecutors = cloneStringListPtr(input[index].HostedToolExecutors)
 	}
 	return output
 }

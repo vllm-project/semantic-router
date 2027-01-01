@@ -136,6 +136,9 @@ class SystemOneInput(BaseModel):
     render: Render | None = None
     # Caps, tail-first, each conversation-sized part the rule reads.
     max_state_bytes: int | None = Field(default=None, ge=0)
+    # The session's tasks as protection's session policy remembers them;
+    # needs global.router.learning.protection.session_policy.
+    session_memory: Literal["segment"] | None = None
 
 
 def turnless_input_error(reads, stage: str | None) -> str | None:

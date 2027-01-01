@@ -5,10 +5,11 @@ torchaudio>=2.10.0
 transformers>=4.56.0
 accelerate>=0.34.0
 sentence-transformers>=5.1.0
-datasets==2.21.0
+datasets>=5.0.1
+fsspec>=2026.6.0
 huggingface-hub>=0.25.0
 safetensors
-pillow>=10.0.0
+pillow>=13.0.0
 librosa>=0.10.0
 soundfile
 sentencepiece>=0.2.0

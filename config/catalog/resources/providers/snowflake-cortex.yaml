@@ -27,9 +27,9 @@ auth:
   header: Authorization
   prefix: Bearer
 presentation:
-  logo: monogram
+  logo: package:snowflake
   monogram: SF
-  monochrome: true
+  monochrome: false
 conformance:
   status: fixture_verified
   verified_at: 2026-09-20

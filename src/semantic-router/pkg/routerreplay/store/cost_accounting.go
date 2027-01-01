@@ -93,6 +93,9 @@ type CostAccounting struct {
 	// such as by the client: its input in full, its output only as far as the
 	// stream had counted it. ActualCost prices that much.
 	PartialUsage bool `json:"partial_usage,omitempty"`
+	// ReasoningTokens are the completion tokens the provider's usage says
+	// went to reasoning; absent when it reports none.
+	ReasoningTokens *int `json:"reasoning_tokens,omitempty"`
 	// BaselineSource is how the baseline was chosen. BaselineUnavailable says
 	// why a priced record has no baseline.
 	BaselineSource      string `json:"baseline_source,omitempty"`
@@ -145,6 +148,7 @@ type BudgetAccounting struct {
 // RouterCallCost describes model calls the Router made itself. Cost sums
 // the priced calls in Currency; the others are UnpricedCalls, by reason.
 type RouterCallCost struct {
+	Deployment       string         `json:"deployment,omitempty"`
 	Model            string         `json:"model,omitempty"`
 	Kind             string         `json:"kind"`
 	Calls            int            `json:"calls"`
@@ -161,6 +165,7 @@ func cloneCostAccounting(value *CostAccounting) *CostAccounting {
 		return nil
 	}
 	result := *value
+	result.ReasoningTokens = cloneIntPtr(value.ReasoningTokens)
 	if value.RouterCalls != nil {
 		result.RouterCalls = make([]RouterCallCost, len(value.RouterCalls))
 		for i, call := range value.RouterCalls {

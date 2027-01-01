@@ -107,13 +107,13 @@ dashboard-test-frontend: dashboard-frontend-deps ## Run dashboard frontend unit 
 		npm run test:unit -- --reporter=default --reporter=junit --reporter=../../tools/ci/vitest_evidence_reporter.mjs --outputFile.junit="$(DASHBOARD_TEST_REPORT_DIR)/frontend.xml"
 	@echo "dashboard/frontend unit tests passed"
 
-dashboard-test-e2e-evaluation: dashboard-frontend-deps ## Run sr-bench browser acceptance in Chromium
+dashboard-test-e2e-evaluation: dashboard-frontend-deps ## Run sr-bench and shell navigation browser acceptance in Chromium
 	@$(LOG_TARGET)
 	@mkdir -p "$(DASHBOARD_TEST_REPORT_DIR)"
 	cd $(DASHBOARD_FRONTEND_DIR) && \
 		npx playwright install --with-deps chromium && \
 		PLAYWRIGHT_JUNIT_OUTPUT_FILE="$(DASHBOARD_TEST_REPORT_DIR)/browser.xml" npm run test:e2e:evaluation -- --reporter=html,junit
-	@echo "dashboard/frontend sr-bench browser acceptance passed"
+	@echo "dashboard/frontend sr-bench and shell navigation browser acceptance passed"
 
 dashboard-go-mod-tidy: ## Check go mod tidy for dashboard backend
 	@$(LOG_TARGET)

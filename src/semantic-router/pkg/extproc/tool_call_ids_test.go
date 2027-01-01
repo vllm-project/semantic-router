@@ -300,10 +300,58 @@ func TestAShortToolCallIDIsRestoredOnlyForItsModel(t *testing.T) {
 		"another session never receives this session's ids")
 }
 
+// longToolLoop is a history of calls tool calls under the ids id gives.
+func longToolLoop(calls int, id func(int) string) llmprotocol.Request {
+	messages := []llmprotocol.Message{{Role: llmprotocol.RoleUser, Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: "Go through the files."}}}}
+	for index := range calls {
+		messages = append(messages,
+			llmprotocol.Message{Role: llmprotocol.RoleAssistant, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentToolCall, ToolCall: &llmprotocol.ToolCall{ID: id(index), Name: "read"},
+			}}},
+			llmprotocol.Message{Role: llmprotocol.RoleTool, Content: []llmprotocol.Content{{
+				Kind: llmprotocol.ContentToolResult, ToolResult: &llmprotocol.ToolResult{CallID: id(index)},
+			}}})
+	}
+	return llmprotocol.Request{Messages: messages}
+}
+
+// Every request projects its whole history once for each candidate, so a long
+// tool loop must not cost a read of the shared store for each of its calls:
+// none for the ids providers give their own calls, and one, the first time,
+// for an id in the form of the Router's that no Router issued, as the codec
+// derives for a Messages client.
+func TestALongToolLoopDoesNotAskTheStoreForEveryCall(t *testing.T) {
+	server := publishSharedMemoStore(t)
+	resetToolCallIDsForTesting()
+	t.Cleanup(resetToolCallIDsForTesting)
+	router, ctx := &OpenAIRouter{}, toolCallIDContext(t, llmprotocol.AnthropicMessagesV1)
+	routerToolCallIDs.get(sessionMemoKey{scope: "warm-up"}, time.Minute, time.Now()) // the client's first use greets the server
+	const calls = 300
+	project := func(request llmprotocol.Request) int {
+		before := server.CommandCount()
+		projected := router.projectToolCallIDs(ctx, request, "claude")
+		require.Equal(t, request, projected, "every id goes as the client sent it")
+		return server.CommandCount() - before
+	}
+
+	for name, id := range map[string]func(int) string{
+		"anthropic": func(index int) string { return fmt.Sprintf("toolu_01VqTnR8sK3mZxWb4cYh%04d", index) },
+		"openai":    func(index int) string { return fmt.Sprintf("call_9fA2kLmQ7rXw3ZtB5nHv%04d", index) },
+	} {
+		require.Zero(t, project(longToolLoop(calls, id)), name)
+	}
+
+	derived := longToolLoop(calls, func(index int) string {
+		return shortToolCallID(fmt.Sprintf("call_of_another_backend_%d", index), llmprotocol.AnthropicMessagesV1)
+	})
+	require.LessOrEqual(t, project(derived), calls+2, "the first time each call is asked for once")
+	require.LessOrEqual(t, project(derived), 2, "then only the newest reply's")
+}
+
 // A session keeps its ids while it is in use, protection's idle timeout after
 // each use, and the store keeps the most recently used ids within its bound.
 func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
-	store := newSessionMemo(2, sessionMemoBytes)
+	store := newSessionMemo("test", 2, sessionMemoBytes)
 	start := time.Unix(1_700_000_000, 0)
 	ttl := 30 * time.Minute
 	first := sessionMemoKey{scope: "s", id: "call_a"}
@@ -330,7 +378,7 @@ func TestToolCallIDStoreKeepsIDsWhileTheSessionIsInUse(t *testing.T) {
 func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
 	signed := func(fill byte) string { return strings.Repeat(string(fill), 4000) }
 	entrySize := len("s") + len("call_a") + 4000 + len("gemini")
-	store := newSessionMemo(16, 2*entrySize)
+	store := newSessionMemo("test", 16, 2*entrySize)
 	now, ttl := time.Unix(1_700_000_000, 0), 30*time.Minute
 	key := func(id string) sessionMemoKey { return sessionMemoKey{scope: "s", id: id} }
 	store.put(key("call_a"), signed('a'), "gemini", ttl, now)
@@ -348,15 +396,13 @@ func TestToolCallIDStoreKeepsWithinItsBytes(t *testing.T) {
 	require.Equal(t, 2*entrySize, store.bytes)
 }
 
-func TestToolCallIDsLiveAsLongAsProtectionIdleTimeout(t *testing.T) {
+func TestWhatALoopNeedsOutlivesTheIdleTimeout(t *testing.T) {
 	router := &OpenAIRouter{Config: routerLearningProtectionOnlyTestConfig("conversation")}
-	idle := 1800
-	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &idle
-	require.Equal(t, 30*time.Minute, router.sessionMemoTTL())
-	never := 0
-	router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &never
-	require.Equal(t, sessionMemoTTLWithoutIdleTimeout, router.sessionMemoTTL())
-	require.Equal(t, 300*time.Second, (&OpenAIRouter{}).sessionMemoTTL())
+	for idle, want := range map[int]time.Duration{0: 24 * time.Hour, 1800: 24 * time.Hour, 172800: 48 * time.Hour} {
+		router.Config.RouterLearning.Protection.Tuning.IdleTimeoutSeconds = &idle
+		require.Equal(t, want, router.sessionMemoTTL(), "idle_timeout_seconds: %d", idle)
+	}
+	require.Equal(t, 24*time.Hour, (&OpenAIRouter{}).sessionMemoTTL())
 }
 
 // A reply whose ids clients keep as they are is not re-encoded: a client of

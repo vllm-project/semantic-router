@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import yaml
@@ -20,8 +21,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
 import run_component_batch as runner  # noqa: E402
 from check_ci_gate import evaluate_gate  # noqa: E402
-from ci_plan import github_outputs, make_plan  # noqa: E402
+from ci_plan import digest, github_outputs, make_plan  # noqa: E402
 from execution_batches import component_batches, validate_component_batch  # noqa: E402
+from validate_workflows import load_workflows  # noqa: E402
 
 SHA = "a" * 40
 
@@ -137,6 +139,51 @@ class ComponentBatchTests(unittest.TestCase):
             self.assertEqual(len(receipts), 2)
             self.assertTrue(all(len(row["evidence"]["cases"]) == 1 for row in receipts))
 
+    def test_evalscope_make_target_preserves_component_observers(self) -> None:
+        batch: dict[str, Any] = make_plan(
+            [], source_sha=SHA, requested=("bench-tools",)
+        )["component_batches"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            (root / "tools/ci").symlink_to(ROOT / "tools/ci", target_is_directory=True)
+            test = root / "bench/router_flow/real_eval/test_evalscope_gpqa_contracts.py"
+            test.parent.mkdir(parents=True)
+            test.write_text(
+                "import sys\n"
+                "import python_test_evidence\n"
+                "def test_observers_are_loaded() -> None:\n"
+                "    assert 'sitecustomize' in sys.modules\n"
+                "    assert python_test_evidence._UNITTEST_STATE['installed']\n"
+            )
+            command = [
+                "make",
+                "--no-print-directory",
+                "-f",
+                str(ROOT / "tools/make/tooling.mk"),
+                "-o",
+                "router-flow-evalscope-deps",
+                "test-router-flow-evalscope",
+                f"AGENT_PYTHON={sys.executable}",
+                f"ROUTER_FLOW_EVALSCOPE_PYTHON={sys.executable}",
+            ]
+            output = root / "component"
+            captured = io.StringIO()
+            with (
+                patch.object(runner, "ROOT", root),
+                patch.object(runner.subprocess, "check_output", return_value=SHA),
+                patch.object(runner, "actual_platform", return_value="linux/amd64"),
+                patch.object(runner, "commands", return_value=[command]),
+                contextlib.redirect_stdout(captured),
+            ):
+                passed: bool = runner.run_batch(batch=batch, output=output)
+            self.assertTrue(passed, captured.getvalue())
+            receipt: dict[str, Any] = json.loads(
+                (output / "results/bench-tools.json").read_text()
+            )
+            self.assertEqual(len(receipt["evidence"]["cases"]), 1)
+            self.assertEqual(receipt["evidence"]["cases"][0]["status"], "passed")
+
     def test_failed_command_does_not_hide_successful_sibling_or_write_receipt(self):
         passed, plan, receipts, raw, calls = self.run_contracts(
             ("onnx-artifacts", "training"), failure="onnx-artifact-test"
@@ -177,10 +224,16 @@ class ComponentBatchTests(unittest.TestCase):
 
     def test_maintained_entrypoints_all_run_and_each_failure_propagates(self):
         stages = {
+            "model-runtime": [
+                "model-runtime-install",
+                "model-runtime-test",
+                "model-runtime-fresh-check",
+            ],
             "learning-tools": ["test-learning-tools", "test-calibration"],
             "bench-tools": ["test-bench-tools"],
             "soak-tools": ["soak-test", "proxy-tests"],
             "mock-provider": ["test-provider-mocker"],
+            "client-matrix": ["test-client-matrix"],
             "e2e-unit": ["test-e2e-unit"],
             "training": ["torch", "training-deps", "test-training-contracts"],
         }
@@ -202,6 +255,70 @@ class ComponentBatchTests(unittest.TestCase):
                     self.assertEqual(
                         [self.stage(command) for command, _ in calls],
                         expected[: index + 1],
+                    )
+
+    def test_model_reuse_still_requires_a_successful_fresh_install(self):
+        identity = ("model-runtime",)
+        fresh = "model-runtime-fresh-check"
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ,
+            GITHUB_ACTIONS="true",
+            CI_RUNNER_ENVIRONMENT="github-hosted",
+            RUNNER_TEMP=temp,
+        ):
+            _, plan, original, _, calls = self.run_contracts(identity)
+            full = ["model-runtime-install", "model-runtime-test", fresh]
+            self.assertEqual([self.stage(cmd) for cmd, _ in calls], full)
+            path = Path(temp) / "model-runtime-reuse/evidence.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(original[0]["evidence"]))
+            os.environ["CI_MODEL_RUNTIME_RECEIPT_SHA256"] = digest(original[0])
+            passed, _, receipts, raw, calls = self.run_contracts(identity)
+            self.assertTrue(passed)
+            self.assertEqual([self.stage(cmd) for cmd, _ in calls], [fresh])
+            self.assertEqual(receipts, original)
+            self.assertEqual(
+                json.loads(raw["model-runtime/evidence.json"]), original[0]["evidence"]
+            )
+            self.assertNotIn("model-runtime/python-events.jsonl", raw)
+            self.assertTrue(evaluate_gate(plan, receipts, require_actions=True).passed)
+            passed, _, receipts, _, calls = self.run_contracts(identity, failure=fresh)
+            self.assertFalse(passed)
+            self.assertEqual([self.stage(cmd) for cmd, _ in calls], [fresh])
+            self.assertEqual(receipts, [])
+            self.assertFalse(evaluate_gate(plan, receipts, require_actions=True).passed)
+
+    def test_missing_or_changed_model_input_runs_the_whole_contract(self):
+        identity = ("model-runtime",)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ,
+            GITHUB_ACTIONS="true",
+            CI_RUNNER_ENVIRONMENT="github-hosted",
+            RUNNER_TEMP=temp,
+        ):
+            _, _, (original,), _, _ = self.run_contracts(identity)
+            path = Path(temp) / "model-runtime-reuse/evidence.json"
+            path.parent.mkdir()
+            os.environ["CI_MODEL_RUNTIME_RECEIPT_SHA256"] = digest(original)
+            for value in (
+                None,
+                "invalid",
+                "{}",
+                json.dumps({**original["evidence"], "extra": True}),
+            ):
+                with self.subTest(value=value):
+                    if value is not None:
+                        path.write_text(value)
+                    passed, _, receipts, _, calls = self.run_contracts(identity)
+                    self.assertTrue(passed)
+                    self.assertEqual(receipts, [original])
+                    self.assertEqual(
+                        [self.stage(cmd) for cmd, _ in calls],
+                        [
+                            "model-runtime-install",
+                            "model-runtime-test",
+                            "model-runtime-fresh-check",
+                        ],
                     )
 
     def test_go_and_soak_reports_are_isolated_without_python_observer(self):
@@ -236,6 +353,44 @@ class ComponentBatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.commands("arbitrary-target", Path("output"))
 
+    def test_model_input_is_optional_and_separate_from_gate_receipts(self):
+        errors = []
+        workflows = load_workflows(errors)
+        self.assertEqual(errors, [])
+        planner = workflows["ci-changes.yml"].jobs["plan"]
+        worker = workflows["test-tools.yml"].jobs["tests"]
+        key = "model_runtime_receipt_sha256"
+        self.assertIn(f"steps.plan.outputs.{key}", planner["outputs"][key])
+        self.assertIn(
+            f"needs.plan.outputs.{key}", workflows["ci.yml"].jobs["tools"]["with"][key]
+        )
+        upload = next(
+            step for step in planner["steps"] if step.get("id") == "model_runtime"
+        )
+        download = next(
+            step for step in worker["steps"] if step.get("id") == "model_runtime"
+        )
+        for step in (upload, download):
+            self.assertTrue(step["continue-on-error"])
+        self.assertIn(key, upload["if"])
+        self.assertIn("model-runtime", download["if"])
+        self.assertIn(key, download["if"])
+        self.assertEqual(upload["with"]["name"], download["with"]["name"])
+        self.assertIn("github.run_attempt", upload["with"]["name"])
+        self.assertFalse(upload["with"]["name"].startswith("ci-result-"))
+        self.assertTrue(
+            upload["with"]["path"].endswith("/reused/model-runtime/evidence.json")
+        )
+        self.assertTrue(download["with"]["path"].endswith("/model-runtime-reuse"))
+        execute = next(
+            step
+            for step in worker["steps"]
+            if "run_component_batch.py" in step.get("run", "")
+        )
+        binding = execute["env"]["CI_MODEL_RUNTIME_RECEIPT_SHA256"]
+        self.assertIn("steps.model_runtime.outcome == 'success'", binding)
+        self.assertIn(f"inputs.{key}", binding)
+
     def test_workflow_preserves_result_uploads_and_gate_dependencies(
         self,
     ):
@@ -243,7 +398,9 @@ class ComponentBatchTests(unittest.TestCase):
         job = data["jobs"]["tests"]
         self.assertEqual(job["name"], "Execute Contracts")
         go = next(
-            step for step in job["steps"] if step.get("uses") == "actions/setup-go@v5"
+            step
+            for step in job["steps"]
+            if step.get("uses") == "./.github/actions/setup-go-ci"
         )
         self.assertEqual(go["if"], "fromJSON(inputs.batch).go")
         uploads = [
@@ -311,7 +468,10 @@ class ComponentBatchTests(unittest.TestCase):
                 (raw / "proxy.xml").write_text(
                     '<testsuite><testcase classname="proxy" name="test_fault"/></testsuite>'
                 )
-            elif "CI_PYTHON_TEST_EVENTS" in env:
+            elif "CI_PYTHON_TEST_EVENTS" in env and stage not in {
+                "model-runtime-install",
+                "model-runtime-fresh-check",
+            }:
                 events = [{"kind": "expected", "id": stage}]
                 if outcome != "missing":
                     events.append(
@@ -354,7 +514,7 @@ class ComponentBatchTests(unittest.TestCase):
                 for path in sorted((output / "results").glob("*.json"))
             ]
             raw = {
-                str(path.relative_to(output / "raw")): path.read_text()
+                path.relative_to(output / "raw").as_posix(): path.read_text()
                 for output in outputs
                 for path in (output / "raw").rglob("*")
                 if path.is_file()

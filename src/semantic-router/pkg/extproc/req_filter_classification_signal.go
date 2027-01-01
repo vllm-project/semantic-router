@@ -26,6 +26,10 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
+	// toolTurnSignals, when set, are the only signals evaluated: the recipe's
+	// tool-result guards and the request-stage conditions of the decision's
+	// response_guard, on a tool turn that holds its decision.
+	toolTurnSignals map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation
@@ -62,18 +66,20 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastMessageToolResult:     history.lastMessageToolResult,
 			LastMessageFlowToolResult: history.lastMessageFlowToolResult,
 			LastAssistantToolCall:     history.lastAssistantToolCall,
+			LastAssistantToolNames:    history.lastAssistantToolNames,
+			LastAssistantToolArgs:     history.lastAssistantToolArgs,
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
 			InvalidToolCalls:          history.invalidToolCalls,
+			TurnImages:                history.turnImages,
+			TurnOutcome:               history.turnOutcome,
 		},
 		requestFacts: classification.RequestFacts{
 			JailbreakInput:         history.jailbreakInput,
 			RoutingInput:           history.routingInput,
 			Metadata:               cloneRoutingMetadata(history.metadata),
 			ContextTokenFloor:      history.contextTokenFloor,
-			ContextTextBytes:       history.contextTextBytes,
 			ContextEquivalentBytes: history.contextEquivalentBytes,
-			ContextHasNonText:      history.contextHasNonText,
 			ContextReserveTokens:   history.contextReserveTokens,
 			InputModality:          history.inputModality,
 			Turns:                  append([]classification.ConversationTurn(nil), history.turns...),
@@ -161,8 +167,10 @@ func (r *OpenAIRouter) applySignalResultsToContext(ctx *RequestContext, signals 
 	ctx.VSRSignalValues = cloneReplayFloat64Map(signals.SignalValues)
 	ctx.VSRSignalErrors = cloneReplayStringMap(signals.SignalErrors)
 	ctx.VSRSignalDeployments = cloneReplayStringMap(signals.SignalDeployments)
+	ctx.VSRSignalErrorDeployments = cloneReplayStringMap(signals.SignalErrorDeployments)
 	ctx.VSRSignalErrorMatches = cloneReplayBoolMap(signals.SignalErrorMatches)
 	ctx.VSRScanCoverage = cloneReplayStringMap(signals.ScanCoverage)
+	ctx.VSRSkippedQuestions = cloneReplayStringMap(signals.SkippedQuestions)
 	ctx.VSRProjectionTrace = cloneProjectionTraceForReplay(signals.ProjectionTrace)
 	ctx.RoutedSignals = signals.Matches()
 

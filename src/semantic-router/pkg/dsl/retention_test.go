@@ -181,7 +181,7 @@ func TestRetentionRules(t *testing.T) {
 		{name: "ttl as a string", block: `RETENTION { ttl_turns: "2" }`, wantLevel: DiagError, wantSub: `field "ttl_turns" must be int, got string`},
 		{name: "empty", block: "RETENTION {}", wantLevel: DiagWarning, wantSub: "empty block has no effect", compiles: true},
 		{name: "zero ttl without drop", block: "RETENTION { ttl_turns: 0 }", wantLevel: DiagWarning, wantSub: "likely a no-op", compiles: true},
-		{name: "unknown move", block: "RETENTION { move: sideways }", wantLevel: DiagError, wantSub: `move must be up, down or keep, got "sideways"`},
+		{name: "unknown move", block: "RETENTION { move: sideways }", wantLevel: DiagError, wantSub: `move must be up, down, keep or next_model, got "sideways"`},
 		{name: "move with keep_current_model", block: "RETENTION { move: keep, keep_current_model: true }", wantLevel: DiagError, wantSub: "Use move: keep"},
 	}
 	for _, tc := range cases {

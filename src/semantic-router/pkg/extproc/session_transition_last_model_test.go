@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
@@ -14,11 +16,13 @@ func TestNeutralSessionRestoresPreviousModel(t *testing.T) {
 	t.Cleanup(sessiontelemetry.ResetLastModelForTesting)
 	messages := []llmprotocol.Message{neutralTextMessage(llmprotocol.RoleUser, "remember me")}
 	sessionID := deriveSessionIDFromSemanticMessages(messages, "user-prev")
-	sessiontelemetry.RecordLastModel(sessionID, "model-a")
+	// An authenticated user's session is keyed under the user's namespace.
+	sessiontelemetry.RecordLastModel(sessiontelemetry.RoutingSessionKey("", sessionID, "principal", cache.UserScopeNamespace("user-prev")), "model-a")
 	ctx := &RequestContext{
 		Headers:         map[string]string{"x-authz-user-id": "user-prev"},
 		SemanticRequest: &llmprotocol.Request{Generation: 1, Messages: messages},
 	}
+	ctx.Routing.SelectRecipe(&config.RoutingRecipe{Name: config.DefaultRecipeName})
 	populateSessionTransitionFields(ctx)
 	if ctx.SessionID != sessionID || ctx.PreviousModel != "model-a" {
 		t.Fatalf("session=%q previous=%q", ctx.SessionID, ctx.PreviousModel)
@@ -47,6 +51,7 @@ func TestNeutralSessionModelContinuityAcrossTurns(t *testing.T) {
 			neutralTextMessage(llmprotocol.RoleUser, "follow up"),
 		}},
 	}
+	turn2.Routing.SelectRecipe(&config.RoutingRecipe{Name: config.DefaultRecipeName})
 	populateSessionTransitionFields(turn2)
 	if turn2.SessionID != turn1.SessionID || turn2.PreviousModel != "model-a" {
 		t.Fatalf("turn2 session=%q previous=%q", turn2.SessionID, turn2.PreviousModel)
@@ -61,7 +66,7 @@ func TestRecordSessionTurnUsesAuthoritativeCacheBreakdown(t *testing.T) {
 		promptTokens: 1000, cachedPromptTokens: 400, cachedPromptTokensReported: true,
 		completionTokens: 100,
 	}, sessiontelemetry.TurnPricing{
-		Currency: "USD", PromptPer1M: 10, CachedInputPer1M: 1, CompletionPer1M: 20,
+		Currency: "USD", PromptPer1M: 10, CachedInputPer1M: extprocFloat64Ptr(1), CompletionPer1M: 20,
 	})
 	snapshot, ok := sessiontelemetry.GetRouterSessionSnapshot("pinned", time.Now())
 	if !ok || snapshot.CumulativePromptTokens != 1000 || snapshot.CumulativeCachedTokens != 400 ||

@@ -1,0 +1,123 @@
+# How DeepSeek Harness (dsh) connects to a Router: a vllm-sr provider in a profile's cordis.patch.yml, on Chat
+# Completions. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: deepseek-harness
+router_id: deepseek_harness
+title: DeepSeek Harness
+vendor: DeepSeek
+homepage: https://github.com/deepseek-ai/deepseek-harness
+protocol: chat
+identity: >-
+  Known by its User-Agent, deepseek-harness/<version>. It sends no session
+  header on Chat Completions; the provider connect writes has it send its
+  session as prompt_cache_key, which session protection keys on. A subagent
+  runs in a session of its own that opens with its parent's message.
+connect:
+  command: vllm-sr connect deepseek-harness --check
+  undo: vllm-sr connect deepseek-harness --undo
+  launch: vllm-sr connect deepseek-harness --launch
+  then: dsh web
+docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+verified_with: [DeepSeek Harness 0.3.0-rc.4]
+# What DeepSeek Harness needs from the Router: connect's configuration check
+# reads it, and the recipes' composer satisfies it.
+router:
+  identity:
+    # the Router reads the session from prompt_cache_key, and knows a subagent
+    # by the parent's message its conversation opens with
+    session: builtin
+    agent: builtin
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: a vllm-sr provider in a profile's cordis.patch.yml, merged into the entry dsh replaces whole, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[deepseek-harness]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    self-check:
+      status: done
+      note: the probes; --check runs dsh --profile headless --json in a dsh home of its own; --launch through a --patch file, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[deepseek-harness]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    limits:
+      status: done
+      note: maxTokens (dsh asks 128,000 otherwise) and contextWindow on the model; the entrypoint is agent-default-model, and every call named it; its tools run in dsh.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_dsh_provider_carries_the_limits_and_its_session_as_the_cache_key
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#deepseek-harness
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    identity:
+      status: done
+      note: "Its User-Agent, deepseek-harness/<version>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    session:
+      status: done
+      note: "prompt_cache_key, with the provider compat connect writes."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    subagents:
+      status: done
+      note: "A session of its own that opens with its parent's message."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    housekeeping:
+      status: done
+      note: "Its title instructions and its checkpoint request."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    harness-turns:
+      status: done
+      note: "Agent and session messages, subagent settlements, its reminders and notices."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    compaction:
+      status: done
+      note: "Its checkpoint, then the instruction in flight sent again."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/deepseek_harness-0.3.0-rc.4
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[deepseek-harness]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for DeepSeek Harness with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [DeepSeek Harness 0.3.0-rc.4]
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [DeepSeek Harness 0.3.0-rc.4]

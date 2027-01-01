@@ -1,3 +1,8 @@
+---
+title: Jailbreak Signal
+description: jailbreak detects prompt-injection and jailbreak attempts, in the request before routing or in the model's answer.
+---
+
 # Jailbreak Signal
 
 ## Overview
@@ -106,8 +111,18 @@ are not read. With `input.history`, the rule also reads the earlier user text;
 the history keeps the earlier tool results of a multi-step cycle, but this
 input reads only the user text in it, not those results. System and developer
 instructions and assistant replies are not read as attack evidence. It also
-reads what `global.router.routing_input` removes from the routing text, so a
+reads what the agent's harness wrote itself and what
+`global.router.routing_input` removes, which
+[the routing text leaves out](../overview#choose-the-user-text-signals-read), so a
 fake memory block or runtime-context turn cannot hide an attack.
+
+On a recipe with
+[`hold_decision_on_tool_turns`](../../learning/protection.md#hold-the-decision-on-tool-turns),
+a rule with `input.tool_results` that decisions read only by whether it
+matches does not end the hold: it runs on each held tool turn, on that step's
+results, and a turn it flags is evaluated in full, as any request is. A rule
+a condition reads by `predicate` or `label`, or a projection reads, routes by
+the tool results, and the recipe evaluates every tool turn.
 
 The question reads its whole input. An input longer than one of the
 deployment's `scan_window`s, a long pasted document or a long tool output, is

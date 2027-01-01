@@ -261,8 +261,23 @@ type memoryUpdateValkeyClient struct {
 	writtenEmbeddings [][]float32
 }
 
-func (c *memoryUpdateValkeyClient) CustomCommand(context.Context, []string) (any, error) {
-	return nil, nil
+func (c *memoryUpdateValkeyClient) CustomCommand(ctx context.Context, args []string) (any, error) {
+	if len(args) < 7 || args[1] != valkeyAtomicUpdateScript {
+		return nil, errors.New("unexpected Valkey command")
+	}
+	key := args[3]
+	if c.hashes[key]["id"] == "" {
+		return "missing", nil
+	}
+	fields := make(map[string]string, (len(args)-7)/2+1)
+	fields[valkeyUpdateRevisionField] = args[6]
+	for i := 7; i < len(args); i += 2 {
+		fields[args[i]] = args[i+1]
+	}
+	if _, err := c.HSet(ctx, key, fields); err != nil {
+		return nil, err
+	}
+	return "updated", nil
 }
 
 func (c *memoryUpdateValkeyClient) HGetAll(_ context.Context, key string) (map[string]string, error) {
@@ -365,7 +380,7 @@ func TestValkeyStore_UpdateEmbedding(t *testing.T) {
 				assert.Equal(t, "mem:mem-update", client.lastHSetKey)
 				writtenEmbedding := valkeyBytesToFloat32([]byte(client.lastHSet["embedding"]))
 				assert.Equal(t, testCase.expectedEmbedding, writtenEmbedding, "assert the vector sent to Valkey")
-				assert.Equal(t, strconv.FormatInt(createdAt.UnixMilli(), 10), client.lastHSet["created_at"], "Update must preserve CreatedAt")
+				assert.Equal(t, strconv.FormatInt(createdAt.UnixMilli(), 10), client.hashes["mem:mem-update"]["created_at"], "Update must preserve CreatedAt")
 				assert.Equal(t, testCase.content, client.lastHSet["content"])
 				updatedAt, parseErr := strconv.ParseInt(client.lastHSet["updated_at"], 10, 64)
 				require.NoError(t, parseErr)

@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -686,6 +687,289 @@ func TestUpdateStatusClearsStaleProgressingOnDeploymentNotFound(t *testing.T) {
 	})
 }
 
+func TestUpdateStatusAvailableFollowsMinimumReadyReplicas(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+	key := types.NamespacedName{Name: "test", Namespace: "default"}
+
+	type step struct {
+		replicas, ready int32
+		status          metav1.ConditionStatus
+		reason          string
+		// rollout marks a step where every existing Pod is ready but fewer
+		// than spec.replicas exist, so the rollout check reports Progressing.
+		rollout bool
+	}
+	rollingUpdate := func(maxUnavailable intstr.IntOrString) appsv1.DeploymentStrategy {
+		return appsv1.DeploymentStrategy{
+			Type:          appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &maxUnavailable},
+		}
+	}
+	rollingUpdateWithSurge := func(maxUnavailable, maxSurge intstr.IntOrString) appsv1.DeploymentStrategy {
+		return appsv1.DeploymentStrategy{
+			Type: appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{
+				MaxUnavailable: &maxUnavailable,
+				MaxSurge:       &maxSurge,
+			},
+		}
+	}
+	tests := []struct {
+		name     string
+		desired  int32
+		strategy appsv1.DeploymentStrategy
+		steps    []step
+	}{
+		{
+			// Default strategy, 3 replicas: maxUnavailable 25% rounds down to 0.
+			name:    "capacity_drop_clears_all_replicas_ready",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// Every remaining Pod is ready, but only one of the three desired
+			// still exists. status.replicas equals readyReplicas here, so this
+			// must not take the "all Pods ready" shortcut.
+			name:    "lost_pods_all_remaining_ready",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 1, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// The same loss stays Available while it is within maxUnavailable:
+			// 25% of 4 allows one Pod to be gone.
+			name:    "lost_pods_within_max_unavailable_keeps_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable", rollout: true},
+				{replicas: 2, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable", rollout: true},
+			},
+		},
+		{
+			// maxSurge adds a fourth pod while the desired three stay ready.
+			name:    "surge_rollout_keeps_available",
+			desired: 3,
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+			},
+		},
+		{
+			// Default 25% of 4 allows one unavailable replica during a rollout.
+			name:    "rollout_within_max_unavailable_keeps_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 5, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+				{replicas: 5, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			name:     "explicit_max_unavailable_zero",
+			desired:  4,
+			strategy: rollingUpdate(intstr.FromInt32(0)),
+			steps: []step{
+				{replicas: 4, ready: 4, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 4, ready: 3, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			// maxSurge 0 and maxUnavailable 25%: 25% of 3 rounds down to 0,
+			// so ResolveFenceposts sets maxUnavailable to 1 and 2/3 stays Available.
+			name:     "max_surge_zero_applies_fencepost",
+			desired:  3,
+			strategy: rollingUpdateWithSurge(intstr.FromString("25%"), intstr.FromInt32(0)),
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 2, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+				{replicas: 3, ready: 1, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			name:     "recreate_has_no_unavailable_budget",
+			desired:  3,
+			strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+			steps: []step{
+				{replicas: 3, ready: 3, status: metav1.ConditionTrue, reason: "AllReplicasReady"},
+				{replicas: 3, ready: 2, status: metav1.ConditionFalse, reason: "MinimumReplicasUnavailable"},
+			},
+		},
+		{
+			// A stale "No replicas are ready" must not outlive recovery to the floor.
+			name:    "zero_to_minimum_sets_available",
+			desired: 4,
+			steps: []step{
+				{replicas: 4, ready: 0, status: metav1.ConditionFalse, reason: "Pending"},
+				{replicas: 4, ready: 3, status: metav1.ConditionTrue, reason: "MinimumReplicasAvailable"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			desired := tt.desired
+			sr := &vllmv1alpha1.SemanticRouter{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"}}
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: &desired, Strategy: tt.strategy},
+			}
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr, deployment).WithStatusSubresource(sr, deployment).Build()
+			r := &SemanticRouterReconciler{Client: cl, Scheme: s}
+
+			for i, st := range tt.steps {
+				current := &appsv1.Deployment{}
+				if err := cl.Get(context.Background(), key, current); err != nil {
+					t.Fatalf("step %d: get Deployment: %v", i, err)
+				}
+				patched := current.DeepCopy()
+				patched.Status.Replicas = st.replicas
+				patched.Status.ReadyReplicas = st.ready
+				// Report a settled rollout, so that Progressing below comes
+				// from the replica counts and not from missing fixture fields.
+				patched.Status.UpdatedReplicas = st.replicas
+				patched.Status.AvailableReplicas = st.ready
+				if err := cl.Status().Patch(context.Background(), patched, client.MergeFrom(current)); err != nil {
+					t.Fatalf("step %d: patch Deployment status: %v", i, err)
+				}
+
+				got := &vllmv1alpha1.SemanticRouter{}
+				if err := cl.Get(context.Background(), key, got); err != nil {
+					t.Fatalf("step %d: get SemanticRouter: %v", i, err)
+				}
+				if err := r.updateStatus(context.Background(), got, got.DeepCopy()); err != nil {
+					t.Fatalf("step %d: updateStatus: %v", i, err)
+				}
+				if err := cl.Get(context.Background(), key, got); err != nil {
+					t.Fatalf("step %d: get SemanticRouter: %v", i, err)
+				}
+
+				available := meta.FindStatusCondition(got.Status.Conditions, typeAvailableSemanticRouter)
+				if available == nil || available.Status != st.status || available.Reason != st.reason {
+					t.Fatalf("step %d (%d/%d ready, desired %d): Available=%+v, want %s/%s",
+						i, st.ready, st.replicas, desired, available, st.status, st.reason)
+				}
+				if st.ready < desired && available.Message == "All replicas are ready" {
+					t.Errorf("step %d: Available still claims all replicas ready at %d/%d", i, st.ready, desired)
+				}
+				if got.Status.ReadyReplicas != st.ready || got.Status.Replicas != st.replicas {
+					t.Errorf("step %d: status replicas=%d ready=%d, want %d/%d",
+						i, got.Status.Replicas, got.Status.ReadyReplicas, st.replicas, st.ready)
+				}
+				// Partial readiness keeps reporting Progressing with the pod count,
+				// and so does a Deployment that has fewer Pods than it asks for.
+				progressing := meta.FindStatusCondition(got.Status.Conditions, typeProgressingSemanticRouter)
+				if st.rollout {
+					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
+						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
+					}
+				} else if st.ready > 0 && st.ready < st.replicas {
+					if got.Status.Phase != "Progressing" || progressing == nil || progressing.Status != metav1.ConditionTrue {
+						t.Errorf("step %d: phase=%q Progressing=%+v, want Progressing=True", i, got.Status.Phase, progressing)
+					}
+				} else if progressing != nil {
+					t.Errorf("step %d: unexpected Progressing condition %+v", i, progressing)
+				}
+			}
+		})
+	}
+}
+
+func TestDeploymentMaxUnavailableFenceposts(t *testing.T) {
+	desired := int32(3)
+	desiredFour := int32(4)
+	maxSurgeZero := intstr.FromInt32(0)
+	maxUnavailableZero := intstr.FromInt32(0)
+	maxUnavailable25 := intstr.FromString("25%")
+
+	tests := []struct {
+		name       string
+		desired    int32
+		deployment *appsv1.Deployment
+		want       int
+	}{
+		{
+			name:       "zero_replicas",
+			desired:    0,
+			deployment: &appsv1.Deployment{},
+			want:       0,
+		},
+		{
+			name:    "nil_strategy_defaults_keep_surge",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{Replicas: &desired},
+			},
+			// 25% of 3: unavailable rounds down to 0, surge rounds up to 1.
+			want: 0,
+		},
+		{
+			name:    "max_surge_zero_and_unavailable_25_percent",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desired,
+					Strategy: appsv1.DeploymentStrategy{
+						Type: appsv1.RollingUpdateDeploymentStrategyType,
+						RollingUpdate: &appsv1.RollingUpdateDeployment{
+							MaxSurge:       &maxSurgeZero,
+							MaxUnavailable: &maxUnavailable25,
+						},
+					},
+				},
+			},
+			want: 1,
+		},
+		{
+			name:    "recreate",
+			desired: 3,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desired,
+					Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+				},
+			},
+			want: 0,
+		},
+		{
+			name:    "explicit_unavailable_zero_with_default_surge",
+			desired: 4,
+			deployment: &appsv1.Deployment{
+				Spec: appsv1.DeploymentSpec{
+					Replicas: &desiredFour,
+					Strategy: appsv1.DeploymentStrategy{
+						Type: appsv1.RollingUpdateDeploymentStrategyType,
+						RollingUpdate: &appsv1.RollingUpdateDeployment{
+							MaxUnavailable: &maxUnavailableZero,
+						},
+					},
+				},
+			},
+			want: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := deploymentMaxUnavailable(tt.deployment, tt.desired); got != tt.want {
+				t.Fatalf("deploymentMaxUnavailable() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUpdateStatusPreservesReconcileDerivedFields(t *testing.T) {
 	s := runtime.NewScheme()
 	_ = scheme.AddToScheme(s)
@@ -1097,6 +1381,97 @@ func TestGenerateIngressOmittedServicePortFollowsGatewayMode(t *testing.T) {
 			got := ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Port.Number
 			if got != tt.wantPort {
 				t.Errorf("backend port = %d, want %d", got, tt.wantPort)
+			}
+		})
+	}
+}
+
+func TestResolveIngressPathType(t *testing.T) {
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveIngressPathType(tt.pathType, networkingv1.PathTypePrefix); got != tt.want {
+				t.Errorf("resolveIngressPathType(%q) = %q, want %q", tt.pathType, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGenerateIngressPreservesConfiguredPathType(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	r := &SemanticRouterReconciler{
+		Scheme: s,
+	}
+
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := &vllmv1alpha1.SemanticRouter{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+				Spec: vllmv1alpha1.SemanticRouterSpec{
+					Ingress: vllmv1alpha1.IngressSpec{
+						Hosts: []vllmv1alpha1.IngressHost{
+							{
+								Host: "example.com",
+								Paths: []vllmv1alpha1.IngressPath{
+									{Path: "/help(/|$)(.*)", PathType: tt.pathType},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			ing := r.generateIngress(sr, GatewayModeStandalone)
+			if ing == nil {
+				t.Fatal("generateIngress() returned nil")
+			}
+
+			if len(ing.Spec.Rules) != 1 || len(ing.Spec.Rules[0].HTTP.Paths) != 1 {
+				t.Fatalf("expected 1 rule with 1 path, got %d rule(s)", len(ing.Spec.Rules))
+			}
+
+			got := ing.Spec.Rules[0].HTTP.Paths[0].PathType
+			if got == nil {
+				t.Fatal("generated path has no pathType")
+			}
+			if *got != tt.want {
+				t.Errorf("generated pathType = %q, want %q", *got, tt.want)
+			}
+			// The path and its controller-specific regex must survive
+			// generation untouched (#8811).
+			if path := ing.Spec.Rules[0].HTTP.Paths[0].Path; path != "/help(/|$)(.*)" {
+				t.Errorf("generated path = %q, want %q", path, "/help(/|$)(.*)")
 			}
 		})
 	}
@@ -1515,6 +1890,85 @@ func TestReconcileIngress(t *testing.T) {
 
 	if ing.Spec.Rules[0].Host != "example.com" {
 		t.Errorf("expected host 'example.com', got '%s'", ing.Spec.Rules[0].Host)
+	}
+}
+
+func TestReconcileIngressPreservesConfiguredPathType(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = scheme.AddToScheme(s)
+	_ = vllmv1alpha1.AddToScheme(s)
+
+	tests := []struct {
+		name     string
+		pathType string
+		want     networkingv1.PathType
+	}{
+		{name: "omitted defaults to Prefix", pathType: "", want: networkingv1.PathTypePrefix},
+		{name: "Prefix passes through", pathType: "Prefix", want: networkingv1.PathTypePrefix},
+		{name: "Exact passes through", pathType: "Exact", want: networkingv1.PathTypeExact},
+		{
+			name:     "ImplementationSpecific is preserved",
+			pathType: "ImplementationSpecific",
+			want:     networkingv1.PathTypeImplementationSpecific,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sr := &vllmv1alpha1.SemanticRouter{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test",
+					Namespace: "default",
+				},
+				Spec: vllmv1alpha1.SemanticRouterSpec{
+					Ingress: vllmv1alpha1.IngressSpec{
+						Enabled: func() *bool { b := true; return &b }(),
+						Hosts: []vllmv1alpha1.IngressHost{
+							{
+								Host: "example.com",
+								Paths: []vllmv1alpha1.IngressPath{
+									{
+										Path:     "/help(/|$)(.*)",
+										PathType: tt.pathType,
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+
+			cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sr).Build()
+			r := &SemanticRouterReconciler{
+				Client: cl,
+				Scheme: s,
+			}
+
+			if err := r.reconcileIngress(context.Background(), sr, GatewayModeStandalone); err != nil {
+				t.Fatalf("reconcileIngress() failed: %v", err)
+			}
+
+			ing := &networkingv1.Ingress{}
+			err := cl.Get(context.Background(), types.NamespacedName{Name: sr.Name, Namespace: sr.Namespace}, ing)
+			if err != nil {
+				t.Fatalf("ingress not found: %v", err)
+			}
+
+			if len(ing.Spec.Rules) != 1 || len(ing.Spec.Rules[0].HTTP.Paths) != 1 {
+				t.Fatalf("expected 1 rule with 1 path, got %d rule(s)", len(ing.Spec.Rules))
+			}
+
+			got := ing.Spec.Rules[0].HTTP.Paths[0].PathType
+			if got == nil {
+				t.Fatal("reconciled path has no pathType")
+			}
+			if *got != tt.want {
+				t.Errorf("reconciled pathType = %q, want %q", *got, tt.want)
+			}
+			if path := ing.Spec.Rules[0].HTTP.Paths[0].Path; path != "/help(/|$)(.*)" {
+				t.Errorf("reconciled path = %q, want %q", path, "/help(/|$)(.*)")
+			}
+		})
 	}
 }
 

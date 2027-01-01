@@ -23,7 +23,7 @@ import {
   StatusDot,
   Tooltip,
   cn,
-  toast,
+  copyTextWithFeedback,
   type Column,
 } from '../../ui'
 import BenchPagination from './BenchPagination'
@@ -471,8 +471,7 @@ export default function RunsView({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
-                  void navigator.clipboard?.writeText(id).catch(() => undefined)
-                  toast.success('Run ID copied')
+                  void copyTextWithFeedback(id, 'Run ID copied')
                 }}
               >
                 <Copy aria-hidden="true" /> Copy run ID

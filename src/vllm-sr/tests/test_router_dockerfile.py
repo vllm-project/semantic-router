@@ -18,11 +18,16 @@ MODEL_RUNTIME = REPO_ROOT / "src" / "model-runtime"
 STAGE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)\s+AS\s+(\S+)\s*$", re.M)
 STAGES = (
     "router-build",
+    "model-assets",
     "python-base",
     "torch-cpu",
     "torch-rocm-wheel",
     "torch-rocm-base",
+    "causal-wheel-cache",
     "causal-conv1d-rocm",
+    "causal-wheel-output",
+    "causal-wheel-export-source",
+    "causal-wheel-artifact",
     "rocm-torch-release",
     "rocm-lib-slim",
     "torch-rocm",
@@ -58,12 +63,14 @@ def stages() -> dict[str, tuple[str, str]]:
 def test_every_router_image_comes_from_one_stage_graph() -> None:
     graph = stages()
 
-    # vllm-sr is the only image stage, and the default target of every build.
+    # Keep vllm-sr last so it is the default runtime image target.
     assert tuple(graph) == STAGES
     assert graph["runtime"][0] == "torch-${ACCELERATOR}"
     for stage in ("torch-cpu", "torch-rocm-wheel", "torch-rocm-base", "torch-cuda"):
         assert graph[stage][0] == "python-base", stage
     assert graph["causal-conv1d-rocm"][0] == "torch-rocm-base"
+    assert graph["causal-wheel-output"][0] == "causal-conv1d-rocm"
+    assert graph["causal-wheel-export-source"][0] == "python-base"
     assert graph["rocm-torch-release"][0] == "${IMAGE_REGISTRY}${ROCM_TORCH_IMAGE}"
     assert graph["rocm-lib-slim"][0] == "rocm-torch-release"
     assert graph["torch-rocm"][0] == "python-base"
@@ -149,10 +156,13 @@ def test_rocm_image_builds_causal_conv1d_with_the_released_rocm_sdk() -> None:
     assert "CAUSAL_CONV1D_FORCE_BUILD=TRUE" in build
     assert "--no-build-isolation" in build
     rocm = graph["torch-rocm"][1]
-    assert "from=causal-conv1d-rocm,source=/wheels" in rocm
+    assert "from=causal-wheel-output,source=/wheels" in rocm
     assert "pip install --no-deps /tmp/wheels/causal_conv1d-" in rocm
+    wheel_stages = ("from=causal-conv1d-rocm", "from=causal-wheel-output")
     mounts = [
-        name for name, (_, body) in graph.items() if "from=causal-conv1d-rocm" in body
+        name
+        for name, (_, body) in graph.items()
+        if any(stage in body for stage in wheel_stages)
     ]
     assert mounts == ["torch-rocm"]
 
@@ -214,7 +224,10 @@ def test_vllm_sr_image_ships_the_cli_runtime_sync_and_catalog() -> None:
     vllm_sr = stages()["vllm-sr"][1]
 
     assert "COPY src/vllm-sr/cli/ /app/cli/" in vllm_sr
-    assert "COPY config/recipes/built-in/ /app/cli/model_assets/" in vllm_sr
+    assert (
+        "COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/"
+        in vllm_sr
+    )
     assert (
         "COPY config/fragments/algorithm/selection/latency-aware.yaml "
         "/app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml"
@@ -282,9 +295,14 @@ def test_entrypoint_dispatches_flags_and_config_paths(tmp_path: Path) -> None:
 
 
 def test_base_images_are_fully_qualified_for_podman() -> None:
+    graph = stages()
+    assert {name for name, (base, _) in graph.items() if base == "scratch"} == {
+        "causal-wheel-cache",
+        "causal-wheel-artifact",
+    }
     local = set(STAGES)
-    for base, _ in stages().values():
-        if base in local or base == "torch-${ACCELERATOR}":
+    for base, _ in graph.values():
+        if base in local or base in ("scratch", "torch-${ACCELERATOR}"):
             continue
         assert base.startswith("${IMAGE_REGISTRY}"), base
 

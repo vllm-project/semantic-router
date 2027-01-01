@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
@@ -6,6 +6,7 @@ export default defineConfig({
   testIgnore: [
     '**/evaluation/sr-bench-live.spec.ts',
     '**/evaluation/sr-bench-lifecycle.spec.ts',
+    '**/recipe-setup-live.spec.ts',
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
@@ -27,4 +28,4 @@ export default defineConfig({
     url: 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
   },
-});
+})

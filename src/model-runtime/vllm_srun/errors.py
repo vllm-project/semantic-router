@@ -273,4 +273,17 @@ class PlacementError(RuntimeError):
 
 
 class UnsupportedDeviceError(PlacementError):
-    """Every device the model may use lacks a capability it requires; loading again changes nothing."""
+    """No device the model may use can ever serve it in this process.
+
+    The device name is wrong, its accelerator lacks the index, CUDA is not
+    available, or every device lacks a capability the model requires. Loading
+    again changes nothing.
+    """
+
+
+class UnsupportedArgumentError(RuntimeError):
+    """A serve argument the model's package cannot honour; loading again changes nothing."""
+
+
+class DependencyError(RuntimeError):
+    """An installed library lacks an API the runtime reads; loading again changes nothing."""

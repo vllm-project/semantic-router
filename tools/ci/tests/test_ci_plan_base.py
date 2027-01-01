@@ -259,7 +259,7 @@ else:
 
 
 class SupersededPushBaseTests(unittest.TestCase):
-    """A newer push cancels older qualification, so its plan reaches further back."""
+    """A newer push replaces waiting qualification, so its plan reaches further back."""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

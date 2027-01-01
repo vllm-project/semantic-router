@@ -76,11 +76,18 @@
     {
       "name": "server_tool_use_metadata",
       "outcome": {
-        "status": "error",
-        "error": {
-          "category": "unsupported_feature",
-          "code": "unsupported_capability"
-        }
+        "status": "ok",
+        "body": {
+          "input": [],
+          "max_output_tokens": 32,
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "content.server_tool",
+            "action": "dropped"
+          }
+        ]
       }
     },
     {
@@ -157,6 +164,44 @@
           {
             "field": "messages[].output_config.effort",
             "action": "dropped"
+          }
+        ]
+      }
+    },
+    {
+      "name": "message_clear_at",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "text": "first turn",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            },
+            {
+              "content": [
+                {
+                  "text": "Be brief.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "system",
+              "type": "message"
+            }
+          ],
+          "max_output_tokens": 32,
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "messages[].clear_at",
+            "action": "approximated"
           }
         ]
       }

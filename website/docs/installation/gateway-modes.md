@@ -234,10 +234,14 @@ after the deletion began. The Router uses that time in three parts:
 
 Give the pod a grace period of at least preStop + drain + 5 s, with some
 margin: when it runs out, Kubernetes kills the Router whatever it is doing.
-The defaults, no preStop, a 25 s drain and Kubernetes' 30 s, fit with no
-margin. For requests that run longer, such as long generations or agent
-sessions, raise the drain and the grace period together. With requests of up
-to about 100 s, for example:
+The Helm chart's defaults, a 5 s preStop sleep, the 25 s drain and a 40 s
+grace period, leave 5 s of margin; a `lifecycle` set in its values replaces
+that preStop, and `{}` removes it. Pods created by an older chart have no
+preStop hook, so the first upgrade to this chart can still refuse connections
+while those pods are replaced; later upgrades are covered. With no preStop,
+the 25 s drain fits Kubernetes' 30 s with no margin. For requests that run
+longer, such as long generations or agent sessions, raise the drain and the
+grace period together. With requests of up to about 100 s, for example:
 
 ```yaml
 global:
@@ -396,7 +400,7 @@ management, Dashboard and the explicitly published System One API.
 
 | Group | Applies to | Options |
 | --- | --- | --- |
-| Instance and models | docker, kubernetes | `MODEL`, `--engine`, `--revision`, `--data-parallel-size`, `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--platform`, `--image`, `--log-level` |
+| Instance and models | docker, kubernetes | `MODEL`, `--engine`, `--revision`, `--data-parallel-size`, `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--batch-invariant`, `--platform`, `--image`, `--log-level` |
 | Instance configuration | docker, kubernetes | `--config`, `--target`, `--gateway`, `--minimal`, `--readonly`, `--algorithm` |
 | Container options | docker | `--image-pull-policy`, `--container-runtime` |
 | Docker target | docker | `--router-image`, `--envoy-image` (with `--gateway extproc`), `--dashboard-image`, `--startup-timeout`, `--replace-active-config`, `--recipe-env`, `--device-ids` |

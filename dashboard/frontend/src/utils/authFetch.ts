@@ -1,9 +1,9 @@
 // Auth plumbing. The session credential is an HttpOnly cookie (vsr_session) the browser
 // attaches to same-origin requests itself, so nothing here holds or forwards it: the
-// wrapper only attaches the CSRF token to writes and turns a 401 into an app-wide logout.
+// wrapper attaches the CSRF token to writes and reports Dashboard session expiry.
 // #2465 removed the localStorage copy, the ?authToken= rewriting and four global patches.
 
-import { withBasePath } from './basePath'
+import { appBasePath, withBasePath } from './basePath'
 
 const UNAUTHORIZED_EVENT = 'vsr-auth-unauthorized'
 const MAX_AUTH_TOKEN_LENGTH = 8192
@@ -11,6 +11,15 @@ const UNSAFE_AUTH_TOKEN_CHARS = /[\s;]/
 const CSRF_COOKIE_NAME = 'vsr_csrf'
 const CSRF_HEADER_NAME = 'X-CSRF-Token'
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const PLAYGROUND_CHAT_PATH = '/api/router/v1/chat/completions'
+
+function isPlaygroundUpstreamUnauthorized(url: URL | null, response: Response): boolean {
+  return (
+    (url?.pathname === PLAYGROUND_CHAT_PATH ||
+      url?.pathname === withBasePath(PLAYGROUND_CHAT_PATH)) &&
+    response.headers.get('X-VSR-Playground-Error') === 'upstream-unauthorized'
+  )
+}
 
 type WrappedFetch = typeof window.fetch & {
   __vsrAuthWrapped?: boolean
@@ -63,7 +72,10 @@ function isProtectedPath(url: URL | null): boolean {
     return false
   }
 
-  return url.pathname.startsWith('/api/') || url.pathname.startsWith('/embedded/')
+  const base = appBasePath()
+  const path =
+    base && url.pathname.startsWith(`${base}/`) ? url.pathname.slice(base.length) : url.pathname
+  return path.startsWith('/api/') || path.startsWith('/embedded/')
 }
 
 // Not HttpOnly, unlike vsr_session: the page has to read it, and it is not a credential on
@@ -145,6 +157,48 @@ function underBasePath(input: RequestInfo | URL): RequestInfo | URL {
   return input instanceof Request ? new Request(target, input) : target
 }
 
+// Reads several components make on arrival, which can be megabytes at fleet scale. Concurrent GETs share one
+// download; each caller gets its own Response, and aborting one stops only that caller's wait.
+const SHARED_READS = new Set(['/api/router/config/all', '/api/router/config/global'])
+const inflightReads = new Map<string, Promise<{ body: ArrayBuffer; init: ResponseInit }>>()
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+}
+
+export function sharedRead(
+  key: string,
+  start: () => Promise<Response>,
+  signal?: AbortSignal | null,
+): Promise<Response> {
+  if (signal?.aborted) return Promise.reject(abortError(signal))
+  let shared = inflightReads.get(key)
+  if (!shared) {
+    shared = start()
+      .then(async (response) => ({
+        body: await response.arrayBuffer(),
+        init: {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        },
+      }))
+      .finally(() => inflightReads.delete(key))
+    inflightReads.set(key, shared)
+  }
+  const own = shared.then(
+    ({ body, init }) =>
+      new Response(NULL_BODY_STATUSES.has(init.status ?? 200) ? null : body.slice(0), init),
+  )
+  if (!signal) return own
+  return new Promise<Response>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    own.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
 export function installAuthenticatedFetch(): void {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return
@@ -176,8 +230,24 @@ export function installAuthenticatedFetch(): void {
       }
     }
 
-    const response = await originalFetch(underBasePath(input), { ...init, headers })
-    if (protectedPath && response.status === 401) {
+    const shareable =
+      protectedPath &&
+      url !== null &&
+      !(input instanceof Request) &&
+      requestMethod(input, init) === 'GET' &&
+      SHARED_READS.has(url.pathname)
+    const response = shareable
+      ? await sharedRead(
+          `${url.pathname}${url.search}`,
+          () => originalFetch(underBasePath(input), { ...init, headers, signal: undefined }),
+          init?.signal,
+        )
+      : await originalFetch(underBasePath(input), { ...init, headers })
+    if (
+      protectedPath &&
+      response.status === 401 &&
+      !isPlaygroundUpstreamUnauthorized(url, response)
+    ) {
       notifyUnauthorized()
     }
 

@@ -62,12 +62,23 @@ func issuedShortToolCallID(id string) string {
 	return id
 }
 
+// shortToolCallIDForm reports whether id could be one shortToolCallID made. The
+// ids providers give their own calls hardly ever are: Anthropic's go on in
+// mixed case, and OpenAI's have an "_" after "call".
+func shortToolCallIDForm(id string) bool {
+	rest, ok := strings.CutPrefix(id, "toolu_")
+	if !ok {
+		rest, ok = strings.CutPrefix(id, "call")
+	}
+	return ok && len(rest) == 24 && strings.IndexFunc(rest, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') }) < 0
+}
+
 // routerToolCallIDs keeps, per session, the provider id behind each short id
 // a client holds.
-var routerToolCallIDs = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+var routerToolCallIDs = newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
 
 func resetToolCallIDsForTesting() {
-	routerToolCallIDs = newSessionMemo(sessionMemoLimit, sessionMemoBytes)
+	routerToolCallIDs = newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
 }
 
 // toolCallIDShortener returns the id a client receives for each provider
@@ -75,8 +86,8 @@ func resetToolCallIDsForTesting() {
 // for the session, for one that needs it, and any other id as it is. It is
 // nil when the request has no session to record ids for.
 func (r *OpenAIRouter) toolCallIDShortener(ctx *RequestContext, servedBy func() string) func(string) string {
-	scope := sessionMemoScope(ctx)
-	if scope == "" {
+	scopes := sessionMemoScopes(ctx)
+	if len(scopes) == 0 {
 		return nil
 	}
 	client, ttl := ctx.SourceFormat, r.sessionMemoTTL()
@@ -85,7 +96,9 @@ func (r *OpenAIRouter) toolCallIDShortener(ctx *RequestContext, servedBy func() 
 			return id
 		}
 		short := shortToolCallID(id, client)
-		routerToolCallIDs.put(sessionMemoKey{scope: scope, id: short}, id, servedBy(), ttl, time.Now())
+		for _, scope := range scopes {
+			routerToolCallIDs.put(sessionMemoKey{scope: scope, id: short}, id, servedBy(), ttl, time.Now())
+		}
 		return short
 	}
 }
@@ -125,12 +138,13 @@ func (r *OpenAIRouter) projectToolCallIDs(ctx *RequestContext, request llmprotoc
 	if scope == "" || model == "" {
 		return request
 	}
-	ttl, now := r.sessionMemoTTL(), time.Now()
-	restore := func(id string) (string, bool) {
-		if id == "" {
+	ttl, now, newest := r.sessionMemoTTL(), time.Now(), newestReply(request.Messages)
+	restore := func(index int, id string) (string, bool) {
+		short := issuedShortToolCallID(id)
+		if !shortToolCallIDForm(short) {
 			return id, false
 		}
-		entry, ok := routerToolCallIDs.get(sessionMemoKey{scope: scope, id: issuedShortToolCallID(id)}, ttl, now)
+		entry, ok := routerToolCallIDs.getHeld(sessionMemoKey{scope: scope, id: short}, index >= newest, ttl, now)
 		if !ok || entry.model != model {
 			return id, false
 		}
@@ -142,7 +156,7 @@ func (r *OpenAIRouter) projectToolCallIDs(ctx *RequestContext, request llmprotoc
 		for position, content := range message.Content {
 			switch {
 			case content.ToolCall != nil:
-				if original, ok := restore(content.ToolCall.ID); ok {
+				if original, ok := restore(index, content.ToolCall.ID); ok {
 					call := *content.ToolCall
 					call.ID = original
 					content.ToolCall = &call
@@ -150,7 +164,7 @@ func (r *OpenAIRouter) projectToolCallIDs(ctx *RequestContext, request llmprotoc
 					continue
 				}
 			case content.ToolResult != nil:
-				if original, ok := restore(content.ToolResult.CallID); ok {
+				if original, ok := restore(index, content.ToolResult.CallID); ok {
 					result := *content.ToolResult
 					result.CallID = original
 					content.ToolResult = &result

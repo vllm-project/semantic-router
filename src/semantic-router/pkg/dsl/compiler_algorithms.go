@@ -162,7 +162,30 @@ func (c *Compiler) compileFusionAlgo(fields map[string]Value) *config.FusionAlgo
 	fillFusionRuntimeFields(cfg, fields)
 	fillFusionResponseFields(cfg, fields)
 	fillFusionPromptFields(cfg, fields)
+	c.fillFusionStructuredFields(cfg, fields)
 	return cfg
+}
+
+// fillFusionStructuredFields reads analysis_overrides and grounding with the
+// same typed contract as canonical YAML, so an unknown key is a compile error
+// instead of being dropped.
+func (c *Compiler) fillFusionStructuredFields(cfg *config.FusionAlgorithmConfig, fields map[string]Value) {
+	if value, ok := fields["analysis_overrides"]; ok {
+		var overrides []config.FusionModelOverride
+		if err := decodeStrict(valueToInterface(value), &overrides); err != nil {
+			c.addError(Position{}, "invalid fusion analysis_overrides: %v", err)
+		} else {
+			cfg.AnalysisOverrides = overrides
+		}
+	}
+	if value, ok := fields["grounding"]; ok {
+		var grounding config.FusionGroundingConfig
+		if err := decodeStrict(valueToInterface(value), &grounding); err != nil {
+			c.addError(Position{}, "invalid fusion grounding: %v", err)
+		} else {
+			cfg.Grounding = &grounding
+		}
+	}
 }
 
 func fillFusionModelFields(cfg *config.FusionAlgorithmConfig, fields map[string]Value) {

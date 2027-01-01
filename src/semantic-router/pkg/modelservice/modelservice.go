@@ -10,6 +10,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 )
 
 // ReadyTimeoutEnv bounds, as a Go duration, how long preparing a binding waits
@@ -175,8 +177,10 @@ func ErrorReason(err error) string {
 		return "unknown_deployment"
 	case errors.Is(err, ErrUnavailable):
 		return "unavailable"
-	case errors.Is(err, ErrOverloaded):
+	case errors.Is(err, ErrOverloaded), errors.Is(err, connector.ErrOverloaded):
 		return "overloaded"
+	case errors.Is(err, connector.ErrBreakerOpen):
+		return "breaker_open"
 	case errors.Is(err, ErrRejected):
 		return "rejected"
 	default:

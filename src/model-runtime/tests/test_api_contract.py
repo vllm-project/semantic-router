@@ -112,6 +112,8 @@ def test_the_card_reports_the_configured_engine_arguments(qwen3_package):
             "dtype": "auto",
             "enable_shared_context": False,
             "max_model_len": None,
+            "layer_yield_tokens": 0,
+            "batch_invariant": False,
         }
         body = {
             "state": STATE,
@@ -523,6 +525,11 @@ def test_escaped_surrogate_pair_is_accepted(client):
         ),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": [0.5, -0.5]}),
         ("Embedding", {"object": "embedding", "index": 0, "embedding": "AAAAPw=="}),
+        ("RerankRequest", {"query": "q", "documents": ["d"]}),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "reject"}},
+        ),
     ],
 )
 def test_surface_payloads_match_the_contract(name, body):
@@ -541,6 +548,14 @@ def test_surface_payloads_match_the_contract(name, body):
         (
             "RerankRequest",
             {"query": "q", "documents": ["d"], "options": {"stream": True}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "truncate"}},
+        ),
+        (
+            "RerankRequest",
+            {"query": "q", "documents": ["d"], "options": {"overflow": "window"}},
         ),
     ],
 )
@@ -563,6 +578,8 @@ def test_models_health_metrics_and_openapi(client):
         "dtype": "auto",
         "enable_shared_context": True,
         "max_model_len": None,
+        "layer_yield_tokens": 0,
+        "batch_invariant": False,
     }
     assert card["numerics"] == "approximate" and "profile" not in card
     assert card["limits"]["max_options"] == 255 and card["limits"]["max_levels"] == 10
@@ -705,6 +722,49 @@ def test_a_client_that_disconnects_cancels_its_call(path):
     assert cancelled == [path]
     assert sent[0]["status"] == 499
     runtime.metrics.requests.labels.assert_called_with(endpoint=path, status="499")
+
+
+@pytest.mark.parametrize("path", ["/v1/classify", "/v1/decisions", "/v1/bundle"])
+def test_a_client_that_disconnects_while_sending_its_body_is_counted_as_a_499(path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    called = []
+
+    async def work(*args):
+        called.append(path)
+
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(max_request_bytes=1024),
+        metrics=MagicMock(),
+        call=work,
+        bundle=work,
+    )
+    messages = [
+        {"type": "http.disconnect"},
+        {"type": "http.request", "body": b'{"model":', "more_body": True},
+    ]
+
+    async def receive():
+        return messages.pop()
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": path,
+        "headers": [(b"content-type", b"application/json")],
+        "query_string": b"",
+        "root_path": "",
+    }
+    asyncio.run(create_app(runtime)(scope, receive, send))
+    assert called == []
+    assert sent[0]["status"] == 499
+    runtime.metrics.requests.labels.assert_called_once_with(endpoint=path, status="499")
 
 
 @pytest.mark.parametrize("path", ["/v1/classify", "/v1/bundle"])

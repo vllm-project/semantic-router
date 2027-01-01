@@ -1,0 +1,126 @@
+# How Codex CLI connects to a Router. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: codex
+router_id: codex
+title: Codex CLI
+# its name in connect's sentences, which cover the Codex app too
+name: Codex
+vendor: OpenAI
+homepage: https://github.com/openai/codex
+protocol: responses
+identity: The session in session-id; a thread's calls name it in thread-id, and a subagent's thread differs.
+connect:
+  command: vllm-sr connect codex --check
+  undo: vllm-sr connect codex --undo
+  launch: vllm-sr connect codex --launch
+  then: codex --profile vllm-sr
+docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+verified_with: [Codex CLI 0.179.0, Codex CLI 0.166.0]
+# What Codex needs from the Router: connect's configuration check reads it, and
+# the recipes' composer satisfies it.
+router:
+  logins:
+    openai: {}
+  identity:
+    session: session-id
+    agent: thread-id
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  defaults:
+    - name: default_max_tokens
+      value: 32000
+      backends: [messages]
+      why: Codex sends none, and an anthropic backend then gets 4096
+  services:
+    - name: response_api
+      why: which Codex's endpoint needs (it is on by default)
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: a vllm-sr profile and provider in config.toml, shown, written all or nothing and undone to the exact bytes; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_codex_profile_holds_the_provider_and_undo_restores_the_old_one
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
+    self-check:
+      status: done
+      note: the probes over Responses; --check runs codex exec on the profile; --launch. Codex's tool round trip needs its bubblewrap sandbox; in a container that can't start it, the check ran with the sandbox off.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_launch_starts_the_harness_through_the_gateway_and_writes_nothing
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
+    limits:
+      status: done
+      note: a model catalog entry with the context window for the entrypoint, the only model Codex lists.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_codex_gets_a_catalog_entry_for_the_gateway_model
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#claude-code-and-codex-cli
+        versions: [Codex CLI 0.179.0]
+    identity:
+      status: done
+      note: "Its session-id header, or the session in its turn metadata."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Codex CLI 0.179.0]
+    session:
+      status: done
+      note: "session-id; a root thread sends its own id as thread-id too."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [Codex CLI 0.179.0]
+    subagents:
+      status: done
+      note: "A child's own thread-id, with x-openai-subagent: collab_spawn for spawn_agent, review for a review."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Codex CLI 0.179.0]
+    housekeeping:
+      status: done
+      note: "Its checkpoint prompt in a call without tools, and its title thread by its turn metadata."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsAreRecognized/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Codex CLI 0.179.0]
+    harness-turns:
+      status: done
+      note: "Its environment, AGENTS.md, a user's shell command, an aborted turn and a subagent's notification."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#hold-the-decision-on-tool-turns
+        versions: [Codex CLI 0.179.0]
+    compaction:
+      status: done
+      note: "The summary its compacted history ends with goes on with the instruction in flight."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_harness_recordings_test.go::TestRecordedHarnessSessionsHoldTheirSteps/codex-0.179.0
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#scopes
+        versions: [Codex CLI 0.179.0]
+    api:
+      status: done
+      note: connect's probes speak OpenAI Responses through the Router, a basic reply then a streamed tool loop with its function_call_output. The Router translates Responses to Chat Completions and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go). Checked end to end through a Chat Completions backend.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_command.py::test_probe_checks_a_plain_reply_then_a_streamed_tool_loop
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [Codex CLI 0.179.0]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for Codex with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [Codex CLI 0.179.0]
+    recording:
+      status: done
+      note: "A real session from the official install, replayed in CI."
+      evidence:
+        test: e2e/testcases/agent_harness_recordings.go::agent-harness-recordings
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Codex CLI 0.179.0]
