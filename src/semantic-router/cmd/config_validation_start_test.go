@@ -67,3 +67,84 @@ func TestValidateConfigRefusesWhatStartRefuses(t *testing.T) {
 		})
 	}
 }
+
+func firstYAMLBlock(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimLeft(lines[i], " ")
+		if !strings.HasPrefix(trimmed, "```yaml") {
+			continue
+		}
+		indent := len(lines[i]) - len(trimmed)
+		var body []string
+		for i++; i < len(lines); i++ {
+			if strings.HasPrefix(strings.TrimLeft(lines[i], " "), "```") {
+				return strings.Join(body, "\n") + "\n"
+			}
+			line := lines[i]
+			if len(line) >= indent && strings.TrimSpace(line[:indent]) == "" {
+				line = line[indent:]
+			}
+			body = append(body, line)
+		}
+		t.Fatalf("unterminated yaml code block in %s", path)
+	}
+	t.Fatalf("no yaml code block found in %s", path)
+	return ""
+}
+
+// The first v0.5 YAML examples on the Simplified Chinese model configuration
+// pages must include the same standalone listener as their English sources
+// and pass standalone validation (#10953).
+func TestValidateConfigTranslatedModelExamplesPassStandalone(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	for _, tc := range []struct {
+		name      string
+		docPath   string
+		wantModel string
+	}{
+		{
+			name:      "zh-Hans model-configuration local-chat",
+			docPath:   filepath.Join("installation", "model-configuration.md"),
+			wantModel: "local-chat",
+		},
+		{
+			name:      "zh-Hans custom-models private-chat",
+			docPath:   filepath.Join("installation", "custom-models.md"),
+			wantModel: "private-chat",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enPath := filepath.Join(repoRoot, "website", "docs", tc.docPath)
+			zhPath := filepath.Join(repoRoot, "website", "i18n", "zh-Hans", "docusaurus-plugin-content-docs", "current", tc.docPath)
+
+			enExample := firstYAMLBlock(t, enPath)
+			zhExample := firstYAMLBlock(t, zhPath)
+			if !strings.Contains(zhExample, tc.wantModel) {
+				t.Fatalf("first YAML block in %s does not define %q:\n%s", zhPath, tc.wantModel, zhExample)
+			}
+
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(zhExample), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			status := validateConfigFile(path, config.GatewayStandalone, false, &out)
+			var report configValidationReport
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+				t.Fatalf("stdout is not one JSON report: %q", out.String())
+			}
+			if status != 0 || !report.Valid || report.Error != "" {
+				t.Fatalf("status %d, report %+v: translated example must pass standalone validation", status, report)
+			}
+			if zhExample != enExample {
+				t.Fatalf("first YAML block in %s drifted from %s:\n--- zh-Hans ---\n%s\n--- en ---\n%s", zhPath, enPath, zhExample, enExample)
+			}
+		})
+	}
+}
