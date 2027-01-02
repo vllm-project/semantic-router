@@ -224,7 +224,7 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 		if c.req.Started == nil || c.req.Started(head) {
 			c.started.Store(true)
 		}
-		head, err = r.readWhole(resp, head, c.req.Streamed.Read(), c.policy.Timeouts.Idle)
+		head, err = r.readWhole(resp, head, c.req.Streamed.Read(), c.policy.Timeouts.Idle, &c.started)
 		whole = err == nil
 	}
 	r.timers.stop()
@@ -244,9 +244,12 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 // whole one in its place. The client has seen nothing of a stream that breaks off, so the
 // attempt fails and can still be retried or fall back. Once the answer has ended, it
 // doesn't matter how the stream does.
-func (r *run) readWhole(resp *http.Response, head []byte, answer routing.AnswerReader, idle time.Duration) ([]byte, error) {
+func (r *run) readWhole(resp *http.Response, head []byte, answer routing.AnswerReader, idle time.Duration, started *atomic.Bool) ([]byte, error) {
 	r.timers.disarm(StageFirstByte)
 	_, err := answer.Write(head)
+	if answer.Started() {
+		started.Store(true)
+	}
 	buf := make([]byte, copyBufferSize)
 	for err == nil {
 		if answer.Ended() {
@@ -257,6 +260,9 @@ func (r *run) readWhole(resp *http.Response, head []byte, answer routing.AnswerR
 		n, err = resp.Body.Read(buf)
 		if _, readErr := answer.Write(buf[:n]); readErr != nil {
 			return nil, readErr
+		}
+		if answer.Started() {
+			started.Store(true)
 		}
 	}
 	if !errors.Is(err, io.EOF) && !answer.Ended() {

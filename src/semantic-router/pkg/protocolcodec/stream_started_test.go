@@ -1,6 +1,7 @@
 package protocolcodec
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -81,6 +82,19 @@ func TestStreamStartedWaitsForTheAnswer(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if got := engine.StreamStarted(test.format, []byte(test.head)); got != test.started {
 				t.Fatalf("StreamStarted = %t, want %t for:\n%s", got, test.started, strings.TrimSpace(test.head))
+			}
+			for _, chunkSize := range []int{1, 7, 4096} {
+				t.Run(fmt.Sprintf("whole answer chunks %d", chunkSize), func(t *testing.T) {
+					answer := engine.WholeAnswer(test.format)
+					for offset := 0; offset < len(test.head); offset += chunkSize {
+						if _, err := answer.Write([]byte(test.head[offset:min(offset+chunkSize, len(test.head))])); err != nil {
+							break
+						}
+					}
+					if got := answer.Started(); got != test.started {
+						t.Fatalf("WholeAnswer.Started = %t, want %t", got, test.started)
+					}
+				})
 			}
 		})
 	}

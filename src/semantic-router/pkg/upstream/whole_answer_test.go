@@ -16,6 +16,8 @@ import (
 // tokens joins the tokens of a stream. The event "busy" is the backend's error.
 type tokens struct{ strings.Builder }
 
+func (t *tokens) Started() bool { return strings.Contains(t.String(), "data: token") }
+
 func (t *tokens) Ended() bool { return strings.Contains(t.String(), "data: end") }
 
 func (t *tokens) Whole() (int, []byte, error) {
