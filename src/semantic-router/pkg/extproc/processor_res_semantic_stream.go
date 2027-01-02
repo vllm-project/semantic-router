@@ -372,7 +372,7 @@ func reportStreamLosses(ctx *RequestContext, losses llmprotocol.Diagnostics) {
 	ctx.protocolDiagnosticsReported = len(ctx.ProtocolDiagnostics)
 }
 
-func estimateAbortedLooperOutputTokens(state *semanticResponseStreamState) int {
+func estimateStreamedOutputTokens(state *semanticResponseStreamState) int {
 	if state == nil || len(state.items) == 0 {
 		return 0
 	}
@@ -1177,6 +1177,7 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 	if usage.invalid {
 		if r.recordInterruptedStreamUsage(ctx) {
 			// Request finalization settles the partial charge.
+			r.reportInterruptedStreamTokens(ctx)
 			return
 		}
 		// The stream carried no usable usage, so the request is settled with
@@ -1184,7 +1185,14 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 		// leave its output tokens out of a token budget. What it knows is an
 		// estimate of the answer it reconstructed.
 		r.updateRouterReplayUsageCost(ctx, r.buildReplayUsageCost(ctx, usage))
-		r.reportStreamingAnswerEstimate(ctx, ctx.SemanticResponse)
+		switch {
+		case ctx.LooperStreamingActive:
+			// The Looper's settlement debits this answer with its other calls.
+		case ctx.SemanticResponse != nil:
+			r.reportStreamingAnswerEstimate(ctx, ctx.SemanticResponse)
+		default:
+			r.reportInterruptedStreamTokens(ctx)
+		}
 		usage = responseUsageMetrics{}
 	}
 	totalTokens := responseUsageTotal(usage)

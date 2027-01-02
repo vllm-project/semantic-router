@@ -144,6 +144,7 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 		}
 
 		if err := r.handleProcessRequest(stream, req, ctx); err != nil {
+			r.settleInterruptedStream(ctx)
 			r.settleAbortedLooperStreamingUsage(ctx, err)
 			state, reason := replayLifecycleForProcessError(err)
 			r.finalizeRouterReplay(ctx, state, reason)
@@ -177,21 +178,7 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		// an open request therefore means the response was never completed.
 		ctx.TraceReceiveError = io.ErrUnexpectedEOF
 	}
-	if state := ctx.SemanticStreamState; ctx.IsStreamingResponse && !ctx.StreamingComplete && state != nil && state.failed != nil {
-		// An error had ended the answer, and the client left at that.
-		r.finalizeSemanticStreamingResponse(ctx, nil)
-	}
-	if ctx.IsStreamingResponse && !ctx.StreamingComplete {
-		ctx.StreamingAborted = true
-		// The evidence window is count-bounded, so a turn that never reaches EOS
-		// must still land as a fact. Without it the newest failed turns cannot
-		// displace older regressions and a later request could switch on
-		// evidence that is no longer from the latest turns. The recorder is
-		// idempotent and empty usage stays non-attributable.
-		recordSessionTurnOutcome(ctx, responseUsageMetrics{})
-		r.recordInterruptedStreamUsage(ctx)
-		logging.Debugf("Streaming response aborted before completion, will not cache")
-	}
+	r.settleInterruptedStream(ctx)
 	r.recordHeldStreamOverMessageLimit(ctx, err)
 	// Settle already-consumed Looper intermediate panel tokens even if the
 	// client disconnected during upstream prefill/queueing before ResponseHeaders
@@ -231,13 +218,12 @@ func (r *OpenAIRouter) settleAbortedLooperStreamingUsage(ctx *RequestContext, er
 		recordSessionTurnOutcome(ctx, responseUsageMetrics{})
 	}
 
-	if estimated := estimateAbortedLooperOutputTokens(ctx.SemanticStreamState); estimated > 0 {
-		ctx.LooperAuditedOutputTokens += estimated
-	}
+	ctx.LooperAuditedOutputTokens += interruptedOutputTokens(ctx.SemanticStreamState)
 
 	promptTokens := int(ctx.LooperIntermediateUsage.PromptTokens)
 	completionTokens := int(ctx.LooperIntermediateUsage.CompletionTokens) + ctx.LooperAuditedOutputTokens
 	totalTokens := promptTokens + completionTokens
+	r.debitTokenBudget(ctx, promptTokens+looperAnswerPromptTokens(ctx), completionTokens)
 
 	if ctx.RouterReplayID != "" {
 		r.updateRouterReplayUsageCost(ctx, routerreplay.UsageCost{

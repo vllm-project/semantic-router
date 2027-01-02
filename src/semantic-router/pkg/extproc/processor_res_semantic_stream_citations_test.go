@@ -910,5 +910,5 @@ func TestAbortedStreamEstimateReadsEveryTextPart(t *testing.T) {
 	}
 	_, err := state.response()
 	require.Error(t, err)
-	require.Equal(t, contextcompression.EstimateTokens(first+second), estimateAbortedLooperOutputTokens(state))
+	require.Equal(t, contextcompression.EstimateTokens(first+second), estimateStreamedOutputTokens(state))
 }
