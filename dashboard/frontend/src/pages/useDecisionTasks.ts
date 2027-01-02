@@ -35,24 +35,32 @@ export interface DecisionTaskBinding {
   path: string[] | null
   binding: ModelBindingValue
 }
+interface DecisionAnswerer {
+  deployment: string
+  modalities?: string[] | null
+  schema_excludes_video?: boolean
+}
 export interface DecisionTasks {
   default_deployment: string
   global_bindings?: Record<string, ModelBindingValue>
   default_bindings?: Record<string, ModelBindingValue>
   tasks: DecisionTask[]
-  deployments: Array<{
-    deployment: string
-    model: string
-    ready: boolean
-    native_question_types: string[]
-    tasks: Array<{
-      task_id: string
-      supported: boolean
-      implementation?: 'native' | 'trained' | 'composed_noul' | 'trained_noul'
-      reason?: string
-      quality: 'unevaluated'
-    }>
-  }>
+  deployments: Array<
+    DecisionAnswerer & {
+      model: string
+      ready: boolean
+      native_question_types: string[]
+      task_capabilities_unknown?: boolean
+      fallback_modalities?: DecisionAnswerer[]
+      tasks: Array<{
+        task_id: string
+        supported: boolean
+        implementation?: 'native' | 'trained' | 'composed_noul' | 'trained_noul'
+        reason?: string
+        quality: 'unevaluated'
+      }>
+    }
+  >
   models?: Array<{
     model: string
     native_question_types: string[]

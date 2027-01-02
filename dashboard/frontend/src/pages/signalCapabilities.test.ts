@@ -6,6 +6,7 @@ import {
   signalCapabilitySchema,
 } from './signalCapabilities'
 import type { DecisionTasks } from './useDecisionTasks'
+import { DECISION_RUNTIME_CATALOG } from './decisionRuntimeCatalog'
 
 function catalog(): DecisionTasks {
   const data: DecisionTasks = {
@@ -105,6 +106,58 @@ describe('signal capability admission', () => {
     expect(questionType?.disabledOptions).toHaveProperty('span')
     expect(questionType?.disabledOptions).not.toHaveProperty('set')
   })
+  it('checks media against the effective deployment and leaves unknown metadata to the Router', () => {
+    const data = catalog()
+    const names = ['mobius-1-flash', 'vela3-fast-vision', 'vela3-fast']
+    for (const name of names) {
+      const model = DECISION_RUNTIME_CATALOG.find((item) => item.name === name)!
+      data.deployments.push({
+        deployment: name,
+        model: model.id,
+        ready: true,
+        native_question_types: [...model.questionTypes],
+        modalities: [...model.modalities],
+        tasks: [],
+      })
+    }
+    data.deployments.push({
+      deployment: 'external',
+      model: 'remote',
+      ready: true,
+      native_question_types: ['noul'],
+      modalities: null,
+      tasks: [],
+    })
+    const fields = { question: { type: 'noul' }, input: { video: true } }
+    const check = (deployment: string, input: Record<string, boolean> = fields.input) =>
+      signalAvailability(data, { recipe: 'default', defaultDeployment: deployment }, 'systemone', {
+        ...fields,
+        input,
+      })
+    expect(check(names[0]).supported).toBe(true)
+    expect(check(names[1]).reason).toContain('video')
+    expect(check(names[2]).reason).toContain(names[2])
+    expect(check(names[0]).supported).toBe(true)
+    expect(check(names[1], { image: true }).supported).toBe(true)
+    expect(check(names[2], { image: true }).supported).toBe(false)
+    expect(check(names[2], {}).supported).toBe(true)
+    expect(check('external').supported).toBe(true)
+    expect(check('external', { audio: true }).reason).toContain('Turn off audio')
+    const external = data.deployments.find((item) => item.deployment === 'external')!
+    external.schema_excludes_video = true
+    expect(check('external').reason).toContain('video')
+    expect(check('external', { image: true }).supported).toBe(true)
+    expect(
+      signalAvailability(data, { recipe: 'default', defaultDeployment: names[2] }, 'systemone', {
+        ...fields,
+        deployment: names[0],
+      }).supported,
+    ).toBe(true)
+    data.deployments.find((item) => item.deployment === names[0])!.fallback_modalities = [
+      { deployment: names[1], modalities: ['text', 'image'] },
+    ]
+    expect(check(names[0]).reason).toContain(names[1])
+  })
   it('reads bindings written as deployment names under signal-type keys', () => {
     const data = catalog()
     data.global_bindings = { domain: 'specialist' }
@@ -125,6 +178,21 @@ describe('signal capability admission', () => {
       signalAvailability(data, { recipe: 'private' }, 'domain', { deployment: 'primary' })
         .supported,
     ).toBe(false)
+  })
+  it('leaves an external deployment with unknown task capabilities to the Router', () => {
+    const data = catalog()
+    data.deployments.push({
+      deployment: 'external',
+      model: 'remote',
+      ready: false,
+      native_question_types: ['noul'],
+      task_capabilities_unknown: true,
+      tasks: [],
+    })
+    expect(
+      signalAvailability(data, { recipe: 'private', bindings: { domain: 'external' } }, 'domain')
+        .supported,
+    ).toBe(true)
   })
   it('does not guess an unavailable model capability', () => {
     expect(signalAvailability(null, { recipe: 'default' }, 'domain').supported).toBe(false)

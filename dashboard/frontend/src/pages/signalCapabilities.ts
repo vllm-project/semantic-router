@@ -20,6 +20,18 @@ export interface SignalAvailability {
 }
 const available: SignalAvailability = { supported: true }
 
+function decisionDeployment(
+  data: DecisionTasks,
+  scope: SignalCapabilityScope,
+  fields: Record<string, unknown>,
+) {
+  const name =
+    typeof fields.deployment === 'string' && fields.deployment
+      ? fields.deployment
+      : scope.defaultDeployment || data.default_deployment
+  return data.deployments.find((item) => item.deployment === name)
+}
+
 function boundResource(value: unknown): BoundResource | undefined {
   const deployment = bindingDeployment(value)
   return deployment ? { deployment } : undefined
@@ -53,13 +65,11 @@ export function decisionQuestionTypes(
   scope: SignalCapabilityScope,
   fields: Record<string, unknown>,
 ) {
-  if (!data) return []
-  const key =
-    typeof fields.deployment === 'string' && fields.deployment
-      ? fields.deployment
-      : scope.defaultDeployment || data.default_deployment
-  const native =
-    data.deployments.find((item) => item.deployment === key)?.native_question_types ?? []
+  return questionTypes(data ? decisionDeployment(data, scope, fields) : undefined)
+}
+
+function questionTypes(target?: DecisionTasks['deployments'][number]) {
+  const native = target?.native_question_types ?? []
   return [...new Set([...native, ...(native.includes('noul') ? ['set'] : [])])]
 }
 
@@ -72,9 +82,10 @@ export function signalAvailability(
 ): SignalAvailability {
   if (!data) return { supported: false, reason: 'Model capabilities are not available yet.' }
   if (signalType === 'systemone') {
-    const types = decisionQuestionTypes(data, scope, fields)
+    const target = decisionDeployment(data, scope, fields)
+    const types = questionTypes(target)
     const question = fields.question as Record<string, unknown> | undefined
-    if (!types.length)
+    if (!target || !types.length)
       return {
         supported: false,
         reason:
@@ -85,6 +96,27 @@ export function signalAvailability(
         supported: false,
         reason: `The selected System One deployment does not support ${question.type} questions.`,
       }
+    const input = fields.input as Record<string, unknown> | undefined
+    if (input?.audio === true)
+      return {
+        supported: false,
+        reason: `Turn off audio input for “${target.deployment}”. System One requests cannot carry audio.`,
+      }
+    for (const answerer of [target, ...(target.fallback_modalities ?? [])]) {
+      for (const medium of ['image', 'video']) {
+        if (input?.[medium] !== true) continue
+        if (medium === 'video' && answerer.schema_excludes_video)
+          return {
+            supported: false,
+            reason: `The API schema for “${answerer.deployment}” cannot carry video input. Turn off video or choose a compatible System One deployment.`,
+          }
+        if (answerer.modalities && !answerer.modalities.includes(medium))
+          return {
+            supported: false,
+            reason: `Deployment “${answerer.deployment}” does not read ${medium} input. Change the input or choose a compatible System One deployment.`,
+          }
+      }
+    }
     return available
   }
   const tasks = data.tasks.filter((task) =>
@@ -106,6 +138,7 @@ export function signalAvailability(
     // A deployment the task catalog does not list answers through its own
     // head or API; the Router checks that it can when the config is saved.
     if (!target && resource?.deployment && resource.explicit) continue
+    if (target?.task_capabilities_unknown && resource?.explicit) continue
     const capability = target?.tasks.find((item) => item.task_id === task.id)
     if (!capability?.supported)
       return {

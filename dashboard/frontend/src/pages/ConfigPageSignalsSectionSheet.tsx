@@ -225,7 +225,6 @@ export default function ConfigPageSignalSheet({
       return
     }
     if (!availability.supported) {
-      setError(availability.reason ?? 'This signal type is not available.')
       onViewChange('overview')
       return
     }
