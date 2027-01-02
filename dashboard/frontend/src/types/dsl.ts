@@ -124,9 +124,11 @@ export interface ASTModelRef {
   reasoning?: boolean
   effort?: string
   mode?: string
+  reasoningDescription?: string
   lora?: string
   paramSize?: string
   weight?: number
+  rung?: number
   reasoningFamily?: string
   pos: ASTPosition
 }
