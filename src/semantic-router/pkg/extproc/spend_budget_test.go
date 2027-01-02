@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -386,4 +387,344 @@ func TestRunBudgetFollowsTheSessionReplayRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+func spendAuthCount(v int64) llmprotocol.TokenCount {
+	return llmprotocol.TokenCount{Value: llmprotocol.Int64(v), Provenance: llmprotocol.UsageAuthoritative}
+}
+
+func spendAuthUsage(input, output int64) llmprotocol.Usage {
+	return llmprotocol.Usage{
+		State:       llmprotocol.UsageAvailable,
+		InputTotal:  spendAuthCount(input),
+		OutputTotal: spendAuthCount(output),
+		Total:       spendAuthCount(input + output),
+	}
+}
+
+func TestSettleRequestSpend_LooperStreaming(t *testing.T) {
+	t.Run("actual_usage_with_virtual_entry_model", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		ctx := spendTestContext(t, "alice", "synth-actual", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		if ctx.spend.estimate < 1.0 {
+			t.Fatalf("expected worst-case estimate >= 1.0, got %v", ctx.spend.estimate)
+		}
+		// Streamed Looper restores RequestModel to the virtual entry name while
+		// LooperTargetModel / VSRSelectedModel identify the dispatched synthesis model.
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		ctx.VSRSelectedModel = "priced"
+		ctx.SemanticResponse = &llmprotocol.Response{Usage: spendAuthUsage(10, 20)}
+
+		var replayUsage routerreplay.UsageCost
+		router.settleRequestSpend(ctx, &replayUsage)
+
+		// 10 input * $1/1M + 20 output * $1000/1M = $0.02001.
+		wantCost := 0.02001
+		report := replayUsage.CostAccounting.Budget
+		if report == nil || report.Settlement != store.BudgetSettledUsage {
+			t.Fatalf("budget report = %+v, want settlement=%q", report, store.BudgetSettledUsage)
+		}
+		if report.Charged == nil || math.Abs(*report.Charged-wantCost) > 1e-9 {
+			t.Fatalf("charged = %v, want %v (estimate was %v)", report.Charged, wantCost, ctx.spend.estimate)
+		}
+		if math.Abs(report.Remaining-(2.0-wantCost)) > 1e-6 {
+			t.Fatalf("remaining = %v, want %v", report.Remaining, 2.0-wantCost)
+		}
+		if ctx.RequestCostPriced {
+			t.Fatal("streamed Looper synthesis settlement must not mark cascade ctx.RequestCostPriced")
+		}
+	})
+
+	t.Run("provider_billed_cost_and_1h_cache_write", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		cacheWrite5m := 3.75
+		cacheWrite1h := 6.0
+		router.Config.ModelConfig["tiered"] = config.ModelParams{
+			Pricing: config.ModelPricing{
+				Currency:          "USD",
+				PromptPer1M:       3.0,
+				CacheWritePer1M:   &cacheWrite5m,
+				CacheWrite1hPer1M: &cacheWrite1h,
+				CompletionPer1M:   15.0,
+			},
+			MaxOutputTokens: 1000,
+		}
+
+		// Subcase A: provider-reported billed cost overrides token rates.
+		billed := 0.013
+		ctxBilled := spendTestContext(t, "alice", "synth-billed", "")
+		if refusal := router.reserveDispatchSpend(ctxBilled, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		usageBilled := spendAuthUsage(1000, 100)
+		usageBilled.BilledCost = &billed
+		ctxBilled.LooperStreamingActive = true
+		ctxBilled.RequestModel = "MoM"
+		ctxBilled.LooperTargetModel = "priced"
+		ctxBilled.SemanticResponse = &llmprotocol.Response{Usage: usageBilled}
+
+		var replayBilled routerreplay.UsageCost
+		router.settleRequestSpend(ctxBilled, &replayBilled)
+		reportBilled := replayBilled.CostAccounting.Budget
+		if reportBilled == nil || reportBilled.Settlement != store.BudgetSettledUsage ||
+			reportBilled.Charged == nil || math.Abs(*reportBilled.Charged-billed) > 1e-9 {
+			t.Fatalf("billed budget report = %+v, want charged=%v settlement=%q", reportBilled, billed, store.BudgetSettledUsage)
+		}
+
+		// Subcase B: fine-grained 1h cache write tier is preserved on synthesis usage.
+		ctxTiered := spendTestContext(t, "alice", "synth-tiered", "")
+		if refusal := router.reserveDispatchSpend(ctxTiered, "tiered", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctxTiered.LooperStreamingActive = true
+		ctxTiered.RequestModel = "vllm-sr/auto"
+		ctxTiered.VSRSelectedModel = "tiered"
+		ctxTiered.SemanticResponse = &llmprotocol.Response{
+			Usage: llmprotocol.Usage{
+				State:             llmprotocol.UsageAvailable,
+				InputTotal:        spendAuthCount(10000),
+				OutputTotal:       spendAuthCount(0),
+				Total:             spendAuthCount(10000),
+				InputCacheWrite:   spendAuthCount(10000),
+				InputCacheWrite5m: spendAuthCount(0),
+				InputCacheWrite1h: spendAuthCount(10000),
+			},
+		}
+
+		var replayTiered routerreplay.UsageCost
+		router.settleRequestSpend(ctxTiered, &replayTiered)
+		reportTiered := replayTiered.CostAccounting.Budget
+		// 10000 1h cache-write tokens at $6/1M = $0.06.
+		if reportTiered == nil || reportTiered.Settlement != store.BudgetSettledUsage ||
+			reportTiered.Charged == nil || math.Abs(*reportTiered.Charged-0.06) > 1e-9 {
+			t.Fatalf("tiered budget report = %+v, want charged=0.06 settlement=%q", reportTiered, store.BudgetSettledUsage)
+		}
+	})
+
+	t.Run("missing_authoritative_usage_falls_back_to_estimate", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		ctx := spendTestContext(t, "alice", "synth-missing", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		wantEstimate := ctx.spend.estimate
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		ctx.SemanticResponse = &llmprotocol.Response{Usage: llmprotocol.Usage{State: llmprotocol.UsageUnavailable}}
+
+		var replayUsage routerreplay.UsageCost
+		router.settleRequestSpend(ctx, &replayUsage)
+		report := replayUsage.CostAccounting.Budget
+		if report == nil || report.Settlement != store.BudgetSettledEstimate ||
+			report.Charged == nil || math.Abs(*report.Charged-spendbudget.Round(wantEstimate)) > 1e-9 {
+			t.Fatalf("missing usage budget report = %+v, want estimate=%v", report, wantEstimate)
+		}
+	})
+
+	t.Run("unpriced_and_currency_mismatch_fall_back_to_estimate", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{
+			Unpriced: config.BudgetUnpricedAllow,
+			Run:      &config.RunBudget{Limit: 2},
+		})
+		router.Config.ModelConfig["eur-priced"] = config.ModelParams{
+			Pricing:         config.ModelPricing{Currency: "EUR", PromptPer1M: 1, CompletionPer1M: 1000},
+			MaxOutputTokens: 1000,
+		}
+
+		for _, model := range []string{"unpriced", "eur-priced"} {
+			ctx := spendTestContext(t, "alice", "synth-"+model, "")
+			if refusal := router.reserveDispatchSpend(ctx, model, spendTestRequest(1000)); refusal != nil {
+				t.Fatalf("%s: %s", model, refusal.message)
+			}
+			ctx.LooperStreamingActive = true
+			ctx.RequestModel = "vllm-sr/auto"
+			ctx.LooperTargetModel = model
+			ctx.SemanticResponse = &llmprotocol.Response{Usage: spendAuthUsage(10, 20)}
+
+			var replayUsage routerreplay.UsageCost
+			router.settleRequestSpend(ctx, &replayUsage)
+			report := replayUsage.CostAccounting.Budget
+			if report == nil || report.Settlement != store.BudgetSettledEstimate ||
+				report.Charged == nil || *report.Charged != 0 {
+				t.Fatalf("%s: budget report = %+v, want estimate=0", model, report)
+			}
+		}
+	})
+
+	t.Run("fallback_model_uses_active_reservation_model", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		router.Config.ModelConfig["fallback-cheap"] = config.ModelParams{
+			Pricing:         config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 10},
+			MaxOutputTokens: 1000,
+		}
+
+		// Subcase A: failed synthesizer replaced by fallback candidate.
+		ctx := spendTestContext(t, "alice", "synth-fallback", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		ctx.VSRSelectedModel = "priced"
+		if refusal := router.reserveDispatchSpend(ctx, "fallback-cheap", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.SemanticResponse = &llmprotocol.Response{Usage: spendAuthUsage(2000, 100)}
+
+		var replayUsage routerreplay.UsageCost
+		router.settleRequestSpend(ctx, &replayUsage)
+		// 2000 input * $1/1M + 100 output * $10/1M = $0.003 (not priced's $0.102).
+		wantCost := 0.003
+		report := replayUsage.CostAccounting.Budget
+		if report == nil || report.Settlement != store.BudgetSettledUsage ||
+			report.Charged == nil || math.Abs(*report.Charged-wantCost) > 1e-9 {
+			t.Fatalf("fallback budget report = %+v, want charged=%v settlement=%q", report, wantCost, store.BudgetSettledUsage)
+		}
+
+		// Subcase B: refusal fallback fails and reverts to original refused hold.
+		ctxReverted := spendTestContext(t, "alice", "synth-refused-reverted", "")
+		if refusal := router.reserveDispatchSpend(ctxReverted, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctxReverted.LooperStreamingActive = true
+		ctxReverted.RequestModel = "vllm-sr/auto"
+		ctxReverted.LooperTargetModel = "priced"
+		ctxReverted.spend.setRefusedAside()
+		if refusal := router.reserveDispatchSpend(ctxReverted, "fallback-cheap", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctxReverted.spend.takeRefusedBack()
+		ctxReverted.SemanticResponse = &llmprotocol.Response{Usage: spendAuthUsage(10, 20)}
+
+		var replayReverted routerreplay.UsageCost
+		router.settleRequestSpend(ctxReverted, &replayReverted)
+		// Reverted to "priced": 10 input * $1/1M + 20 output * $1000/1M = $0.02001.
+		wantReverted := 0.02001
+		reportReverted := replayReverted.CostAccounting.Budget
+		if reportReverted == nil || reportReverted.Settlement != store.BudgetSettledUsage ||
+			reportReverted.Charged == nil || math.Abs(*reportReverted.Charged-wantReverted) > 1e-9 {
+			t.Fatalf("reverted budget report = %+v, want charged=%v settlement=%q", reportReverted, wantReverted, store.BudgetSettledUsage)
+		}
+	})
+}
+
+func TestFinishRequestSpend_LooperStreaming(t *testing.T) {
+	t.Run("partial_usage_on_aborted_stream", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		ctx := spendTestContext(t, "alice", "abort-partial", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		ctx.UpstreamStatusCode = http.StatusOK
+		ctx.SemanticStreamState = &semanticResponseStreamState{
+			usage: spendAuthUsage(500, 10),
+		}
+
+		router.finishRequestSpend(ctx)
+		// 500 input * $1/1M + 10 output * $1000/1M = $0.0105.
+		wantCost := 0.0105
+		report := ctx.spend.report
+		if report == nil || report.Settlement != store.BudgetSettledPartialUsage ||
+			report.Charged == nil || math.Abs(*report.Charged-wantCost) > 1e-9 {
+			t.Fatalf("partial abort report = %+v, want charged=%v settlement=%q", report, wantCost, store.BudgetSettledPartialUsage)
+		}
+	})
+
+	t.Run("stream_error_after_partial_usage_charges_partial", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		ctx := spendTestContext(t, "alice", "abort-error-partial", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		ctx.UpstreamStatusCode = http.StatusOK
+		ctx.SemanticStreamState = &semanticResponseStreamState{
+			terminal: true,
+			failed:   llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "overloaded", "upstream overloaded", nil),
+			usage:    spendAuthUsage(500, 10),
+		}
+
+		router.finishRequestSpend(ctx)
+		wantCost := 0.0105
+		report := ctx.spend.report
+		if report == nil || report.Settlement != store.BudgetSettledPartialUsage ||
+			report.Charged == nil || math.Abs(*report.Charged-wantCost) > 1e-9 {
+			t.Fatalf("failed partial report = %+v, want charged=%v settlement=%q", report, wantCost, store.BudgetSettledPartialUsage)
+		}
+	})
+
+	t.Run("abort_without_usage_on_200_charges_estimate_and_non2xx_releases", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+
+		failed := spendTestContext(t, "alice", "abort-502", "")
+		if refusal := router.reserveDispatchSpend(failed, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		failed.LooperStreamingActive = true
+		failed.RequestModel = "vllm-sr/auto"
+		failed.LooperTargetModel = "priced"
+		failed.UpstreamStatusCode = http.StatusBadGateway
+		router.finishRequestSpend(failed)
+		if report := failed.spend.report; report == nil || report.Settlement != store.BudgetSettledReleased || *report.Charged != 0 {
+			t.Fatalf("non-2xx abort report = %+v, want released", report)
+		}
+
+		answered := spendTestContext(t, "alice", "abort-200-no-usage", "")
+		if refusal := router.reserveDispatchSpend(answered, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		wantEstimate := answered.spend.estimate
+		answered.LooperStreamingActive = true
+		answered.RequestModel = "vllm-sr/auto"
+		answered.LooperTargetModel = "priced"
+		answered.UpstreamStatusCode = http.StatusOK
+		answered.SemanticStreamState = &semanticResponseStreamState{}
+		router.finishRequestSpend(answered)
+		if report := answered.spend.report; report == nil || report.Settlement != store.BudgetSettledEstimate ||
+			report.Charged == nil || math.Abs(*report.Charged-spendbudget.Round(wantEstimate)) > 1e-9 {
+			t.Fatalf("200 abort without usage report = %+v, want estimate=%v", report, wantEstimate)
+		}
+	})
+
+	t.Run("fallback_partial_usage_uses_active_reservation_model", func(t *testing.T) {
+		router := spendTestRouter(config.BudgetsConfig{Run: &config.RunBudget{Limit: 2}})
+		router.Config.ModelConfig["fallback-cheap"] = config.ModelParams{
+			Pricing:         config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 10},
+			MaxOutputTokens: 1000,
+		}
+		ctx := spendTestContext(t, "alice", "abort-fallback-partial", "")
+		if refusal := router.reserveDispatchSpend(ctx, "priced", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.LooperStreamingActive = true
+		ctx.RequestModel = "vllm-sr/auto"
+		ctx.LooperTargetModel = "priced"
+		if refusal := router.reserveDispatchSpend(ctx, "fallback-cheap", spendTestRequest(1000)); refusal != nil {
+			t.Fatal(refusal.message)
+		}
+		ctx.UpstreamStatusCode = http.StatusOK
+		ctx.SemanticStreamState = &semanticResponseStreamState{
+			usage: spendAuthUsage(2000, 100),
+		}
+
+		router.finishRequestSpend(ctx)
+		wantCost := 0.003
+		report := ctx.spend.report
+		if report == nil || report.Settlement != store.BudgetSettledPartialUsage ||
+			report.Charged == nil || math.Abs(*report.Charged-wantCost) > 1e-9 {
+			t.Fatalf("fallback partial abort report = %+v, want charged=%v settlement=%q", report, wantCost, store.BudgetSettledPartialUsage)
+		}
+	})
 }

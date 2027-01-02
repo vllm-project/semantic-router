@@ -44,14 +44,16 @@ type requestSpend struct {
 	currency string
 	// model is the model the client asked for, which the record of a refusal
 	// names as the request's own.
-	model    string
-	hold     *spendbudget.Hold
-	estimate float64
+	model     string
+	hold      *spendbudget.Hold
+	holdModel string
+	estimate  float64
 	// refusedHold is the reservation of a refused call while another vendor is
 	// asked in its place. The request pays for one of the two calls, so hold
 	// is only what the other vendor's may cost beyond it.
-	refusedHold *spendbudget.Hold
-	charged     float64
+	refusedHold      *spendbudget.Hold
+	refusedHoldModel string
+	charged          float64
 	// metered counts the Router model calls already charged.
 	metered  int
 	unpriced int
@@ -184,7 +186,7 @@ func (r *OpenAIRouter) reserveDispatchSpend(ctx *RequestContext, model string, r
 	if refusal != nil {
 		return spend.refused(refusal)
 	}
-	spend.hold, spend.estimate = hold, estimate
+	spend.hold, spend.holdModel, spend.estimate = hold, model, estimate
 	status, _ := spendbudget.Process().Tightest(spend.limits)
 	spend.setReport(status, estimate)
 	return nil
@@ -232,8 +234,12 @@ func (r *OpenAIRouter) settleRequestSpend(ctx *RequestContext, replayUsage *rout
 		return
 	}
 	r.chargeRouterModelCalls(ctx, spend)
-	if ctx.RequestCostPriced && normalizeReplayCurrency(ctx.RequestCostCurrency) == spend.currency {
-		spend.settle(ctx.RequestCost, store.BudgetSettledUsage)
+	var looperUsage *llmprotocol.Usage
+	if ctx.SemanticResponse != nil {
+		looperUsage = &ctx.SemanticResponse.Usage
+	}
+	if cost, currency, priced := r.settledRequestSpendCost(ctx, looperUsage); priced && currency == spend.currency {
+		spend.settle(cost, store.BudgetSettledUsage)
 	} else {
 		spend.settle(spend.estimate, store.BudgetSettledEstimate)
 	}
@@ -282,8 +288,18 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 		}
 		response = &decoded
 	}
-	usage := responseUsageFromSemanticUsage(response.Usage)
-	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)
+	return r.priceSemanticUsageForModel(ctx.RequestModel, response.Usage)
+}
+
+// priceSemanticUsageForModel prices a single call's authoritative semantic
+// usage against model, preserving provider-billed charges and fine-grained
+// cache tiers such as one-hour cache writes.
+func (r *OpenAIRouter) priceSemanticUsageForModel(model string, semUsage llmprotocol.Usage) (float64, string, bool) {
+	if r == nil || r.Config == nil {
+		return 0, "", false
+	}
+	usage := responseUsageFromSemanticUsage(semUsage)
+	pricing, priced := r.Config.GetFullModelPricing(model)
 	if usage.invalid || usage.billedCost == nil && (!priced || !responseUsageHasPricableBreakdown(usage)) {
 		return 0, "", false
 	}
@@ -291,8 +307,28 @@ func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Respon
 	if priced {
 		rates = &pricing
 	}
-	cost, currency, _, _ := responseCost(usage, rates)
+	cost, currency, _, ok := responseCost(usage, rates)
+	if !ok {
+		return 0, "", false
+	}
 	return cost, normalizeReplayCurrency(currency), true
+}
+
+func (r *OpenAIRouter) settledRequestSpendCost(ctx *RequestContext, looperUsage *llmprotocol.Usage) (float64, string, bool) {
+	if ctx.LooperStreamingActive {
+		if looperUsage == nil {
+			return 0, "", false
+		}
+		model := firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel)
+		if ctx.spend != nil && ctx.spend.holdModel != "" {
+			model = ctx.spend.holdModel
+		}
+		return r.priceSemanticUsageForModel(model, *looperUsage)
+	}
+	if ctx.RequestCostPriced {
+		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
+	}
+	return 0, "", false
 }
 
 // releaseFailedSpend ends the reservation of a call no provider answered as
@@ -319,12 +355,15 @@ func (r *OpenAIRouter) finishRequestSpend(ctx *RequestContext) {
 	spend := ctx.spend
 	changed := r.chargeRouterModelCalls(ctx, spend)
 	if spend.hold != nil {
-		switch {
-		case ctx.RequestCostPriced && normalizeReplayCurrency(ctx.RequestCostCurrency) == spend.currency:
-			spend.settle(ctx.RequestCost, store.BudgetSettledPartialUsage)
-		case ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices:
+		var looperUsage *llmprotocol.Usage
+		if state := ctx.SemanticStreamState; state != nil && (!state.terminal || state.failed != nil) {
+			looperUsage = &state.usage
+		}
+		if cost, currency, priced := r.settledRequestSpendCost(ctx, looperUsage); priced && currency == spend.currency {
+			spend.settle(cost, store.BudgetSettledPartialUsage)
+		} else if ctx.UpstreamStatusCode >= http.StatusOK && ctx.UpstreamStatusCode < http.StatusMultipleChoices {
 			spend.settle(spend.estimate, store.BudgetSettledEstimate)
-		default:
+		} else {
 			spend.settle(0, store.BudgetSettledReleased)
 		}
 		changed = true
@@ -422,7 +461,7 @@ func (s *requestSpend) recheck(refusal *budgetRefusal) *budgetRefusal {
 func (s *requestSpend) settle(actual float64, settlement string) {
 	s.hold.Settle(actual)
 	s.refusedHold.Release()
-	s.hold, s.refusedHold = nil, nil
+	s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = nil, "", nil, ""
 	s.add(actual, 0)
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	if s.report == nil {
@@ -445,7 +484,7 @@ func (s *requestSpend) reserve(estimate float64) (*spendbudget.Hold, *spendbudge
 // another vendor is asked in its place, until that vendor's call settles.
 func (s *requestSpend) setRefusedAside() {
 	if s != nil {
-		s.hold, s.refusedHold = nil, s.hold
+		s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = nil, "", s.hold, s.holdModel
 	}
 }
 
@@ -456,7 +495,7 @@ func (s *requestSpend) takeRefusedBack() {
 		return
 	}
 	s.hold.Release()
-	s.hold, s.refusedHold = s.refusedHold, nil
+	s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = s.refusedHold, s.refusedHoldModel, nil, ""
 	s.estimate = s.hold.Estimate()
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	s.setReport(status, s.estimate)
