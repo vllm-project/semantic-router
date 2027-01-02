@@ -5,13 +5,14 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import dtypes
 from .errors import PackageError, PlacementError, UnsupportedDeviceError
 from .plugins import registry
 from .plugins.base import Accelerator, DeviceInfo, ModelSpec
 from .registry.artifacts import safetensors_header
+from .split import Split
 
 DEVICE = re.compile(r"(?P<kind>[a-z][a-z0-9_]*)(?::(?P<index>\d+))?\Z")
 DTYPE_BYTES = {"float32": 4, "bfloat16": 2, "float16": 2}
@@ -151,6 +152,32 @@ def estimate_bytes(
         held = parameters
     weights += int(weights * RESIDENT_HEADROOM)
     return weights + (parameters - held) * FP32_BYTES + ACTIVATION_RESERVE
+
+
+def check_towers(spec: ModelSpec, accelerator: Accelerator, split: Split) -> None:
+    """Refuse a ``split`` whose separate tower device lacks room for the towers and their activation reserve."""
+    device = split.devices[split.towers]
+    if not spec.towers or device == split.devices[split.layers[0]]:
+        return
+    parameters = sum(
+        math.prod(meta["shape"])
+        for tower in spec.towers.values()
+        for path in tower.weight_files
+        for name, meta in safetensors_header(path).items()
+        if name != "__metadata__" and name.startswith(tower.weight_prefix)
+    )
+    (tower, *_) = spec.towers.values()
+    needed = estimate_bytes(replace(spec, backbone=tower), parameters, accelerator.name)
+    for info in accelerator.devices():
+        if (
+            accelerator.torch_device(info) == device
+            and info.free_memory is not None
+            and info.free_memory < needed
+        ):
+            raise PlacementError(
+                f"{info.label}: the towers of {spec.name} need about "
+                f"{needed / GIB:.1f} GiB, {info.free_memory / GIB:.1f} GiB free"
+            )
 
 
 def place(
