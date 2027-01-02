@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_deadline",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -29,6 +30,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_deadline",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -46,6 +48,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_deadline",
         "model": "public-model",
         "object": "chat.completion.chunk"

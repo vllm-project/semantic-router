@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "obfuscation": "\u003crandom\u003e",
@@ -31,6 +32,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "obfuscation": "\u003crandom\u003e",
@@ -48,6 +50,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "obfuscation": "\u003crandom\u003e",
@@ -59,6 +62,7 @@
       "event": "",
       "data": {
         "choices": [],
+        "created": 100,
         "id": "response_1",
         "model": "public-model",
         "obfuscation": "\u003crandom\u003e",

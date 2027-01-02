@@ -12,6 +12,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "chatcmpl_crlf",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -29,6 +30,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "chatcmpl_crlf",
         "model": "public-model",
         "object": "chat.completion.chunk"
@@ -44,6 +46,7 @@
             "index": 0
           }
         ],
+        "created": 100,
         "id": "chatcmpl_crlf",
         "model": "public-model",
         "object": "chat.completion.chunk"
