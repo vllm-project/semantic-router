@@ -1320,6 +1320,7 @@ profiles:
     selection: pr
     paths:
       - e2e/profiles/looper/**
+      - deploy/kubernetes/routing-strategies/aigw-resources/gwapi-resources.yaml
       - e2e/testcases/looper_*.go
       - src/semantic-router/pkg/looper/**
       - src/semantic-router/pkg/extproc/req_filter_looper*.go

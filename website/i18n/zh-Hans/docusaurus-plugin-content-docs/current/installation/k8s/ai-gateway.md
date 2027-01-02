@@ -99,7 +99,7 @@ kubectl get pods -n vllm-semantic-router-system
 
 ```bash
 export AIGW_VERSION=v1.0.0
-export ENVOY_GATEWAY_VERSION=v1.8.1
+export ENVOY_GATEWAY_VERSION=v1.8.6
 
 helm upgrade -i eg oci://docker.io/envoyproxy/gateway-helm \
   --version "${ENVOY_GATEWAY_VERSION}" \
@@ -141,7 +141,7 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 
 ## 步骤 6：创建 Gateway API 资源
 
-为 AI gateway 创建所需的 Gateway API 资源：
+为 AI gateway 创建所需的 Gateway API 资源。该文件中的 `EnvoyProxy` 将 Envoy 镜像设为 `v1.38.9`。如果使用自己的 `EnvoyProxy`，请使用该版本或更高版本：`v1.38.4` 之前的 Envoy 有时会丢失流式响应的正文，而 Envoy Gateway `v1.8.6` 默认安装的 `v1.38.8` 镜像仍[信任已泄露的 eMudhra CA](https://gateway.envoyproxy.io/news/releases/notes/v1.8.6/#upgrading-envoy-proxy-to-v1389)。
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/refs/heads/main/deploy/kubernetes/ai-gateway/aigw-resources/gwapi-resources.yaml

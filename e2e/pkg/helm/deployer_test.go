@@ -49,7 +49,7 @@ func TestCatalogedGatewayInstallOptions(t *testing.T) {
 			options:   EnvoyGatewayRelease,
 			release:   "eg",
 			namespace: "envoy-gateway-system",
-			version:   "v1.6.0",
+			version:   "v1.8.6",
 			timeout:   "10m",
 		},
 		{
@@ -57,7 +57,7 @@ func TestCatalogedGatewayInstallOptions(t *testing.T) {
 			options:   AIGatewayCRDRelease,
 			release:   "aieg-crd",
 			namespace: "envoy-ai-gateway-system",
-			version:   "v0.4.0",
+			version:   "v1.0.0",
 			timeout:   "10m",
 		},
 		{
@@ -65,7 +65,7 @@ func TestCatalogedGatewayInstallOptions(t *testing.T) {
 			options:   AIGatewayRelease,
 			release:   "aieg",
 			namespace: "envoy-ai-gateway-system",
-			version:   "v0.4.0",
+			version:   "v1.0.0",
 			timeout:   "10m",
 		},
 	}

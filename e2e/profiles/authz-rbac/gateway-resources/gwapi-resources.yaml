@@ -16,6 +16,7 @@ spec:
     kubernetes:
       envoyDeployment:
         container:
+          image: docker.io/envoyproxy/envoy:distroless-v1.38.9
           resources: {}
   logging:
     level:
@@ -114,7 +115,9 @@ spec:
       op: add
       path: /default_filter_chain/filters/0/typed_config/http_filters/0
       value:
-        name: envoy.filters.http.lua
+        # Not envoy.filters.http.lua: Agent Router puts its own processor ahead of
+        # the first filter with that prefix, and it has to run after the Router.
+        name: strip-identity-headers
         typedConfig:
           '@type': type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
           inlineCode: |

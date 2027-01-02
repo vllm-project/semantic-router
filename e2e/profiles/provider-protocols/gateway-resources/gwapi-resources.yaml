@@ -16,6 +16,7 @@ spec:
     kubernetes:
       envoyDeployment:
         container:
+          image: docker.io/envoyproxy/envoy:distroless-v1.38.9
           resources: {}
   logging:
     level:

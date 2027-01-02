@@ -129,7 +129,7 @@ Install the Envoy Gateway release supported by Agent Router `v1.0.0`:
 
 ```bash
 export AIGW_VERSION=v1.0.0
-export ENVOY_GATEWAY_VERSION=v1.8.1
+export ENVOY_GATEWAY_VERSION=v1.8.6
 
 helm upgrade -i eg oci://docker.io/envoyproxy/gateway-helm \
   --version "${ENVOY_GATEWAY_VERSION}" \
@@ -172,7 +172,11 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 
 ## Step 6: Create Gateway API Resources
 
-Create the necessary Gateway API resources for the AI gateway:
+Create the necessary Gateway API resources for the AI gateway. The `EnvoyProxy`
+in this file sets the Envoy image to `v1.38.9`. Use that version or a later one in
+an `EnvoyProxy` of your own: Envoy before `v1.38.4` sometimes drops the body of a
+streamed answer, and the `v1.38.8` image that Envoy Gateway `v1.8.6` installs by
+default still [trusts the compromised eMudhra CAs](https://gateway.envoyproxy.io/news/releases/notes/v1.8.6/#upgrading-envoy-proxy-to-v1389).
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/refs/heads/main/deploy/kubernetes/ai-gateway/aigw-resources/gwapi-resources.yaml
