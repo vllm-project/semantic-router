@@ -135,6 +135,7 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 		ConversationID: response.ConversationID, Usage: response.Usage,
 		Instructions: response.Instructions, RequestEcho: state.RequestEcho,
 		Metadata: response.Metadata, Error: response.Error,
+		InChainSession: ctx.SessionID == state.SessionTrackingID,
 	}
 	if err := r.ResponseAPIFilter.store.StoreResponse(ctx.TraceContext, stored); err != nil {
 		state.PersistenceErr = err

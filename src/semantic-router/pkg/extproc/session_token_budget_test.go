@@ -1,13 +1,16 @@
 package extproc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -101,6 +104,15 @@ func TestSessionTokenBudgetCountsEveryLooperCall(t *testing.T) {
 	requireSessionBudgetRefusal(t, h.chat("LOOPER question", "loop"), "4200 has 0 left")
 }
 
+// One model of an escalation leaves its usage out. The session is charged the
+// 2100 tokens of the other one, not the 127 that the turn held.
+func TestSessionTokenBudgetKeepsWhatTheOtherLooperCallsReported(t *testing.T) {
+	h := newSessionTokenRoute(t, 2150)
+	response := h.chat("LOOPER PARTLY question", "loop")
+	require.Equal(t, http.StatusOK, response.Status, string(response.Body))
+	requireSessionBudgetRefusal(t, h.chat("question", "loop"), "2150 has 50 left")
+}
+
 // The entrypoint a Looper request names has no output limit, so the turn holds
 // the most one of its models may write: 1000 tokens here, and 4096 without a
 // limit.
@@ -117,22 +129,25 @@ func TestSessionTokenBudgetHoldsTheLargestLooperCall(t *testing.T) {
 	require.Equal(t, "big", router.largestLooperCall(run, &llmprotocol.Request{Model: "vllm-sr/auto"}))
 }
 
-// A stored Responses chain is one session from its first turn, though that turn
-// ran before the chain had its key.
+// A stored Responses chain is one session from its first turn. That turn runs in
+// the chain's session only when its request sets store itself, and counts once
+// either way.
 func TestSessionTokenBudgetCoversAResponsesChainFromItsFirstTurn(t *testing.T) {
 	for _, test := range []struct {
 		limit, turns int
-		left         string
+		store, left  string
 	}{
-		{4300, 2, "4300 has 100 left"},
-		{2000, 1, "2000 has 0 left"}, // the first turn alone used more
+		{4300, 2, "", "4300 has 100 left"},
+		{4300, 2, `"store":true,`, "4300 has 100 left"},
+		{2000, 1, "", "2000 has 0 left"}, // the first turn alone used more
+		{2000, 1, `"store":true,`, "2000 has 0 left"},
 	} {
-		t.Run(fmt.Sprint(test.limit), func(t *testing.T) {
+		t.Run(fmt.Sprint(test.limit, test.store), func(t *testing.T) {
 			h := newSessionTokenRoute(t, test.limit)
 			previous := ""
 			turn := func() *routing.Response {
 				response := h.send("/v1/responses", fmt.Sprintf(
-					`{"model":"vllm-sr/auto","max_output_tokens":100,"input":"question","previous_response_id":%q}`, previous), nil)
+					`{"model":"vllm-sr/auto",%s"max_output_tokens":100,"input":"question","previous_response_id":%q}`, test.store, previous), nil)
 				var answer struct{ ID string }
 				require.NoError(t, json.Unmarshal(response.Body, &answer))
 				previous = answer.ID
@@ -203,6 +218,21 @@ func TestSessionTokenHoldEndsWithTheUsageItsTurnReports(t *testing.T) {
 			ctx.UpstreamStatusCode = http.StatusOK
 			r.reportSemanticStreamingUsage(ctx, time.Second, invalidResponseTerminalUsage("authoritative_usage_missing"))
 		}, true},
+		{"a streamed Looper run with one call that left usage out", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10, Unreported: true}
+			r.reportSemanticStreamingUsage(ctx, time.Second, responseUsageMetrics{promptTokens: 10, completionTokens: 10})
+		}, true},
+		{"a streamed Looper run that was cut short", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10}
+			r.settleAbortedLooperStreamingUsage(ctx, context.Canceled)
+		}, true},
+		{"a streamed Looper run whose calls all reported", func(r *OpenAIRouter, ctx *RequestContext) {
+			ctx.UpstreamStatusCode, ctx.LooperStreamingActive = http.StatusOK, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{PromptTokens: 5, CompletionTokens: 5, TotalTokens: 10}
+			r.reportSemanticStreamingUsage(ctx, time.Second, responseUsageMetrics{promptTokens: 10, completionTokens: 10})
+		}, false},
 		{"a failed Looper run whose calls left usage out", func(_ *OpenAIRouter, ctx *RequestContext) {
 			recordLooperIntermediateRejectedUsage(ctx, "", "", looperFailureEvidence{usage: looper.TokenUsage{Unreported: true}})
 		}, true},
@@ -225,6 +255,52 @@ func TestSessionTokenHoldEndsWithTheUsageItsTurnReports(t *testing.T) {
 			_, refusal = h.reserveTurn(SessionProvenanceHeader)
 			require.Equal(t, test.charged, refusal != nil)
 			require.False(t, refusal != nil && refusal.inFlight, "the hold is still open")
+		})
+	}
+}
+
+// The shared store learns a turn's usage when its hold closes. A Looper stream
+// that was cut short has recorded what its calls reported by then, and the store
+// is charged for that as well.
+func TestSessionTokenBudgetChargesACutLooperRunInTheSharedStore(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		prompt, output     int64
+		upstream, expected int
+	}{
+		{"less than the hold", 5, 5, http.StatusOK, 110},
+		{"more than the hold", 300, 200, http.StatusOK, 500},
+		{"no answer to charge", 5, 5, 0, 10},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newSessionTokenRoute(t, 1000)
+			server := miniredis.RunT(t)
+			store, err := sessiontelemetry.NewRedisRouterSessionStateStore(
+				sessiontelemetry.RedisRouterSessionStoreConfig{Address: server.Addr(), Timeout: time.Second})
+			require.NoError(t, err)
+			sessiontelemetry.SetRouterSessionStateStore(store)
+			t.Cleanup(func() { sessiontelemetry.SetRouterSessionStateStore(nil) })
+
+			ctx, refusal := h.reserveTurn(SessionProvenanceHeader)
+			require.Nil(t, refusal)
+			ctx.sessionTokens.prompt, ctx.sessionTokens.output = 10, 100
+			ctx.RequestModel, ctx.UpstreamStatusCode, ctx.LooperStreamingActive = "main-model", test.upstream, true
+			ctx.LooperIntermediateUsage = looper.TokenUsage{
+				PromptTokens: test.prompt, CompletionTokens: test.output, TotalTokens: test.prompt + test.output,
+			}
+			h.router.settleAbortedLooperStreamingUsage(ctx, context.Canceled)
+			finishSessionTokens(ctx)
+
+			for _, key := range server.Keys() {
+				if strings.HasSuffix(key, "#reservations") {
+					fields, err := server.HKeys(key)
+					require.NoError(t, err)
+					require.Equal(t, []string{"settled"}, fields)
+					require.Equal(t, strconv.Itoa(test.expected), server.HGet(key, "settled"))
+					return
+				}
+			}
+			t.Fatal("the shared store holds no ledger of the session")
 		})
 	}
 }

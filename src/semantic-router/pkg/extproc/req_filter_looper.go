@@ -873,8 +873,8 @@ func (r *OpenAIRouter) recordSuccessfulLooperExecution(
 	usage := looperResponseUsageMetrics(resp.Usage)
 	recordSessionTurn(reqCtx, usage, sessiontelemetry.TurnPricing{})
 	// No upstream status says later that the models answered, so a turn whose
-	// calls left usage out is charged its hold here.
-	endSessionHold(reqCtx, usage.invalid)
+	// calls left usage out is charged here.
+	endLooperHold(reqCtx, resp.Usage, usage.invalid)
 
 	// Update router replay with success status (looper returns immediate response with 200)
 	r.updateRouterReplayStatus(reqCtx, 200, false)
