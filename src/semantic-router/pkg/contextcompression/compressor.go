@@ -3,7 +3,9 @@ package contextcompression
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -27,7 +29,7 @@ type scoredChunk struct {
 	index int
 	text  string
 	score float64
-	token int
+	size  textSize
 }
 
 // CompressToolOutput keeps query-relevant, leading, and trailing chunks within
@@ -45,7 +47,7 @@ func compressToolOutput(content string, query string, originalTokens int, minTok
 	}
 
 	if isJSONObjectOrArray(content) {
-		if result, ok := compressJSON(content, query, originalTokens, targetTokens); ok {
+		if result, ok := compressJSON(content, newQueryTerms(query), originalTokens, targetTokens); ok {
 			return result
 		}
 		return unchangedResult(content, originalTokens)
@@ -60,7 +62,7 @@ func compressToolOutput(content string, query string, originalTokens int, minTok
 		return unchangedResult(content, originalTokens)
 	}
 
-	return compressText(content, query, originalTokens, targetTokens)
+	return compressText(content, newQueryTerms(query), originalTokens, targetTokens)
 }
 
 // jsonStringScalar reports whether content is a JSON string document and
@@ -88,7 +90,7 @@ func isJSONScalar(content string) bool {
 // compressJSONString compresses the decoded text of a JSON string document and
 // re-encodes the survivor, so a valid JSON input stays valid JSON.
 func compressJSONString(content string, decoded string, query string, originalTokens int, targetTokens int) Result {
-	inner := compressText(decoded, query, estimateTokens(decoded), targetTokens)
+	inner := compressText(decoded, newQueryTerms(query), estimateTokens(decoded), targetTokens)
 	if !inner.Applied {
 		return unchangedResult(content, originalTokens)
 	}
@@ -111,7 +113,7 @@ func compressJSONString(content string, decoded string, query string, originalTo
 	}
 }
 
-func compressText(content string, query string, originalTokens int, targetTokens int) Result {
+func compressText(content string, query *queryTerms, originalTokens int, targetTokens int) Result {
 	chunks := chunkText(content, targetTokens)
 	if len(chunks) < 2 {
 		return unchangedResult(content, originalTokens)
@@ -159,8 +161,7 @@ func unchangedResult(content string, originalTokens int) Result {
 	}
 }
 
-func scoreChunks(chunks []string, query string) []scoredChunk {
-	queryTerms := tokenizeTerms(query)
+func scoreChunks(chunks []string, query *queryTerms) []scoredChunk {
 	documentTerms := make([][]string, len(chunks))
 	documentFrequency := make(map[string]int)
 	totalDocumentLength := 0
@@ -182,7 +183,7 @@ func scoreChunks(chunks []string, query string) []scoredChunk {
 	scored := make([]scoredChunk, 0, len(chunks))
 	for index, chunk := range chunks {
 		score := bm25Score(
-			queryTerms,
+			query,
 			documentTerms[index],
 			documentFrequency,
 			len(chunks),
@@ -195,27 +196,20 @@ func scoreChunks(chunks []string, query string) []scoredChunk {
 			index: index,
 			text:  chunk,
 			score: score,
-			token: estimateTokens(chunk),
+			size:  sizeOfText(chunk),
 		})
 	}
 	return scored
 }
 
 func selectChunks(scored []scoredChunk, targetTokens int) []scoredChunk {
-	selected := make([]scoredChunk, 0, len(scored))
-	selectedIndexes := make(map[int]struct{}, len(scored))
+	selection := newChunkSelection(len(scored), targetTokens)
 
 	// Reserve the strongest relevance match before adding boundaries. Adding
 	// both boundaries first can consume the budget with two omission markers
 	// and starve the only chunk that answers the user's query.
 	if len(scored) > 0 {
-		selected = appendIfFits(
-			selected,
-			selectedIndexes,
-			scored[0],
-			len(scored),
-			targetTokens,
-		)
+		selection.addIfFits(scored[0])
 	}
 
 	// Preserve boundaries when they still fit. The final relevance pass fills
@@ -225,36 +219,59 @@ func selectChunks(scored []scoredChunk, targetTokens int) []scoredChunk {
 			if candidate.index != boundary {
 				continue
 			}
-			selected = appendIfFits(selected, selectedIndexes, candidate, len(scored), targetTokens)
+			selection.addIfFits(candidate)
 			break
 		}
 	}
 	for _, candidate := range scored {
-		if candidate.token <= 0 {
+		if candidate.size.tokens() <= 0 {
 			continue
 		}
-		selected = appendIfFits(selected, selectedIndexes, candidate, len(scored), targetTokens)
+		selection.addIfFits(candidate)
 	}
-	return selected
+	return selection.chunks
 }
 
-func appendIfFits(
-	selected []scoredChunk,
-	selectedIndexes map[int]struct{},
-	candidate scoredChunk,
-	totalChunks int,
-	targetTokens int,
-) []scoredChunk {
-	if _, exists := selectedIndexes[candidate.index]; exists {
-		return selected
+// chunkSelection is the chunks kept so far and the size of their joined text,
+// kept up to date so that a candidate is checked without joining them again.
+type chunkSelection struct {
+	chunks       []scoredChunk
+	kept         []bool   // by chunk index
+	stretches    int      // of consecutive kept chunks; an omission marker joins two
+	size         textSize // of the kept chunks, without the markers
+	marker       textSize
+	targetTokens int
+}
+
+func newChunkSelection(totalChunks int, targetTokens int) *chunkSelection {
+	return &chunkSelection{
+		chunks:       make([]scoredChunk, 0, totalChunks),
+		kept:         make([]bool, totalChunks),
+		marker:       sizeOfText(omissionMarker),
+		targetTokens: targetTokens,
 	}
-	trial := append(append([]scoredChunk(nil), selected...), candidate)
-	body, _ := joinSelectedChunks(trial, totalChunks)
-	if estimateTokens(body) > targetTokens {
-		return selected
+}
+
+// addIfFits keeps the candidate when the text joinSelectedChunks makes of it
+// and the chunks kept so far is within the target.
+func (s *chunkSelection) addIfFits(candidate scoredChunk) {
+	if s.kept[candidate.index] {
+		return
 	}
-	selectedIndexes[candidate.index] = struct{}{}
-	return append(selected, candidate)
+	stretches := s.stretches + 1
+	if candidate.index > 0 && s.kept[candidate.index-1] {
+		stretches--
+	}
+	if candidate.index+1 < len(s.kept) && s.kept[candidate.index+1] {
+		stretches--
+	}
+	size := s.size.add(candidate.size, 1)
+	if size.add(s.marker, stretches-1).tokens() > s.targetTokens {
+		return
+	}
+	s.chunks = append(s.chunks, candidate)
+	s.kept[candidate.index] = true
+	s.stretches, s.size = stretches, size
 }
 
 func joinSelectedChunks(selected []scoredChunk, totalChunks int) (string, int) {
@@ -309,37 +326,33 @@ func splitBoundedChunk(text string, maxTokens int) []string {
 
 func splitWords(words []string, maxTokens int) []string {
 	chunks := make([]string, 0, len(words))
-	current := make([]string, 0)
-	for _, word := range words {
-		trial := strings.Join(current, " ")
-		if trial != "" {
-			trial += " "
+	start := 0
+	var size textSize
+	for index, word := range words {
+		wordSize := sizeOfText(word)
+		trial := size.add(wordSize, 1)
+		if index > start && trial.tokens() > maxTokens {
+			chunks = append(chunks, strings.Join(words[start:index], " "))
+			start, trial = index, wordSize
 		}
-		trial += word
-		if len(current) > 0 && estimateTokens(trial) > maxTokens {
-			chunks = append(chunks, strings.Join(current, " "))
-			current = current[:0]
-		}
-		current = append(current, word)
+		size = trial
 	}
-	if len(current) > 0 {
-		chunks = append(chunks, strings.Join(current, " "))
+	if start < len(words) {
+		chunks = append(chunks, strings.Join(words[start:], " "))
 	}
 	return chunks
 }
 
 func splitRunes(runes []rune, maxTokens int) []string {
 	chunks := make([]string, 0)
-	start := 0
-	for start < len(runes) {
-		stop := start + 1
-		for stop <= len(runes) && estimateTokens(string(runes[start:stop])) <= maxTokens {
-			stop++
-		}
-		stop--
-		if stop <= start {
-			stop = start + 1
-		}
+	for start := 0; start < len(runes); {
+		// A longer prefix never estimates to fewer tokens, and a token is at
+		// most four bytes, so the longest one that fits can be searched for.
+		longest := min(len(runes)-start, 4*max(1, maxTokens))
+		size := sort.Search(longest, func(shorter int) bool {
+			return estimateTokens(string(runes[start:start+shorter+1])) > maxTokens
+		})
+		stop := start + max(1, size)
 		chunks = append(chunks, string(runes[start:stop]))
 		start = stop
 	}
@@ -386,33 +399,71 @@ func isCJK(value rune) bool {
 	return unicode.In(value, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
+// queryTerms are a query's distinct terms, each with the position it first
+// takes. The strings of one JSON document share their query's terms, and each
+// key adds its own.
+type queryTerms struct {
+	outer     *queryTerms
+	positions map[string]int // of the terms outer lacks
+	count     int            // with outer's
+}
+
+func newQueryTerms(query string) *queryTerms {
+	return (*queryTerms)(nil).with(query)
+}
+
+// with is the terms of the query followed by text.
+func (q *queryTerms) with(text string) *queryTerms {
+	added := &queryTerms{outer: q, positions: map[string]int{}}
+	if q != nil {
+		added.count = q.count
+	}
+	for _, term := range tokenizeTerms(text) {
+		if _, seen := added.position(term); !seen {
+			added.positions[term] = added.count
+			added.count++
+		}
+	}
+	if q != nil && len(added.positions) == 0 {
+		return q
+	}
+	return added
+}
+
+func (q *queryTerms) position(term string) (int, bool) {
+	for ; q != nil; q = q.outer {
+		if position, ok := q.positions[term]; ok {
+			return position, true
+		}
+	}
+	return 0, false
+}
+
 func bm25Score(
-	queryTerms []string,
+	query *queryTerms,
 	documentTerms []string,
 	documentFrequency map[string]int,
 	documentCount int,
 	averageDocumentLength float64,
 ) float64 {
-	if len(queryTerms) == 0 || len(documentTerms) == 0 {
-		return 0
-	}
 	termFrequency := make(map[string]int, len(documentTerms))
+	matched := map[int]string{}
 	for _, term := range documentTerms {
 		termFrequency[term]++
+		if termFrequency[term] > 1 {
+			continue
+		}
+		if position, ok := query.position(term); ok {
+			matched[position] = term
+		}
 	}
-	uniqueQuery := make(map[string]struct{}, len(queryTerms))
 	score := 0.0
 	const k1 = 1.2
 	const b = 0.75
-	for _, term := range queryTerms {
-		if _, seen := uniqueQuery[term]; seen {
-			continue
-		}
-		uniqueQuery[term] = struct{}{}
+	// The order of the query keeps a sum of floats the same on every run.
+	for _, position := range slices.Sorted(maps.Keys(matched)) {
+		term := matched[position]
 		tf := float64(termFrequency[term])
-		if tf == 0 {
-			continue
-		}
 		df := float64(documentFrequency[term])
 		idf := math.Log(1 + (float64(documentCount)-df+0.5)/(df+0.5))
 		lengthRatio := float64(len(documentTerms)) / maxFloat(1, averageDocumentLength)
@@ -422,12 +473,33 @@ func bm25Score(
 }
 
 func estimateTokens(text string) int {
-	if text == "" {
-		return 0
+	return sizeOfText(text).tokens()
+}
+
+// textSize is what estimateTokens measures of a text, or of texts joined by
+// one byte of whitespace each.
+type textSize struct {
+	parts promptcompression.TokenParts
+	bytes int
+	texts int
+}
+
+func sizeOfText(text string) textSize {
+	return textSize{parts: promptcompression.CountTokenParts(text), bytes: len(text), texts: 1}
+}
+
+// add is the size of s and n copies of other joined.
+func (s textSize) add(other textSize, n int) textSize {
+	return textSize{
+		parts: s.parts.Add(other.parts, n),
+		bytes: s.bytes + n*other.bytes,
+		texts: s.texts + n*other.texts,
 	}
-	heuristic := promptcompression.CountTokensApprox(text)
-	byteEstimate := (len([]byte(text)) + 3) / 4
-	return max(heuristic, byteEstimate)
+}
+
+func (s textSize) tokens() int {
+	separators := max(0, s.texts-1)
+	return max(s.parts.Tokens(), (s.bytes+separators+3)/4)
 }
 
 // EstimateTokens returns the conservative local token estimate used when no
@@ -443,7 +515,7 @@ func isJSONObjectOrArray(content string) bool {
 
 func compressJSON(
 	content string,
-	query string,
+	query *queryTerms,
 	originalTokens int,
 	targetTokens int,
 ) (Result, bool) {
@@ -558,7 +630,7 @@ func countJSONStringTokens(value interface{}) int {
 
 func compressJSONStringLeaves(
 	value interface{},
-	query string,
+	query *queryTerms,
 	availableTokens int,
 	totalStringTokens int,
 ) (interface{}, int) {
@@ -569,7 +641,7 @@ func compressJSONStringLeaves(
 		for key, child := range typed {
 			compressedChild, childOmitted := compressJSONStringLeaves(
 				child,
-				query+" "+key,
+				query.with(key),
 				availableTokens,
 				totalStringTokens,
 			)
