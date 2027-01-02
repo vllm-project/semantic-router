@@ -239,7 +239,8 @@ def _split_endpoint_path(endpoint: str) -> tuple[str, str]:
     if "/" not in endpoint:
         return endpoint, ""
     host, path = endpoint.split("/", 1)
-    return host, "/" + path
+    # Match the URL form, which drops a trailing slash from the base path.
+    return host, ("/" + path).rstrip("/")
 
 
 def _split_endpoint_host_port(
