@@ -448,6 +448,9 @@ type AttemptOutcome struct {
 	ForwardedHeaders []string `json:"forwarded_headers,omitempty"`
 	// LocalReply means the gateway supplied the status before any backend answered.
 	LocalReply bool `json:"-"`
+	// SuccessCounted means the circuit breaker already counted the backend's
+	// answer, so evaluating the attempt again does not.
+	SuccessCounted bool `json:"-"`
 	// RetrySameModel marks the second call of the chain's first model and
 	// publisher, sent after that model failed before any answer byte.
 	RetrySameModel bool `json:"retry_same_model,omitempty"`
@@ -483,6 +486,10 @@ type ExecutionRecord struct {
 	// Skipped lists the visited candidates dropped before their call, each
 	// with why it could not be prepared.
 	Skipped []SkippedCandidate `json:"skipped,omitempty"`
+
+	// SessionKey is what the circuit breaker tells the request's session apart
+	// by: two users who send the same SessionID have a key each.
+	SessionKey string `json:"-"`
 
 	// circuitTokens ties a backend admitted by the circuit breaker to the
 	// attempt that must report its outcome. It is not serialized.

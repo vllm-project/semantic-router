@@ -68,6 +68,47 @@ func TestSettleReplacesTheReservationWithTheActualCost(t *testing.T) {
 	}
 }
 
+// A call made in place of another takes only what it may cost beyond the other
+// call's reservation, so one that reservation covers needs nothing left of the
+// budget, and any other needs what is missing.
+func TestReserveBeyondTakesWhatTheHeldReservationLacks(t *testing.T) {
+	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name                       string
+		limit, estimate, remaining float64
+		refused                    bool
+	}{
+		{"covered, with nothing left", 0.6, 0.6, 0, false},
+		{"cheaper, with nothing left", 0.6, 0.2, 0, false},
+		{"what is missing is left", 1, 1, 0, false},
+		{"more than is left", 1, 1.1, 0.4, true},
+		{"dearer, with nothing left", 0.6, 0.7, 0, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ledger := testLedger(&now)
+			limits := []Limit{run(test.limit)}
+			held, _ := ledger.Reserve(limits, 0.6)
+			more, refusal := ledger.ReserveBeyond(held, test.estimate)
+			if (refusal != nil) != test.refused {
+				t.Fatalf("refusal %+v, want one: %t", refusal, test.refused)
+			}
+			if refusal != nil && refusal.Estimate != test.estimate {
+				t.Fatalf("the refusal names an estimate of %v, want %v", refusal.Estimate, test.estimate)
+			}
+			if status, _ := ledger.Tightest(limits); status.Remaining != test.remaining {
+				t.Fatalf("remaining %v, want %v", status.Remaining, test.remaining)
+			}
+			if more != nil {
+				held.Release()
+				more.Settle(0.1)
+				if status, _ := ledger.Tightest(limits); status.Reserved != 0 || status.Spent != 0.1 {
+					t.Fatalf("after the call: %+v", status)
+				}
+			}
+		})
+	}
+}
+
 func TestReleaseReturnsTheReservation(t *testing.T) {
 	now := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	ledger := testLedger(&now)

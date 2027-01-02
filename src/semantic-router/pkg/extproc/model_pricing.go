@@ -66,6 +66,10 @@ func costForResponseUsage(usage responseUsageMetrics, pricing config.ModelPricin
 	return modelpricing.Cost(modelPricingUsage(usage), modelPricingRates(pricing))
 }
 
+func effectiveCachedInputRate(pricing config.ModelPricing) float64 {
+	return modelPricingRates(pricing).EffectiveCachedInputPer1M()
+}
+
 func effectiveCacheWriteRate(pricing config.ModelPricing) float64 {
 	return modelPricingRates(pricing).EffectiveCacheWritePer1M()
 }

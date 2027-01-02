@@ -242,6 +242,32 @@ func TestAWebSearchCallReachesTheFirstCandidateThatRunsIt(t *testing.T) {
 	}
 }
 
+// A request that carries only a web search and forbids every tool will not
+// search, so the tool never chooses the model and is never answered as a
+// search that failed: the decision's first model answers without it.
+func TestAToolChoiceOfNoneIsNoSearchCall(t *testing.T) {
+	const responses = `{"model":"vllm-sr/auto","store":false,"stream":%t,"tools":[{"type":"web_search"}],"tool_choice":"none","input":"%s Sum up our notes."}`
+	const messages = `{"model":"vllm-sr/auto","max_tokens":64,"stream":%t,"tools":[{"type":"web_search_20250305","name":"web_search"}],` +
+		`"tool_choice":{"type":"none"},"messages":[{"role":"user","content":"%s Sum up our notes."}]}`
+	for _, tc := range []struct{ name, path, body, rung, model string }{
+		{"no model searches", "/v1/responses", responses, "PLAINRESP", "plain-responses"},
+		{"a later model searches", "/v1/responses", responses, "SEARCHEITHER", "plain-responses"},
+		{"no model searches for a Messages client", "/v1/messages", messages, "PLAINRESP", "plain-responses"},
+		{"a later model searches for a Messages client", "/v1/messages", messages, "QUICKFREE", "chat-only"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
+				answer := newServedModelHarness(t, withSearchModels, acceptingWebSearchLoss).send(t, tc.path, fmt.Sprintf(tc.body, stream, tc.rung))
+				require.Equal(t, http.StatusOK, answer.status, string(answer.body))
+				require.Equal(t, []string{tc.model}, answer.called)
+				require.Contains(t, string(answer.body), "ok from "+tc.model)
+				require.NotContains(t, string(answer.body), searchUnavailableText)
+				require.Empty(t, answer.record.RouteDiagnostics.PassedOver)
+			})
+		}
+	}
+}
+
 // A request without hosted tools routes as it always did: the route's first
 // model answers, and nothing is passed over.
 func TestARequestWithoutHostedToolsRoutesAsBefore(t *testing.T) {

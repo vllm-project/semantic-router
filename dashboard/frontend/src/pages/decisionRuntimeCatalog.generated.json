@@ -586,7 +586,7 @@
         "video"
       ],
       "spanHeads": [],
-      "summary": "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading."
+      "summary": "A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video. Like d3-turbo, it reads a request's input once and answers every question from that reading."
     },
     {
       "id": "vllm-sr/d3.1-nano-FP8",
@@ -754,6 +754,30 @@
       ],
       "spanHeads": [],
       "summary": "MOBIUS-1 Flash in INT4: 5.5 GiB of weights for the language model, for a card of 12 GB. It takes the same questions, at the speed of the BF16 package."
+    },
+    {
+      "id": "vllm-sr/mobius-1-flash-NVFP4",
+      "name": "mobius-1-flash-NVFP4",
+      "provider": "vllm-sr",
+      "family": "mobius",
+      "familyLabel": "MOBIUS",
+      "revision": "48bf3e571d46783716e0f9780c13972bfcf5b50d",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 12,
+      "parameters": 8393739504,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score",
+        "set"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "MOBIUS-1 Flash in NVFP4: 5.5 GiB of weights for the language model, for NVIDIA Blackwell GPUs. It takes the same questions, and on DGX Spark (GB10) it is the fastest of the four packages."
     },
     {
       "id": "vllm-sr/vela3-fast",

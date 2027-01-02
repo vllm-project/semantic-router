@@ -5,7 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
 
@@ -48,7 +50,7 @@ func TestResolveSignalInputAppliesRoutingInput(t *testing.T) {
 		t.Fatalf("without routing_input the preview scores %q (%v), want the runtime-context turn", plain.evaluationText, err)
 	}
 
-	input, err := req.resolveSignalInputWith(previewSelector(t))
+	input, err := req.resolveSignalInputWith(previewSelector(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +79,7 @@ func TestResolveSignalInputScoresTheLastUserMessageWhenEveryOneMatches(t *testin
 		previewMessage(t, "assistant", "Noted."),
 		previewMessage(t, "user", previewMemories),
 	}}
-	input, err := req.resolveSignalInputWith(previewSelector(t))
+	input, err := req.resolveSignalInputWith(previewSelector(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +96,51 @@ func TestResolveSignalInputNeverSkipsMessagesWithMedia(t *testing.T) {
 		{"type": "text", "text": previewContext},
 		{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64,iVBORw0KGgo="}},
 	})}}
-	input, err := req.resolveSignalInputWith(previewSelector(t))
+	input, err := req.resolveSignalInputWith(previewSelector(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if input.requestFacts.RoutingInput.SkippedMessages != 0 || input.evaluationText != previewContext {
 		t.Fatalf("a message with an image was skipped: %+v", input.requestFacts.RoutingInput)
+	}
+}
+
+// A preview reads past what the harness of its agent wrote, with the message
+// apart in its text parts as a harness's form is told by them, and an
+// interrupt marker there still says that the user stopped the assistant.
+func TestResolveSignalInputReadsPastWhatTheHarnessWrote(t *testing.T) {
+	const report, stopped = "Agent helper sent a message: ", "[Request interrupted by user]"
+	writerOf := func(message llmprotocol.Message, agent classification.AgentFacts) routinginput.Writer {
+		if agent.Harness == config.AgentHarnessDeepSeekHarness && (message.Content[0].Text == report || message.Content[0].Text == stopped) {
+			return routinginput.Harness
+		}
+		return routinginput.User
+	}
+	req := IntentRequest{
+		PreviewContext: &PreviewContext{Agent: &PreviewAgent{Harness: config.AgentHarnessDeepSeekHarness}},
+		Messages: []IntentMessage{
+			previewMessage(t, "user", previewQuestion),
+			previewMessage(t, "assistant", "Two of them"),
+			previewMessage(t, "user", stopped),
+			previewMessage(t, "user", []map[string]any{{"type": "text", "text": report}, {"type": "text", "text": "The third is done."}}),
+		},
+	}
+	input, err := req.resolveSignalInputWith(nil, writerOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.evaluationText != previewQuestion || len(input.priorUserMessages) != 0 {
+		t.Fatalf("preview routing text = %q, prior = %q", input.evaluationText, input.priorUserMessages)
+	}
+	if facts := input.conversationFacts; facts.UserMessageCount != 1 || facts.LastMessageRole != "assistant" || !facts.TurnOutcome.InterruptedTurn {
+		t.Fatalf("conversation facts = %+v, want one user turn, which the user stopped", facts)
+	}
+	if got := input.requestFacts.RoutingInput; !slices.Equal(got.ExcludedCurrent, []string{stopped, report + " The third is done."}) {
+		t.Fatalf("safety signals would not see what the harness wrote: %+v", got)
+	}
+
+	req.PreviewContext = nil
+	if input, err = req.resolveSignalInputWith(nil, writerOf); err != nil || input.evaluationText != report+" The third is done." {
+		t.Fatalf("without the harness the preview scores %q (%v), want the last message", input.evaluationText, err)
 	}
 }

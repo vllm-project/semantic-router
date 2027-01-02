@@ -51,36 +51,18 @@ MILVUS_IMAGE = "docker.io/milvusdb/milvus:v2.3.3"
 CONTAINER_STOP_GRACE_SECONDS = 40
 CONTAINER_STOP_COMMAND_TIMEOUT_SECONDS = CONTAINER_STOP_GRACE_SECONDS + 10
 
+# A local runtime answers in milliseconds. Bounding every probe and short
+# mutation here keeps a wedged Docker/Podman socket from hanging `serve`,
+# `status`, or `stop` forever; a timeout is reported as a failure, never as
+# an absent container.
+RUNTIME_COMMAND_TIMEOUT_SECONDS = 10
+
 
 def container_status(container_name):
-    """
-    Get the status of a container.
-
-    Returns:
-        'running', 'created', 'exited', 'paused', or 'not found'
-    """
-    runtime = get_container_runtime()
+    """Return a known container state, or error when inspection fails."""
     try:
-        result = subprocess.run(
-            [
-                runtime,
-                "container",
-                "inspect",
-                "--format",
-                "{{.State.Status}}",
-                container_name,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            return "not found"
-        status = result.stdout.strip().lower()
-        if status in {"running", "created", "exited", "paused"}:
-            return status
-        return status or "unknown"
-    except Exception as exc:
+        return container_status_strict(container_name)
+    except RuntimeError as exc:
         log.error(f"Failed to get container status: {exc}")
         return "error"
 
@@ -88,9 +70,8 @@ def container_status(container_name):
 def container_status_strict(container_name: str, *, timeout: float = 10) -> str:
     """Return one exact state or fail when absence cannot be proven.
 
-    Activation recovery is destructive transaction work, so it must not use
-    the compatibility helper above that historically treats every inspect
-    failure as an absent container.
+    Unlike the status-reporting wrapper, this raises when the runtime
+    cannot establish the state.
     """
 
     runtime = get_container_runtime()
@@ -174,11 +155,21 @@ def container_remove_container(container_name):
     runtime = get_container_runtime()
     try:
         log.info(f"Removing container: {container_name}")
-        subprocess.run([runtime, "rm", container_name], check=True, capture_output=True)
+        subprocess.run(
+            [runtime, "rm", container_name],
+            check=True,
+            capture_output=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         log.info(f"Container removed: {container_name}")
         return True
     except subprocess.CalledProcessError as exc:
         log.error(f"Failed to remove container: {exc}")
+        return False
+    except subprocess.TimeoutExpired:
+        log.error(
+            f"Timed out removing container; removal is unconfirmed: {container_name}"
+        )
         return False
 
 
@@ -216,7 +207,7 @@ def container_logs_since(container_name, since_timestamp, *, timeout=None):
     )
 
 
-def container_exec(container_name, command, *, timeout=None):
+def container_exec(container_name, command, *, timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS):
     """Execute a command in a running container."""
     runtime = get_container_runtime()
     cmd = [runtime, "exec", container_name, *command]
@@ -249,7 +240,13 @@ def container_create_network(network_name):
         "{{.Name}}",
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         existing_networks = {
             line.strip() for line in result.stdout.splitlines() if line.strip()
         }
@@ -258,14 +255,24 @@ def container_create_network(network_name):
             return (0, "", "")
     except subprocess.CalledProcessError:
         pass
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out listing networks: {network_name}")
 
     cmd = [runtime, "network", "create", network_name]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         log.info(f"Created network: {network_name}")
         return (0, result.stdout, result.stderr)
     except subprocess.CalledProcessError as exc:
         return (exc.returncode, exc.stdout, exc.stderr)
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out creating network: {network_name}")
 
 
 def container_remove_network(network_name):
@@ -274,10 +281,18 @@ def container_remove_network(network_name):
     cmd = [runtime, "network", "rm", network_name]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
+        )
         return (0, result.stdout, result.stderr)
     except subprocess.CalledProcessError as exc:
         return (exc.returncode, exc.stdout, exc.stderr)
+    except subprocess.TimeoutExpired:
+        return (1, "", f"Timed out removing network: {network_name}")
 
 
 def container_start_redis(
@@ -614,6 +629,16 @@ def _reuse_running_storage_container(
     leaves the container on the network it already had rather than on none.
     """
     status = container_status(container_name)
+    if status not in {
+        "running",
+        "created",
+        "exited",
+        "paused",
+        "dead",
+        "restarting",
+        "not found",
+    }:
+        return 1, "", f"Cannot reuse {label}: {container_name} state is {status}"
     if status == "running":
         safe, detail = _storage_ports_are_loopback_only(container_name)
         if not safe:
@@ -681,7 +706,12 @@ def _reuse_running_storage_network_alias(
     runtime: str, alias: str, label: str, network_name: str | None
 ) -> tuple[int, str, str] | None:
     """Return success when a running storage service already owns the alias."""
-    container_name = _running_container_for_network_alias(runtime, network_name, alias)
+    try:
+        container_name = _running_container_for_network_alias(
+            runtime, network_name, alias
+        )
+    except (RuntimeError, TypeError) as exc:
+        return 1, "", str(exc)
     if not container_name:
         return None
 
@@ -723,17 +753,25 @@ def _running_container_for_network_alias(
             capture_output=True,
             text=True,
             check=True,
+            timeout=RUNTIME_COMMAND_TIMEOUT_SECONDS,
         )
-    except subprocess.CalledProcessError:
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            f"Cannot inspect storage aliases on network {network_name}"
+        ) from exc
 
     try:
-        containers = json.loads(result.stdout or "{}")
-    except json.JSONDecodeError:
-        return None
+        containers = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Invalid storage alias inspection for {network_name}"
+        ) from exc
 
-    if not isinstance(containers, dict):
+    # Docker may return null for an empty network.
+    if containers is None:
         return None
+    if not isinstance(containers, dict):
+        raise TypeError(f"Invalid storage alias inspection for {network_name}")
 
     for metadata in containers.values():
         if not isinstance(metadata, dict):
@@ -786,6 +824,8 @@ def _replace_existing_container(container_name, *, adopt_volume_destination=None
     status = container_status(container_name)
     if status == "not found":
         return None
+    if status not in {"running", "created", "exited", "paused", "dead", "restarting"}:
+        raise RuntimeError(f"Cannot replace {container_name}: state is {status}")
     log.info(f"{container_name} already exists (status: {status}), cleaning up...")
     adopted = None
     if adopt_volume_destination:
@@ -796,8 +836,10 @@ def _replace_existing_container(container_name, *, adopt_volume_destination=None
             # caller's own credential resolution already carries the strict
             # inspection that fails closed when the runtime cannot answer.
             log.warning(f"Cannot read the data volume of {container_name}: {exc}")
-    container_stop_container(container_name)
-    container_remove_container(container_name)
+    if not container_stop_container(container_name):
+        raise RuntimeError(f"Failed to stop {container_name}; replacement aborted")
+    if not container_remove_container(container_name):
+        raise RuntimeError(f"Failed to remove {container_name}; replacement aborted")
     return adopted
 
 

@@ -32,9 +32,9 @@ type dispatchedResponsesItem struct {
 // TestCodexReasoningToolLoopWireContract follows a Codex tool loop on a
 // reasoning model served at the Responses API. Codex sends the reply's items
 // back with their ids, next to the tool's output, as every turn's input. A
-// backend that receives the reasoning item gets every id. A gateway the Router
-// sends no encrypted reasoning gets the items without their ids, since it
-// would refuse each one for the missing reasoning item.
+// backend gets them without, since it keeps nothing to look up. One that the
+// Router sends no encrypted reasoning gets no id at all, since it would refuse
+// each item for the missing reasoning item.
 func TestCodexReasoningToolLoopWireContract(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -77,9 +77,9 @@ func TestCodexReasoningToolLoopWireContract(t *testing.T) {
 			require.NoError(t, refuseUnlinkedResponsesItems(items, reasoningToolCallReply))
 
 			want := []dispatchedResponsesItem{
-				{Type: "reasoning", ID: "rs_1", EncryptedContent: "cipher_1"},
-				{Type: "message", ID: "msg_1", Role: "assistant"},
-				{Type: "function_call", ID: "fc_1", CallID: "call_1"},
+				{Type: "reasoning", EncryptedContent: "cipher_1"},
+				{Type: "message", Role: "assistant"},
+				{Type: "function_call", CallID: "call_1"},
 				{Type: "function_call_output", ID: "fco_1", CallID: "call_1"},
 			}
 			if !tc.hosted {

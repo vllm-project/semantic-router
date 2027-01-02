@@ -390,6 +390,7 @@ domains:
       - tools/make/client-matrix.mk
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/gateway/**
       - src/semantic-router/pkg/upstream/**
       - src/semantic-router/cmd/native_gateway*.go
@@ -668,9 +669,8 @@ domains:
     verifications: [recipe-conformance]
 
   # The recipes tree: routing recipes, recommendation styles, decision models
-  # and harnesses. recipes/tools composes them with the model catalog's cards,
-  # and the routing recipes' probes are what recipe conformance runs
-  # (make recipes-bundles).
+  # and harnesses. The checks compose every recipe; in CI the Recipes Site lane
+  # runs recipes-check for every change here.
   recipes:
     owner: router-core
     paths:
@@ -678,7 +678,37 @@ domains:
       - config/catalog/resources/**
       - tools/make/recipes.mk
     checks: [make recipes-check, make recipes-validate]
+    verifications: [quality]
+
+  # What recipe conformance's live previews read (make recipes-bundles): the
+  # routing recipes with their probes, the packs, the taxonomy, the composer and
+  # the model catalog's cards. Of a decision model the bundles hold only its
+  # model_id, which the routing recipes name, and nothing of the harnesses or
+  # the site (recipes/tools/bundles_test.py). A new kind of file under recipes/
+  # belongs here unless test_recipe_conformance_workflow.py lists it.
+  recipe-bundles:
+    owner: router-core
+    paths:
+      - recipes/routing/**
+      - recipes/packs/**
+      - recipes/taxonomy.yaml
+      - recipes/tools/build.py
+      - recipes/tools/compose.py
+      - config/catalog/resources/**
+      - tools/make/recipes.mk
+    checks: [make recipes-check]
     verify: [make recipes-bundles recipe-conformance-live-cpu-all]
+    verifications: [recipe-conformance]
+
+  # A decision model's facts beside the runtime code that serves it: the probes
+  # run that code, so together they keep the previews.
+  decision-model-with-runtime:
+    owner: router-core
+    paths:
+      - recipes/decision-models/**
+    alongside:
+      - src/model-runtime/vllm_srun/**/*.py
+    checks: []
     verifications: [recipe-conformance]
 
   # The model, pins and thresholds the built-in signals use by default decide
@@ -1221,6 +1251,12 @@ profiles:
       - e2e/testcases/testdata/agent_routing_cases.json
       - e2e/testcases/domain_scope_routing.go
       - e2e/testcases/testdata/domain_scope_routing_cases.json
+      - e2e/testcases/projection_routing.go
+      - e2e/testcases/testdata/projection_routing_cases.json
+      - e2e/testcases/projection_failure_routing.go
+      - e2e/testcases/testdata/projection_failure_routing_cases.json
+      - e2e/testcases/projection_partition_routing.go
+      - e2e/testcases/testdata/projection_partition_routing_cases.json
       - src/semantic-router/pkg/classification/keyword_classifier*.go
       - src/semantic-router/pkg/classification/keyword_text.go
       - src/semantic-router/pkg/classification/classifier_signal_conversation.go
@@ -1228,6 +1264,8 @@ profiles:
       - src/semantic-router/pkg/classification/calibrated_token_counter.go
       - src/semantic-router/pkg/classification/request_context_estimate.go
       - src/semantic-router/pkg/classification/classifier_signal_agent.go
+      - src/semantic-router/pkg/classification/classifier_projection*.go
+      - src/semantic-router/pkg/classification/classifier_signal_group*.go
       - src/semantic-router/pkg/extproc/router_agent_facts.go
   external-gateway-responses:
     display_name: External Gateway Responses
@@ -1357,6 +1395,7 @@ profiles:
       - deploy/kubernetes/streaming/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_req_body_streamed*.go
       - src/semantic-router/pkg/extproc/processor_req_body_full_duplex*.go
       - e2e/testcases/full_duplex_routing.go
@@ -1389,6 +1428,7 @@ profiles:
       - deploy/kubernetes/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go
       - src/semantic-router/pkg/extproc/processor_res_semantic_stream.go
@@ -1451,6 +1491,7 @@ profiles:
       - tools/test/services/provider-mocker/**
       - src/semantic-router/pkg/llmprotocol/**
       - src/semantic-router/pkg/protocolcodec/**
+      - src/semantic-router/pkg/wirejson/**
       - src/semantic-router/pkg/extproc/processor_protocol_contract.go
       - src/semantic-router/pkg/extproc/processor_req_body_response_object.go
       - src/semantic-router/pkg/extproc/processor_res_body_pipeline.go

@@ -55,9 +55,9 @@ models:
   vllm-sr/d3.1-nano:
     page: d3-1-nano
     summary: >-
-      A 2B Decision 3.0 model for your own questions about text, images and
-      video, released after d3-nano. It reads a request's input once and
-      answers every question from that reading.
+      A newer 2B Decision 3.0 model at d3-nano's size, for your own questions
+      about text, images and video. Like d3-turbo, it reads a request's input
+      once and answers every question from that reading.
     records: [rocm-d3.1-nano.md]
   vllm-sr/d3.1-nano-FP8:
     page: d3-1-nano-fp8
@@ -210,32 +210,32 @@ models:
       A CPU-friendly encoder that reads images: it answers choice and noul
       questions about a state and up to three images. It answers no span or
       score questions, and needs PyTorch 2.12 or newer.
-    records: [vela3v-parity.md, vela3v-preprocessing.md, rocm-vela3-golden-answers.md]
+    records: [vela3v-parity.md, cuda-vela3v-parity.md, vela3v-preprocessing.md, rocm-vela3-golden-answers.md]
   vllm-sr/vela3-lite:
     page: vela3-lite
     summary: >-
       Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans,
       and image input, with lower latency on a small GPU.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-mini:
     page: vela3-mini
     summary: >-
       Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in
       questions still on trained adapters and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-flash:
     page: vela3-flash
     summary: >-
       Vela 3.0 on d3-flash: a 9B decision model with trained adapters for the
       built-in questions and spans.
-    records: [vela3-d3-parity.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md]
   vllm-sr/vela3-turbo:
     page: vela3-turbo
     summary: >-
       Vela 3.0 on d3-turbo, the largest Vela: it answers each request on
       d3-turbo's state-once path, then asks the router questions again with
       their adapters on.
-    records: [vela3-d3-parity.md, state-once.md]
+    records: [vela3-d3-parity.md, cuda-vela3-d3-parity.md, state-once.md]
   vllm-sr/vela3.1-pico-380m:
     page: vela3-1-pico-380m
     summary: >-
@@ -340,3 +340,13 @@ models:
       the BF16 package.
     api_question_types: [verify, extract, relation, span, box, track]
     records: [rocm-mobius-1-flash.md]
+  vllm-sr/mobius-1-flash-NVFP4:
+    page: mobius-1-flash-nvfp4
+    title: MOBIUS-1 Flash NVFP4
+    precision: NVFP4
+    weights: 5.9 GB
+    summary: >-
+      MOBIUS-1 Flash in NVFP4: 5.5 GiB of weights for the language model, for NVIDIA Blackwell GPUs. It takes the same questions, and
+      on DGX Spark (GB10) it is the fastest of the four packages.
+    api_question_types: [verify, extract, relation, span, box, track]
+    records: [cuda-mobius-1-flash-nvfp4.md]

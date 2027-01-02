@@ -219,6 +219,20 @@ Get the Router data directory PVC name
 {{- end }}
 
 {{/*
+"true" when extraVolumeMounts supplies the Router's model directory, which then
+replaces the chart's model volume.
+*/}}
+{{- define "semantic-router.customModelsMount" -}}
+{{- $custom := false -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if eq (trimSuffix "/" (.mountPath | default "")) "/app/models" -}}
+{{- $custom = true -}}
+{{- end -}}
+{{- end -}}
+{{- $custom -}}
+{{- end }}
+
+{{/*
 "true" when extraVolumeMounts supplies the Router's data directory, which then
 replaces the chart's data volume.
 */}}
@@ -555,10 +569,11 @@ v0.5
 {{- end -}}
 
 {{/*
-Resolve the Router config once so every template consumer observes the same
-atomic deployment-tooling override instead of Helm's recursive map coalescing.
+The Router config supplied by Helm values, before a preserved live ConfigMap
+replaces it on upgrade. Resolve configOverride atomically instead of letting
+Helm recursively coalesce it with the chart defaults.
 */}}
-{{- define "semantic-router.effectiveConfig" -}}
+{{- define "semantic-router.desiredConfig" -}}
 {{- $config := deepCopy .Values.config -}}
 {{- if and (hasKey .Values "configOverride") (ne .Values.configOverride nil) -}}
 {{-   if not (kindIs "map" .Values.configOverride) -}}
@@ -569,6 +584,15 @@ atomic deployment-tooling override instead of Helm's recursive map coalescing.
 {{-   end -}}
 {{-   $config = deepCopy .Values.configOverride -}}
 {{- end -}}
+{{- toYaml $config -}}
+{{- end }}
+
+{{/*
+Resolve the Router config once so every template consumer observes the same
+atomic deployment-tooling override instead of Helm's recursive map coalescing.
+*/}}
+{{- define "semantic-router.effectiveConfig" -}}
+{{- $config := include "semantic-router.desiredConfig" . | fromYaml -}}
 {{- $liveConfig := include "semantic-router.liveConfig" . -}}
 {{- $preserveLiveConfig := ne (trim $liveConfig) "" -}}
 {{- if $preserveLiveConfig -}}

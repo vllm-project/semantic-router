@@ -45,6 +45,30 @@ func TestChatDecodingMarksAToolResultsMediaMessage(t *testing.T) {
 	}
 }
 
+// The Router moves the images of a tool result behind it for a Chat backend. Where
+// it reads such a request itself, they are still the tool's.
+func TestTheRoutersOwnMediaMessageIsMarked(t *testing.T) {
+	engine := NewBuiltinEngine()
+	request, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIResponsesV1, []byte(`{"model":"auto","store":false,"input":[
+		{"type":"message","role":"user","content":"Look at docs/diagram.png."},
+		{"type":"function_call","call_id":"call_view","name":"view_image","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_view","output":[{"type":"input_image","image_url":"`+toolMediaPNG+`"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := engine.EncodeRequest(llmprotocol.OpenAIChatV1, request, llmprotocol.Envelope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, _, err := engine.DecodeRequest(llmprotocol.OpenAIChatV1, encoded.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := again.Messages[len(again.Messages)-1]; last.Role != llmprotocol.RoleUser || !last.ToolResultMedia {
+		t.Fatalf("the image the Router moved is not marked: %+v", last)
+	}
+}
+
 // Codex over Responses: an image the client sends in a user item after
 // function_call_output belongs to that tool result; an instruction with an
 // image, the shape the harness recorded for the user's own picture, does not.

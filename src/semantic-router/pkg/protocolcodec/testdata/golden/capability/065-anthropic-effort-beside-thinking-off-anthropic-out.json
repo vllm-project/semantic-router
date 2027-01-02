@@ -1,0 +1,24 @@
+{
+  "status": "ok",
+  "body": {
+    "max_tokens": 2048,
+    "messages": [
+      {
+        "content": [
+          {
+            "text": "hello",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "routed-model",
+    "output_config": {
+      "effort": "high"
+    },
+    "thinking": {
+      "type": "disabled"
+    }
+  }
+}

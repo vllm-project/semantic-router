@@ -31,13 +31,10 @@
 {{- if and $rejectMultiReplicaLocalLearningState $routerMultiReplica $localLearningStateEnabled -}}
 {{- fail "multi-replica router deployments cannot use Router Learning local state; disable global.router.learning, use one router replica, or set safetyGuards.rejectMultiReplicaLocalLearningState=false after accepting replica-local learning divergence" -}}
 {{- end }}
-{{- $customModelsMount := false -}}
+{{- $customModelsMount := eq (include "semantic-router.customModelsMount" .) "true" -}}
 {{- $customConfigMount := false -}}
 {{- $customDataMount := eq (include "semantic-router.customDataMount" .) "true" -}}
 {{- range .Values.extraVolumeMounts -}}
-{{- if eq (.mountPath | default "") "/app/models" -}}
-{{- $customModelsMount = true -}}
-{{- end -}}
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}
@@ -121,7 +118,9 @@ spec:
     {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
     rollingUpdate: null
     {{- end }}
-  {{- else if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- else }}
+  {{- $recreate := false }}
+  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
   {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
   {{- /* A ReadWriteOncePod claim always needs Recreate: no second Pod can mount it. A
   ReadWriteOnce claim needs it for a single replica: the rolling update starts the new
@@ -132,7 +131,7 @@ spec:
   ReadWriteMany can be mounted from any node, so it keeps the rolling update. */}}
   {{- $maxReplicas := ternary .Values.autoscaling.maxReplicas .Values.replicaCount (eq .Values.autoscaling.enabled true) }}
   {{- $singleReplica := le (int $maxReplicas) 1 }}
-  {{- $recreate := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- $recreate = eq $modelAccessMode "ReadWriteOncePod" }}
   {{- if not .Values.persistence.existingClaim }}
   {{- /* pvc.yaml creates ReadWriteOnce for an empty or auto mode. */}}
   {{- $recreate = or $recreate (and $singleReplica (has $modelAccessMode (list "ReadWriteOnce" "auto" ""))) }}
@@ -142,6 +141,13 @@ spec:
   {{- $modes := $claim.spec.accessModes }}
   {{- $recreate = or (has "ReadWriteOncePod" $modes) (and $singleReplica (has "ReadWriteOnce" $modes) (not (has "ReadWriteMany" $modes))) }}
   {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- /* The data claim that data-pvc.yaml creates is mounted unless an extra mount
+  replaces the data volume. As ReadWriteOncePod it cannot take the new Pod of a rolling
+  update either, whatever the model claim allows. */}}
+  {{- if and .Values.data.persistence.enabled (not $customDataMount) (eq (toString .Values.data.persistence.accessMode) "ReadWriteOncePod") }}
+  {{- $recreate = true }}
   {{- end }}
   {{- if $recreate }}
   strategy:
@@ -407,6 +413,9 @@ spec:
         {{- end }}
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
+      {{- with .Values.extraContainers }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
       volumes:
       - name: runtime-tmp
         emptyDir: {}

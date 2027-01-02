@@ -1,0 +1,10 @@
+{
+  "operation": "request",
+  "body": {
+    "model": "client-model",
+    "max_tokens": 2048,
+    "thinking": {"type": "disabled"},
+    "output_config": {"effort": "high"},
+    "messages": [{"role": "user", "content": "hello"}]
+  }
+}
