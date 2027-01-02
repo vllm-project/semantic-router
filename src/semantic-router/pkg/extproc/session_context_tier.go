@@ -82,10 +82,11 @@ func countServedTurn(ctx *RequestContext, candidate *fallbackCandidate) {
 // the decision's context compression serves.
 // The selection stands when the session has no tier, the selected model's
 // window is unknown or reaches the tier, no eligible candidate reaches it, a
-// session lock holds the selection, or the client released the session for a
-// fresh decision: a tier never turns a request the decision can serve into a
-// refusal. A decision whose algorithm runs several models keeps its
-// selection.
+// session lock holds the selection, the client released the session for a
+// fresh decision, or a provider's refusal handed the instruction to the selected
+// model (handOverAfterRefusal): a tier never turns a request the decision can
+// serve into a refusal. A decision whose algorithm runs several models keeps
+// its selection.
 func (r *OpenAIRouter) holdSessionContextTier(
 	ctx *RequestContext, selCtx *selection.SelectionContext, decision *config.Decision,
 	selected *config.ModelRef, eligible []config.ModelRef,
@@ -110,6 +111,8 @@ func (r *OpenAIRouter) holdSessionContextTier(
 		reason = "hard_locked"
 	case ctx.pendingSessionDecision != nil && ctx.pendingSessionDecision.Released:
 		reason = "released"
+	case r.handedOverAfterRefusal(ctx, *selected):
+		reason = "handed_over_after_refusal"
 	default:
 		step := held[0]
 		target = &step
@@ -140,6 +143,15 @@ func (r *OpenAIRouter) holdSessionContextTier(
 		pending.SelectedModel, pending.SelectedCandidate = target.Model, ctx.VSRSelectedCandidate
 	}
 	return target, true
+}
+
+// handedOverAfterRefusal reports whether protection keeps the session on selected
+// for the rest of an instruction whose answer a provider refused. Without
+// protection nothing acts on the hand-over's note, and nothing ends it.
+func (r *OpenAIRouter) handedOverAfterRefusal(ctx *RequestContext, selected config.ModelRef) bool {
+	learning, pending := r.Config.RouterLearning, ctx.pendingSessionDecision
+	return pending != nil && learning.Enabled && learning.Protection.EffectiveEnabled() &&
+		r.heldAfterRefusal(ctx, pending.SessionID, selected)
 }
 
 // selectionEligibleModelRefs is the part of eligible, in its order, that

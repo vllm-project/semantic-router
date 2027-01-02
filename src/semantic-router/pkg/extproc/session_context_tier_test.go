@@ -284,6 +284,70 @@ func TestContextTierLeavesFallbackToServe(t *testing.T) {
 	require.Equal(t, "deepseek", session.turn("And the next step.", 8_192))
 }
 
+// Under on_refusal: switch_vendor, the turns that follow a refusal go to another
+// vendor's model for the rest of the instruction. The tier does not take them
+// back to the wider model that refused. The next instruction starts there again.
+func TestContextTierLeavesAHandOverAfterARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, question, model string
+		config                      func(string) string
+		refused                     []string
+	}{
+		{
+			"content_filter", "/v1/messages", "REFUSEDFALLBACK", "refuse-late-msg",
+			withRefusedFallback("{model: refuse-late-msg}, {model: other-chat}", switchVendor),
+			[]string{"refuse-late-model"},
+		},
+		{
+			"in words", "/v1/chat/completions", "REFUSETEXTCHAT", "refuse-text-chat",
+			withRefusalText(switchVendor),
+			[]string{"refuse-text-chat-model"},
+		},
+		{
+			"a fallback candidate's", "/v1/messages", "REFUSEDFALLBACK", "refuse-late-msg",
+			withRefusedFallback("{model: fail-msg}, {model: refuse-late-msg}, {model: other-chat}", switchVendor),
+			[]string{"fail-model", "refuse-late-model"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetHeldFailoversForTesting()
+			t.Cleanup(resetHeldFailoversForTesting)
+			window := func(model string, tokens int) func(string) string {
+				name := "    - name: " + model + "\n      provider_model_id"
+				return replacing(t, name, strings.Replace(name, "\n", fmt.Sprintf("\n      context_window_size: %d\n", tokens), 1))
+			}
+			h, session := newServedModelHarness(t, tc.config, window(tc.model, 1_048_576), window("other-chat", 131_072)), newSession()
+			history := []map[string]any{agentUserText(tc.question + " write the check")}
+			send := func(said ...map[string]any) []string {
+				history = append(history, said...)
+				return h.exchange(t, tc.path, messagesBody(t, true, history...), session).called
+			}
+			require.Equal(t, tc.refused, send())
+			for range 2 {
+				require.Equal(t, []string{"chat-only"}, send(agentAssistantText("Here is how"), agentUserText(claudeCodeRefusalNote)))
+			}
+			require.Contains(t, send(agentAssistantText("Done."), agentUserText(tc.question+" write the next check")), tc.refused[len(tc.refused)-1])
+		})
+	}
+}
+
+// Without protection no instruction is held after a refusal, so the session
+// stays on its tier.
+func TestContextTierHoldsAfterARefusalWithoutProtection(t *testing.T) {
+	resetHeldFailoversForTesting()
+	t.Cleanup(resetHeldFailoversForTesting)
+	wide := "    - name: refuse-late-msg\n"
+	h, session := newServedModelHarness(t, withRefusedFallback("{model: fail-msg}, {model: refuse-late-msg}, {model: other-chat}", switchVendor),
+		replacing(t, wide, wide+"      context_window_size: 1048576\n"),
+		replacing(t, "    - name: fail-msg\n", "    - name: fail-msg\n      context_window_size: 131072\n"),
+		replacing(t, "protection: {enabled: true, scope: session}", "protection: {enabled: false}")), newSession()
+	history := []map[string]any{agentUserText("REFUSEDFALLBACK write the check")}
+	for _, called := range [][]string{{"fail-model", "refuse-late-model"}, {"refuse-late-model"}, {"refuse-late-model"}} {
+		require.Equal(t, called, h.exchange(t, "/v1/messages", messagesBody(t, true, history...), session).called)
+		history = append(history, agentAssistantText("Here is how"), agentUserText("REFUSEDFALLBACK write the next check"))
+	}
+}
+
 // A turn that the wider model did not answer whole does not raise the session's
 // tier: the next turn goes back to the model that has served the session. Nor
 // does it lower a tier that the wider model set before.

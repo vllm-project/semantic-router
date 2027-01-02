@@ -573,11 +573,12 @@ algorithm, and the log records `session_context_tier_held`.
   where a narrower model could serve the turn.
 - **What overrides it.** A decision's fresh gate and session policy, and a
   vendor's failover cool-down, apply after it; Router Learning's held tool
-  turns and retention moves name their own model. Router Learning protection
-  keeps a session's model through a tool loop, wider windows or not. A
-  protection release (`x-vsr-protection-release`) releases the window too, for
-  that turn. A decision whose algorithm runs several models, such as `remom`
-  or `fusion`, is not held.
+  turns and retention moves name their own model, and so does the hand-over
+  after a [provider's refusal](#answer-a-providers-refusal). Router Learning
+  protection keeps a session's model through a tool loop, wider windows or
+  not. A protection release (`x-vsr-protection-release`) releases the window
+  too, for that turn. A decision whose algorithm runs several models, such as
+  `remom` or `fusion`, is not held.
 - **Limits.** The window is each model's configured `context_window_size`,
   so the Router cannot keep a session on a window its models do not declare.
   It keeps a session on a window, not a model, and a client can still compact
