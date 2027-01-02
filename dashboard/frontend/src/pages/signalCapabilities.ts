@@ -20,6 +20,16 @@ export interface SignalAvailability {
 }
 const available: SignalAvailability = { supported: true }
 
+function decisionDeployment(
+  data: DecisionTasks,
+  scope: SignalCapabilityScope,
+  fields: Record<string, unknown>,
+) {
+  return typeof fields.deployment === 'string' && fields.deployment
+    ? fields.deployment
+    : scope.defaultDeployment || data.default_deployment
+}
+
 function boundResource(value: unknown): BoundResource | undefined {
   const deployment = bindingDeployment(value)
   return deployment ? { deployment } : undefined
@@ -54,10 +64,7 @@ export function decisionQuestionTypes(
   fields: Record<string, unknown>,
 ) {
   if (!data) return []
-  const key =
-    typeof fields.deployment === 'string' && fields.deployment
-      ? fields.deployment
-      : scope.defaultDeployment || data.default_deployment
+  const key = decisionDeployment(data, scope, fields)
   const native =
     data.deployments.find((item) => item.deployment === key)?.native_question_types ?? []
   return [...new Set([...native, ...(native.includes('noul') ? ['set'] : [])])]
@@ -85,6 +92,24 @@ export function signalAvailability(
         supported: false,
         reason: `The selected System One deployment does not support ${question.type} questions.`,
       }
+    const name = decisionDeployment(data, scope, fields)
+    const target = data.deployments.find((item) => item.deployment === name)
+    const input = fields.input as Record<string, unknown> | undefined
+    for (const answerer of [
+      { deployment: name, modalities: target?.modalities },
+      ...(target?.fallback_modalities ?? []),
+    ]) {
+      for (const medium of ['image', 'audio', 'video']) {
+        if (
+          input?.[medium] === true &&
+          (medium === 'audio' || (answerer.modalities && !answerer.modalities.includes(medium)))
+        )
+          return {
+            supported: false,
+            reason: `Deployment “${answerer.deployment}” does not read ${medium} input. Change the input or choose a compatible System One deployment.`,
+          }
+      }
+    }
     return available
   }
   const tasks = data.tasks.filter((task) =>
@@ -106,6 +131,7 @@ export function signalAvailability(
     // A deployment the task catalog does not list answers through its own
     // head or API; the Router checks that it can when the config is saved.
     if (!target && resource?.deployment && resource.explicit) continue
+    if (target?.task_capabilities_unknown && resource?.explicit) continue
     const capability = target?.tasks.find((item) => item.task_id === task.id)
     if (!capability?.supported)
       return {

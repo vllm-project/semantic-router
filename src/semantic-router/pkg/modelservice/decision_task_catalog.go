@@ -22,8 +22,16 @@ type TaskCatalogModel struct {
 
 type TaskCatalogDeployment struct {
 	TaskCatalogModel
-	Deployment string `json:"deployment"`
-	Ready      bool   `json:"ready"`
+	Deployment              string                          `json:"deployment"`
+	Ready                   bool                            `json:"ready"`
+	Modalities              []string                        `json:"modalities"`
+	TaskCapabilitiesUnknown bool                            `json:"task_capabilities_unknown,omitempty"`
+	FallbackModalities      []TaskCatalogFallbackModalities `json:"fallback_modalities,omitempty"`
+}
+
+type TaskCatalogFallbackModalities struct {
+	Deployment string   `json:"deployment"`
+	Modalities []string `json:"modalities"`
 }
 
 type TaskCatalogBinding struct {
@@ -75,7 +83,7 @@ func ProjectTaskCatalog(cfg *config.RouterConfig, statuses []DeploymentStatus) T
 		} else if known, ok := catalogCards[status.Artifact]; ok {
 			card = known
 		}
-		if !card.Serves("decisions") && (cfg == nil || status.Name != cfg.DecisionModel) {
+		if !card.Serves("decisions") && (cfg == nil || (status.Name != cfg.DecisionModel && !cfg.ModelDeployments[status.Name].IsSystemOne())) {
 			continue
 		}
 		model := projectTaskModel(card, definitions)
@@ -103,13 +111,27 @@ func ProjectTaskCatalog(cfg *config.RouterConfig, statuses []DeploymentStatus) T
 			continue
 		}
 		card, known := catalogCards[resource.Artifact]
-		if !known && name != response.DefaultDeployment {
+		if !known && name != response.DefaultDeployment && !resource.IsSystemOne() {
 			continue
 		}
 		if !known {
 			card.ID = resource.Artifact
 		}
 		response.Deployments = append(response.Deployments, TaskCatalogDeployment{TaskCatalogModel: projectTaskModel(card, definitions), Deployment: name, Ready: false})
+	}
+	for index := range response.Deployments {
+		deployment := &response.Deployments[index]
+		deployment.Modalities = cfg.DeploymentModalities(deployment.Deployment)
+		for _, name := range cfg.DecisionDeploymentChain(deployment.Deployment)[1:] {
+			deployment.FallbackModalities = append(deployment.FallbackModalities, TaskCatalogFallbackModalities{Deployment: name, Modalities: cfg.DeploymentModalities(name)})
+		}
+		if cfg.ModelDeployments[deployment.Deployment].IsSystemOne() {
+			status := observed[deployment.Deployment]
+			deployment.TaskCapabilitiesUnknown = status.Card == nil || !status.Card.Serves("decisions")
+			if types := cfg.DeploymentQuestionTypes(deployment.Deployment); types != nil {
+				deployment.NativeQuestionTypes = types
+			}
+		}
 	}
 	sort.Slice(response.Deployments, func(i, j int) bool { return response.Deployments[i].Deployment < response.Deployments[j].Deployment })
 	profiles := cfg.Recipes

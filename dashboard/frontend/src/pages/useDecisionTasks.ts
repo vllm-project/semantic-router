@@ -45,6 +45,9 @@ export interface DecisionTasks {
     model: string
     ready: boolean
     native_question_types: string[]
+    modalities?: string[] | null
+    task_capabilities_unknown?: boolean
+    fallback_modalities?: Array<{ deployment: string; modalities: string[] | null }>
     tasks: Array<{
       task_id: string
       supported: boolean
