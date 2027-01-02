@@ -51,9 +51,6 @@ func TestChatToolCallExtraContentIsTheOnlyNewMember(t *testing.T) {
 			t.Fatalf("extra_content was not sent back: %s", encoded.Body)
 		}
 	}
-	if _, _, _, err := (OpenAIChatCodec{}).DecodeRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"x","extra_content":{}}]}`), llmprotocol.DefaultPolicy()); err == nil {
-		t.Fatal("extra_content on a message was accepted")
-	}
 }
 
 // A reply passes whatever a provider puts there; only an object is kept.

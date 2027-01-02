@@ -1,5 +1,5 @@
 """GPU: a tree of segments in one static forward (``models/static_segments.py``) on random backbones at d3-edge's
-dimensions (ROCm gfx942, gfx1201), through the native engine with its fused layers and graphs.
+dimensions (ROCm gfx942, gfx1201, gfx1151), through the native engine with its fused layers and graphs.
 
 One forward must answer as the levels do within BF16 rounding, plain and looped, behind kept states and behind a
 state of its own; a replayed graph must write the eager forward's bits; and keeping a state must change nothing.
