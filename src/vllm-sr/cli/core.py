@@ -607,6 +607,7 @@ def stop_vllm_sr():
             "created",
             "exited",
             "dead",
+            "removing",
             "not found",
         }
     ]
@@ -704,6 +705,10 @@ def _stop_managed_container(
     network_names: tuple[str, ...] = (),
 ) -> bool:
     if container_status == "not found":
+        return True
+    if container_status == "removing":
+        # The runtime is already deleting it; there is nothing left to stop or
+        # remove, and waiting here would only repeat the removal.
         return True
     if stop_message and container_status == "running":
         log.info(stop_message)

@@ -793,6 +793,35 @@ def test_stop_aborts_on_unknown_storage_status(monkeypatch, capsys):
     assert "Semantic Router stopped" not in capsys.readouterr().out
 
 
+def test_stop_leaves_a_container_the_runtime_is_removing_to_the_runtime(
+    monkeypatch, capsys
+):
+    layout = runtime_stack.resolve_runtime_stack()
+    names = (
+        *layout.runtime_container_names,
+        layout.sr_bench_container_name,
+        layout.grafana_container_name,
+        layout.prometheus_container_name,
+        layout.jaeger_container_name,
+        *layout.storage_container_names,
+    )
+    statuses = dict.fromkeys(names, "not found")
+    statuses[layout.router_container_name] = "removing"
+    monkeypatch.setattr(core, "resolve_runtime_stack", lambda: layout)
+    monkeypatch.setattr(core, "_managed_container_statuses", lambda _: statuses)
+    monkeypatch.setattr(core, "storage_data_volume_is_recorded", lambda _: False)
+    mutated = []
+    for name in ("container_stop_container", "container_remove_container"):
+        monkeypatch.setattr(
+            core, name, lambda container, **_: mutated.append(container) or True
+        )
+
+    core.stop_vllm_sr()
+
+    assert layout.router_container_name not in mutated
+    assert "Semantic Router stopped" in capsys.readouterr().out
+
+
 def test_dashboard_status_probe_has_bounded_exec(monkeypatch):
     observed = []
 

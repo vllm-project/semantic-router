@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import subprocess
+import time
 
 from cli import container_log_io as log_io
 from cli.container_mounts import (
@@ -804,6 +805,23 @@ def _is_port_in_use(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _wait_for_container_removal(container_name: str, *, timeout: float = 30.0) -> str:
+    """Wait for a runtime that is removing a container, and answer its state.
+
+    ``docker rm`` on a container in ``removing`` answers "removal in progress"
+    rather than removing it again, so ``serve`` has to let the runtime finish
+    before it can create the replacement. Returns ``not found`` once the
+    container is gone; any other state is returned for the caller to judge.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = container_status(container_name)
+        if status != "removing":
+            return status
+        time.sleep(0.5)
+    return "removing"
+
+
 def _replace_existing_container(container_name, *, adopt_volume_destination=None):
     """Remove an existing container, first recording the volume it mounts.
 
@@ -822,6 +840,8 @@ def _replace_existing_container(container_name, *, adopt_volume_destination=None
     caller then simply creates a fresh named volume.
     """
     status = container_status(container_name)
+    if status == "removing":
+        status = _wait_for_container_removal(container_name)
     if status == "not found":
         return None
     if status not in {"running", "created", "exited", "paused", "dead", "restarting"}:
