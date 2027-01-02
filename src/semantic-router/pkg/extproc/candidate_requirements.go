@@ -138,7 +138,13 @@ func (r *OpenAIRouter) decisionEligibleModelRefs(decision *config.Decision, ctx 
 	if !selection.CandidateRequirementsEnabled(requirements) {
 		return r.contextEligibleDecisionModelRefs(decision.ModelRefs, decision.Name, ctx.VSRContextTokenCount, minimumContextCandidates(decision), ctx)
 	}
-	eligible, err := r.eligibleRequestModelRefs(requirements, decision.ModelRefs, ctx.SemanticRequest, decision, minimumContextCandidates(decision), ctx)
+	minimum := minimumContextCandidates(decision)
+	eligible, err := r.eligibleRequestModelRefs(requirements, decision.ModelRefs, ctx.SemanticRequest, decision, minimum, ctx)
+	if err != nil || distinctModelRefCount(eligible) < minimum {
+		if deferred, added := r.deferTurnSelectionCandidates(ctx, decision.ModelRefs, eligible, decision, ctx.SemanticRequest, requirements, minimum, decision.Name); added > 0 {
+			eligible, err = r.eligibleRequestModelRefs(requirements, deferred, ctx.SemanticRequest, decision, minimum, ctx)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

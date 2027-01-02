@@ -263,6 +263,7 @@ type RouteDiagnostics struct {
 	ContextCompressionQuality      string                               `json:"context_compression_quality,omitempty"`
 	ContextCompressionFallback     string                               `json:"context_compression_fallback,omitempty"`
 	ContextCompressionCostSaved    float64                              `json:"context_compression_cost_saved,omitempty"`
+	TurnSelection                  *TurnSelectionDiagnostics            `json:"turn_selection,omitempty"`
 	RoutingInputSkippedMessages    int                                  `json:"routing_input_skipped_messages,omitempty"`
 	RoutingInputStrippedBlocks     int                                  `json:"routing_input_stripped_blocks,omitempty"`
 	RequestDemandSnapshots         []RequestDemandSnapshot              `json:"request_demand_snapshots,omitempty"`
@@ -776,6 +777,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned.SelectionTrace = value.SelectionTrace.Clone()
 	cloned.Looper = cloneLooperDiagnostics(value.Looper)
 	cloned.FinalAdmission = value.FinalAdmission.Clone()
+	cloned.TurnSelection = value.TurnSelection.Clone()
 	if value.PreparedDispatch != nil {
 		receipt := *value.PreparedDispatch
 		cloned.PreparedDispatch = &receipt

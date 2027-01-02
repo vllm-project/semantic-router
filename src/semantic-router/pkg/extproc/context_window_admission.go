@@ -399,7 +399,7 @@ type promptShrink struct {
 }
 
 func (s *promptShrink) add(decision *config.Decision) {
-	s.unbounded = s.unbounded || contextCompression(decision.Plugins) != nil
+	s.unbounded = s.unbounded || contextShrinksPrompt(decision.Plugins)
 	s.instructions = s.instructions || (decision.GetSystemPromptConfig() != nil && decision.IsSystemPromptEnabled() &&
 		decision.GetSystemPromptMode() != config.SystemPromptModeInsert)
 	s.tools = s.tools || decision.GetToolsConfig().ActivePolicy().EffectiveMode() == config.ToolsPolicyModeNone
@@ -440,6 +440,7 @@ func (r *OpenAIRouter) reachableContextModels(originalModel string, ctx *Request
 	}
 	if !r.requestModelActsAsAuto(originalModel) {
 		if r.Config.RoutesModelToBackend(originalModel) && !r.usesExternalGatewayDispatch(originalModel) {
+			shrink.unbounded = contextShrinksPrompt(r.Config.GlobalPlugins)
 			return []string{strings.TrimSpace(originalModel)}, shrink
 		}
 		return nil, shrink
@@ -454,7 +455,7 @@ func (r *OpenAIRouter) reachableContextModels(originalModel string, ctx *Request
 			models = append(models, model)
 		}
 	}
-	shrink.unbounded = contextCompression(recipe.Profile.DefaultPlugins) != nil
+	shrink.unbounded = contextShrinksPrompt(recipe.Profile.DefaultPlugins)
 	for i := range recipe.Profile.Decisions {
 		decision := &recipe.Profile.Decisions[i]
 		if decision.GetFastResponseConfig() != nil {

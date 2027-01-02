@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"context"
+	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/contextcompression"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -26,16 +27,24 @@ func contextRequestIR(ctx *RequestContext, request *llmprotocol.Request) *contex
 }
 
 // applyContextTransformationPlan runs after RAG and Memory enrichment. Child
-// policies register history steps during decision preparation; compression is
-// always last and continues to use the existing plugin configuration.
+// policies register history steps in canonical order (optional #3343 reset,
+// then #3344 complete-turn selection); compression is always last and
+// continues to use the existing plugin configuration.
 func (r *OpenAIRouter) applyContextTransformationPlan(ctx *RequestContext, request *llmprotocol.Request) error {
 	ir := contextRequestIR(ctx, request)
 	callContext := ctx.TraceContext
 	if callContext == nil {
 		callContext = context.Background()
 	}
-	if err := ir.ApplySteps(callContext, ctx.ContextHistorySteps); err != nil {
-		return err
+	action, selectStep := r.prepareTurnSelectionStep(callContext, ctx, request)
+	steps := orderedHistorySteps(ctx.ContextHistorySteps, selectStep)
+	started := time.Now()
+	applyErr := ir.ApplySteps(callContext, steps)
+	if action != nil {
+		applyErr = r.reconcileTurnSelectionOutcome(ctx, request, ir, action, applyErr, time.Since(started))
+	}
+	if applyErr != nil {
+		return applyErr
 	}
 	if err := r.applySemanticContextCompression(ctx, request); err != nil {
 		return err

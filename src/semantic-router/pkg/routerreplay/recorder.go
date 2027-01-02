@@ -64,6 +64,8 @@ type (
 	PreparedDispatchReceipt       = store.PreparedDispatchReceipt
 	RequestDemandSnapshot         = store.RequestDemandSnapshot
 	FinalAdmissionDiagnostics     = store.FinalAdmissionDiagnostics
+	TurnSelectionDecision         = store.TurnSelectionDecision
+	TurnSelectionDiagnostics      = store.TurnSelectionDiagnostics
 	FusionPanelAttemptDiagnostics = store.FusionPanelAttemptDiagnostics
 	FusionQuorumDiagnostics       = store.FusionQuorumDiagnostics
 	LooperUsage                   = store.LooperUsage

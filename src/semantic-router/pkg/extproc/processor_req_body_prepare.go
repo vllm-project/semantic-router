@@ -271,7 +271,15 @@ func (r *OpenAIRouter) prepareRequestForModelRouting(
 		ctx.InflightToken = 0
 		return nil, r.createErrorResponse(503, "RAG retrieval failed"), nil
 	}
-	if compressionErr := r.applyContextTransformationPlan(ctx, request); compressionErr != nil {
+	if planErr := r.applyContextTransformationPlan(ctx, request); planErr != nil {
+		inflight.End(ctx.InflightModel, ctx.InflightToken)
+		ctx.InflightToken = 0
+		if isDispatchBudgetError(planErr) {
+			return nil, r.respondSelectionRejected(ctx, firstNonEmpty(ctx.RequestModel, ctx.PluginBackendModel), planErr), nil
+		}
+		if isTurnSelectionFailure(planErr) {
+			return nil, r.createErrorResponse(500, "Context turn selection failed under fail_closed policy"), nil
+		}
 		return nil, r.createErrorResponse(500, "Context compression failed under fail_closed policy"), nil
 	}
 	return request, nil, nil

@@ -60,6 +60,21 @@ func messageSource(message *MessageIR, provenance Provenance) ContentSource {
 	return SourceHistory
 }
 
+func (request *RequestIR) messagePosition(message *MessageIR) int {
+	if message == nil {
+		return -1
+	}
+	if message.Index >= 0 && message.Index < len(request.Messages) && request.Messages[message.Index] == message {
+		return message.Index
+	}
+	for index, candidate := range request.Messages {
+		if candidate == message {
+			return index
+		}
+	}
+	return -1
+}
+
 func (request *RequestIR) messageStartsTurn(message *MessageIR) bool {
 	if message.Role != "user" {
 		return false
@@ -67,7 +82,11 @@ func (request *RequestIR) messageStartsTurn(message *MessageIR) bool {
 	// Anthropic represents tool results as user messages; these continue the
 	// existing turn rather than opening a new one.
 	if request.Semantic != nil {
-		return llmprotocol.StartsConversationTurn(request.Semantic.Messages[message.Index])
+		position := request.messagePosition(message)
+		if position < 0 || position >= len(request.Semantic.Messages) {
+			return false
+		}
+		return llmprotocol.StartsConversationTurn(request.Semantic.Messages[position])
 	}
 	content, array := message.Raw["content"].([]interface{})
 	if !array {

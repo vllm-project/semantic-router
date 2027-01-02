@@ -23591,6 +23591,162 @@
                                   }
                                 }
                               },
+                              "turn_selection": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "available_history_budget": {
+                                    "type": "integer"
+                                  },
+                                  "budget_status": {
+                                    "type": "string"
+                                  },
+                                  "candidates_truncated": {
+                                    "type": "boolean"
+                                  },
+                                  "continuity_boosted_turns": {
+                                    "type": "integer"
+                                  },
+                                  "decisions": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "first_message_id": {
+                                          "type": "integer"
+                                        },
+                                        "message_count": {
+                                          "type": "integer"
+                                        },
+                                        "outcome": {
+                                          "type": "string"
+                                        },
+                                        "reason": {
+                                          "type": "string"
+                                        },
+                                        "tokens": {
+                                          "type": "integer"
+                                        },
+                                        "turn_id": {
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "turn_id",
+                                        "first_message_id",
+                                        "message_count",
+                                        "tokens",
+                                        "outcome",
+                                        "reason"
+                                      ]
+                                    }
+                                  },
+                                  "decisions_truncated": {
+                                    "type": "boolean"
+                                  },
+                                  "effective_input_budget": {
+                                    "type": "integer"
+                                  },
+                                  "eligible_turns": {
+                                    "type": "integer"
+                                  },
+                                  "examined_messages": {
+                                    "type": "integer"
+                                  },
+                                  "examined_turns": {
+                                    "type": "integer"
+                                  },
+                                  "fallback_reason": {
+                                    "type": "string"
+                                  },
+                                  "fixed_overhead_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "min_recent_requested": {
+                                    "type": "integer"
+                                  },
+                                  "min_recent_retained": {
+                                    "type": "integer"
+                                  },
+                                  "outcome": {
+                                    "type": "string"
+                                  },
+                                  "protected_messages": {
+                                    "type": "integer"
+                                  },
+                                  "protected_turns": {
+                                    "type": "integer"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  },
+                                  "recovery_status": {
+                                    "type": "string"
+                                  },
+                                  "removed_history_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "removed_messages": {
+                                    "type": "integer"
+                                  },
+                                  "removed_turns": {
+                                    "type": "integer"
+                                  },
+                                  "reserved_output_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "retained_history_tokens": {
+                                    "type": "integer"
+                                  },
+                                  "retained_messages": {
+                                    "type": "integer"
+                                  },
+                                  "retained_turns": {
+                                    "type": "integer"
+                                  },
+                                  "scored_turns": {
+                                    "type": "integer"
+                                  },
+                                  "scoring_source": {
+                                    "type": "string"
+                                  },
+                                  "strategy": {
+                                    "type": "string"
+                                  },
+                                  "token_counter_source": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "strategy",
+                                  "outcome",
+                                  "reason",
+                                  "budget_status",
+                                  "scoring_source",
+                                  "token_counter_source",
+                                  "recovery_status",
+                                  "examined_messages",
+                                  "examined_turns",
+                                  "protected_messages",
+                                  "protected_turns",
+                                  "eligible_turns",
+                                  "scored_turns",
+                                  "continuity_boosted_turns",
+                                  "min_recent_requested",
+                                  "min_recent_retained",
+                                  "retained_messages",
+                                  "retained_turns",
+                                  "removed_messages",
+                                  "removed_turns",
+                                  "effective_input_budget",
+                                  "reserved_output_tokens",
+                                  "fixed_overhead_tokens",
+                                  "available_history_budget",
+                                  "retained_history_tokens",
+                                  "removed_history_tokens"
+                                ]
+                              },
                               "upstream": {
                                 "nullable": true,
                                 "type": "object",
@@ -32389,6 +32545,162 @@
                               ]
                             }
                           }
+                        },
+                        "turn_selection": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "available_history_budget": {
+                              "type": "integer"
+                            },
+                            "budget_status": {
+                              "type": "string"
+                            },
+                            "candidates_truncated": {
+                              "type": "boolean"
+                            },
+                            "continuity_boosted_turns": {
+                              "type": "integer"
+                            },
+                            "decisions": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "first_message_id": {
+                                    "type": "integer"
+                                  },
+                                  "message_count": {
+                                    "type": "integer"
+                                  },
+                                  "outcome": {
+                                    "type": "string"
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  },
+                                  "tokens": {
+                                    "type": "integer"
+                                  },
+                                  "turn_id": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "turn_id",
+                                  "first_message_id",
+                                  "message_count",
+                                  "tokens",
+                                  "outcome",
+                                  "reason"
+                                ]
+                              }
+                            },
+                            "decisions_truncated": {
+                              "type": "boolean"
+                            },
+                            "effective_input_budget": {
+                              "type": "integer"
+                            },
+                            "eligible_turns": {
+                              "type": "integer"
+                            },
+                            "examined_messages": {
+                              "type": "integer"
+                            },
+                            "examined_turns": {
+                              "type": "integer"
+                            },
+                            "fallback_reason": {
+                              "type": "string"
+                            },
+                            "fixed_overhead_tokens": {
+                              "type": "integer"
+                            },
+                            "min_recent_requested": {
+                              "type": "integer"
+                            },
+                            "min_recent_retained": {
+                              "type": "integer"
+                            },
+                            "outcome": {
+                              "type": "string"
+                            },
+                            "protected_messages": {
+                              "type": "integer"
+                            },
+                            "protected_turns": {
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "recovery_status": {
+                              "type": "string"
+                            },
+                            "removed_history_tokens": {
+                              "type": "integer"
+                            },
+                            "removed_messages": {
+                              "type": "integer"
+                            },
+                            "removed_turns": {
+                              "type": "integer"
+                            },
+                            "reserved_output_tokens": {
+                              "type": "integer"
+                            },
+                            "retained_history_tokens": {
+                              "type": "integer"
+                            },
+                            "retained_messages": {
+                              "type": "integer"
+                            },
+                            "retained_turns": {
+                              "type": "integer"
+                            },
+                            "scored_turns": {
+                              "type": "integer"
+                            },
+                            "scoring_source": {
+                              "type": "string"
+                            },
+                            "strategy": {
+                              "type": "string"
+                            },
+                            "token_counter_source": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "strategy",
+                            "outcome",
+                            "reason",
+                            "budget_status",
+                            "scoring_source",
+                            "token_counter_source",
+                            "recovery_status",
+                            "examined_messages",
+                            "examined_turns",
+                            "protected_messages",
+                            "protected_turns",
+                            "eligible_turns",
+                            "scored_turns",
+                            "continuity_boosted_turns",
+                            "min_recent_requested",
+                            "min_recent_retained",
+                            "retained_messages",
+                            "retained_turns",
+                            "removed_messages",
+                            "removed_turns",
+                            "effective_input_budget",
+                            "reserved_output_tokens",
+                            "fixed_overhead_tokens",
+                            "available_history_budget",
+                            "retained_history_tokens",
+                            "removed_history_tokens"
+                          ]
                         },
                         "upstream": {
                           "nullable": true,

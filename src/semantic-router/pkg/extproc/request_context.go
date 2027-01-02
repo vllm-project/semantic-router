@@ -28,6 +28,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selectiontrace"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/turnselection"
 )
 
 // SessionProvenance identifies how RequestContext.SessionID was derived. A
@@ -698,12 +699,14 @@ type RequestContext struct {
 	fallbackNeedsCompression bool
 	// firstDispatch has what the client asked for before anything was written for a
 	// model. Every model that is asked after the first one starts from that.
-	firstDispatch            *providerDispatch
-	OriginalContextHistory   *contextcompression.HistorySnapshot
-	ContextRequestIR         *contextcompression.RequestIR
-	ContextHistorySteps      []contextcompression.TransformationStep
-	ProtectedContextMessages map[int]contextcompression.Protection
-	SemanticResponse         *llmprotocol.Response
+	firstDispatch               *providerDispatch
+	OriginalContextHistory      *contextcompression.HistorySnapshot
+	ContextRequestIR            *contextcompression.RequestIR
+	ContextHistorySteps         []contextcompression.TransformationStep
+	ProtectedContextMessages    map[int]contextcompression.Protection
+	TurnSelectionDiagnostics    *turnselection.Diagnostics
+	turnSelectionDeferredModels map[string]struct{}
+	SemanticResponse            *llmprotocol.Response
 	// PrimaryOutputDigest hashes the answer the selected model produced, taken
 	// before any response-stage plugin rewrites it. A body warning prepends
 	// router text to SemanticResponse in place, so hashing that later would

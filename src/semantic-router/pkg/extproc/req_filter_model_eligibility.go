@@ -59,6 +59,12 @@ func (r *OpenAIRouter) contextEligibleDecisionModelRefs(
 		eligible = r.keepUnprovenContextModels(ctx, refs, eligible, contextTokens, minimum, decisionName)
 		excluded = len(refs) - len(eligible)
 	}
+	if excluded > 0 && r.capableModelRefCount(eligible, ctx) < minimum {
+		if deferred, added := r.deferTurnSelectionCandidates(ctx, refs, eligible, contextDecision(ctx), nil, r.candidateRequirements(ctx), minimum, decisionName); added > 0 {
+			eligible = deferred
+			excluded = len(refs) - len(eligible)
+		}
+	}
 	if len(eligible) == 0 && excluded > 0 {
 		if refusal := r.contextLengthRefusal(ctx, modelRefNames(refs), contextTokens, fmt.Sprintf("decision %q", decisionName)); refusal != nil {
 			return nil, refusal
@@ -234,6 +240,11 @@ func (r *OpenAIRouter) decisionRouteActionDestination(
 		refs := append([]config.ModelRef{{Model: destination}}, decision.ModelRefs...)
 		eligible, err := r.eligibleRequestModelRefs(requirements, refs, ctx.SemanticRequest, decision, 1, ctx)
 		if err != nil {
+			if deferred, added := r.deferTurnSelectionCandidates(ctx, refs, nil, decision, ctx.SemanticRequest, requirements, 1, decision.Name); added > 0 {
+				eligible, err = r.eligibleRequestModelRefs(requirements, deferred, ctx.SemanticRequest, decision, 1, ctx)
+			}
+		}
+		if err != nil {
 			return "", false, err
 		}
 		return eligible[0].Model, true, nil
@@ -287,6 +298,9 @@ func (r *OpenAIRouter) routeActionModelForInput(
 	candidates := append([]config.ModelRef{{Model: destination}}, decision.ModelRefs...)
 	if kept := r.keepUnprovenContextModels(ctx, candidates, nil, withoutReserves, 1, decision.Name); len(kept) > 0 {
 		return kept[0].Model, nil
+	}
+	if deferred, added := r.deferTurnSelectionCandidates(ctx, candidates, nil, decision, nil, nil, 1, decision.Name); added > 0 {
+		return deferred[0].Model, nil
 	}
 	if refusal := r.contextLengthRefusal(ctx, modelRefNames(candidates), withoutReserves, fmt.Sprintf("decision %q", decision.Name)); refusal != nil {
 		return "", refusal

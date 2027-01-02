@@ -588,7 +588,7 @@ func (e *semanticCostEstimator) MessageTokens(model string, message contextcompr
 
 func sanitizeCounterSource(source string) string {
 	switch strings.TrimSpace(source) {
-	case "heuristic", "model_heuristic", "provider_calibrated", "tokenizer", "neutral_estimate":
+	case "heuristic", "model_heuristic", "provider_calibrated", "tokenizer", "tokenizer_exact", "tokenizer_proxy", "neutral_estimate":
 		return strings.TrimSpace(source)
 	case "":
 		return "heuristic"

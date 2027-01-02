@@ -19,17 +19,19 @@ const (
 )
 
 // ContextPluginConfig assembles a decision's request context. Its sources
-// retrieve documents and memories, each kept by its match block; compress
-// shrinks the request's own segments, judged by its match block, within the
-// budget, and the text the routing signals read; injection places what the
-// sources kept. A memory source also writes the turn to memory after the
-// response.
+// retrieve documents and memories, each kept by its match block; history
+// runs ordered history policies such as complete-turn selection before
+// compression; compress shrinks the request's own segments, judged by its
+// match block, within the budget, and the text the routing signals read;
+// injection places what the sources kept. A memory source also writes the
+// turn to memory after the response.
 type ContextPluginConfig struct {
 	// Enabled turns the plugin on; false turns context off for the
 	// decision, global memory included.
 	Enabled bool `json:"enabled" yaml:"enabled"`
 	// Sources are retrieved in order; at most one of each type.
 	Sources   []ContextSource         `json:"sources,omitempty" yaml:"sources,omitempty"`
+	History   *ContextHistoryConfig   `json:"history,omitempty" yaml:"history,omitempty"`
 	Compress  *ContextCompressConfig  `json:"compress,omitempty" yaml:"compress,omitempty"`
 	Budget    *ContextBudgetConfig    `json:"budget,omitempty" yaml:"budget,omitempty"`
 	Injection *ContextInjectionConfig `json:"injection,omitempty" yaml:"injection,omitempty"`
@@ -152,6 +154,13 @@ func (r *RoutingRecipe) SignalsCompression() *PromptCompressionConfig {
 		return signals
 	}
 	return nil
+}
+
+// SelectsTurns reports whether an enabled context plugin activates
+// complete-turn history selection.
+func (c *ContextPluginConfig) SelectsTurns() bool {
+	return c != nil && c.Enabled && c.History != nil &&
+		c.History.SelectTurns != nil && c.History.SelectTurns.Enabled
 }
 
 // Source returns the plugin's source of a type, nil without one.

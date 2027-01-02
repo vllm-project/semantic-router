@@ -52,6 +52,10 @@ func (r *OpenAIRouter) selectionCapabilityRequest(ctx *RequestContext) (*llmprot
 // Without countReserves, the known-limits check uses the input estimate
 // without its reserves.
 func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool) error {
+	return r.candidateCapabilityMismatchWithInputMode(ctx, ref, request, decision, requirements, automaticDemands, countReserves, ctx.isTurnSelectionDeferred(ref.Model))
+}
+
+func (r *OpenAIRouter) candidateCapabilityMismatchWithInputMode(ctx *RequestContext, ref config.ModelRef, request *llmprotocol.Request, decision *config.Decision, requirements *config.CandidateRequirements, automaticDemands map[string]selection.CandidateDemand, countReserves bool, ignoreInputBudget bool) error {
 	if request == nil {
 		return nil // Eval/selector-only callers have no full inference envelope.
 	}
@@ -96,6 +100,11 @@ func (r *OpenAIRouter) candidateCapabilityMismatch(ctx *RequestContext, ref conf
 		demand.InputTokens = rendered.InputTokens
 		demand.MaxOutputTokens = rendered.MaxOutputTokens
 	}
+	if ignoreInputBudget {
+		// Retain capability, codec, known-limit and output-limit admission;
+		// input budget will be enforced by final admission after turn selection.
+		demand.InputTokens = 0
+	}
 	if err := r.validateModelDemand(requirements, ref.Model, demand); err != nil {
 		return err
 	}
@@ -131,7 +140,7 @@ func (r *OpenAIRouter) capabilityEligibleSelectionContext(input *selection.Selec
 		}
 	}
 	for _, ref := range input.CandidateModels {
-		if (!decisionUsesAutomaticOutput(request, ctx.VSRSelectedDecision) && !selection.CandidateRequirementsEnabled(requirements) && r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount)) ||
+		if (!decisionUsesAutomaticOutput(request, ctx.VSRSelectedDecision) && !selection.CandidateRequirementsEnabled(requirements) && !ctx.isTurnSelectionDeferred(ref.Model) && r.modelRefExceedsContextWindow(ctx, ref, ctx.VSRContextTokenCount)) ||
 			(ctx.VSREligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSREligibleModelRefs)) ||
 			(ctx.VSRPolicyEligibleModelRefs != nil && !modelRefInEligibility(ref, ctx.VSRPolicyEligibleModelRefs)) {
 			onlyUnsupported = false
