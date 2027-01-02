@@ -7,6 +7,10 @@ export interface EvaluationDate {
   observed_at?: string
 }
 
+export interface EvaluationSource {
+  subject?: Record<string, unknown>
+}
+
 const publishedConditionLabels: Record<string, string> = {
   unspecified: 'Effort not reported',
   default: 'Published default',
@@ -37,4 +41,10 @@ export function modelHubEvaluationDateLabel(
   if (evaluation.measured_at) return `Measured ${evaluation.measured_at}`
   if (evaluation.observed_at) return `Observed ${evaluation.observed_at}`
   return ''
+}
+
+export function modelHubEvaluationSourceLabel(evaluation: EvaluationSource): string {
+  return evaluation.subject?.source_kind === 'official_vendor_republication'
+    ? 'Vendor report of independent result'
+    : 'Source'
 }

@@ -539,7 +539,7 @@
       direction: higher_is_better
       range: [0, 1]
 - id: artificial-analysis/gdp-pdf@1.0.0
-  display_name: GDP.pdf
+  display_name: GDP.pdf v1.0
   domain: document_reasoning
   source: https://artificialanalysis.ai/evaluations/gdp-pdf
   default_profile: published-standard
