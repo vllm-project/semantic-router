@@ -11,9 +11,21 @@ import type { EntrypointClientAuth } from './config'
 
 export type DiagLevel = 'error' | 'warning' | 'constraint'
 
+/**
+ * The source text a quick fix replaces. The offsets index the source string that was sent to the
+ * compiler: start is the first replaced UTF-16 code unit, and end the first one behind them.
+ */
+export interface QuickFixTarget {
+  start: number
+  end: number
+  text: string
+}
+
 export interface QuickFix {
   description: string
   newText: string
+  /** Absent when no single edit carries the fix out: it is advice and cannot be applied. */
+  target?: QuickFixTarget
 }
 
 export interface Diagnostic {

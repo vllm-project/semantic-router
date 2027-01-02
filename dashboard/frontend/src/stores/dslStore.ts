@@ -166,6 +166,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
         yamlOutput: compiledYaml,
         crdOutput: result.crd || '',
         diagnostics: result.diagnostics || [],
+        diagnosticsSource: dslSource,
         ast: unchangedActive ? get().ast : result.ast || null,
         compileError: result.error || null,
         dirty: false,
@@ -229,6 +230,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       if (requestId !== analysisRequestId || revision !== sourceRevision) return
       set({
         diagnostics: result.diagnostics || [],
+        diagnosticsSource: dslSource,
         symbols: result.symbols || null,
         compileError: result.error || null,
       })
@@ -259,6 +261,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       set({
         ast: result.ast || null,
         diagnostics: result.diagnostics || [],
+        diagnosticsSource: dslSource,
         symbols: result.symbols || null,
         compileError: result.error || null,
       })
@@ -395,6 +398,7 @@ export const useDSLStore = create<DSLStore>((set, get) => ({
       dirty: false,
       savedSource: view.dsl,
       diagnostics: view.diagnostics || [],
+      diagnosticsSource: view.dsl,
       symbols: view.symbols || null,
       ast: view.ast || null,
       compileError: null,

@@ -28,7 +28,7 @@ func (v *Validator) checkCandidateIterationReferences(route *RouteDecl, iter *Ca
 		}
 		v.addDiag(DiagWarning, mr.Pos,
 			fmt.Sprintf("Model %q is not declared in the top-level model catalog", mr.Model),
-			v.suggestModel(mr.Model),
+			v.suggestModel(mr),
 		)
 	}
 }

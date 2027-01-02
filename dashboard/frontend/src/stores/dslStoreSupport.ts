@@ -16,6 +16,7 @@ export const initialDSLState: DSLState = {
   yamlOutput: '',
   crdOutput: '',
   diagnostics: [],
+  diagnosticsSource: '',
   symbols: null,
   ast: null,
   baseConfigYaml: '',

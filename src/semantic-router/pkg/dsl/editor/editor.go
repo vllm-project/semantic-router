@@ -3,6 +3,8 @@ package editor
 
 import (
 	"encoding/json"
+	"sort"
+	"unicode/utf16"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/dsl"
@@ -26,10 +28,21 @@ type DiagnosticJSON struct {
 	Fixes   []QuickFixJSON `json:"fixes,omitempty"`
 }
 
-// QuickFixJSON is a JSON-serializable quick fix.
+// QuickFixJSON is a JSON-serializable quick fix. Without a target it is advice
+// that an editor shows but cannot apply.
 type QuickFixJSON struct {
-	Description string `json:"description"`
-	NewText     string `json:"newText"`
+	Description string              `json:"description"`
+	NewText     string              `json:"newText"`
+	Target      *QuickFixTargetJSON `json:"target,omitempty"`
+}
+
+// QuickFixTargetJSON is the source text a fix replaces: the half-open range
+// [Start, End) and the text in it. The offsets count UTF-16 code units from the
+// start of the source, as JavaScript strings do; line breaks count as written.
+type QuickFixTargetJSON struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Text  string `json:"text"`
 }
 
 // ValidateResult is the JSON structure returned by signalValidate.
@@ -87,7 +100,7 @@ func Compile(dslSource string) CompileResult {
 
 	// 2. Validate (includes lex + parse + reference + constraint checks).
 	diags, valErrs := dsl.Validate(dslSource)
-	diagnostics := convertDiagnostics(diags)
+	diagnostics := convertDiagnostics(dslSource, diags)
 	diagnostics = appendRuntimeValidationWarning(diagnostics, prog)
 
 	// 3. Compile DSL → RouterConfig.
@@ -139,7 +152,7 @@ func Compile(dslSource string) CompileResult {
 func Validate(dslSource string) ValidateResult {
 	prog, _ := dsl.Parse(dslSource)
 	diags, symbols, valErrs := dsl.ValidateWithSymbols(dslSource)
-	diagnostics := convertDiagnostics(diags)
+	diagnostics := convertDiagnostics(dslSource, diags)
 	diagnostics = appendRuntimeValidationWarning(diagnostics, prog)
 
 	errorCount := 0
@@ -213,7 +226,7 @@ func Parse(dslSource string) ParseASTResult {
 
 	// Validate (includes reference + constraint checks) + symbol table
 	diags, symbols, valErrs := dsl.ValidateWithSymbols(dslSource)
-	diagnostics := convertDiagnostics(diags)
+	diagnostics := convertDiagnostics(dslSource, diags)
 	diagnostics = appendRuntimeValidationWarning(diagnostics, prog)
 
 	errorCount := 0
@@ -260,7 +273,8 @@ func Parse(dslSource string) ParseASTResult {
 
 // --- Helpers ---
 
-func convertDiagnostics(diags []dsl.Diagnostic) []DiagnosticJSON {
+func convertDiagnostics(source string, diags []dsl.Diagnostic) []DiagnosticJSON {
+	targets := quickFixTargets(source, diags)
 	result := make([]DiagnosticJSON, len(diags))
 	for i, d := range diags {
 		var fixes []QuickFixJSON
@@ -268,6 +282,7 @@ func convertDiagnostics(diags []dsl.Diagnostic) []DiagnosticJSON {
 			fixes = []QuickFixJSON{{
 				Description: d.Fix.Description,
 				NewText:     d.Fix.NewText,
+				Target:      targets[i],
 			}}
 		}
 		result[i] = DiagnosticJSON{
@@ -279,6 +294,38 @@ func convertDiagnostics(diags []dsl.Diagnostic) []DiagnosticJSON {
 		}
 	}
 	return result
+}
+
+// quickFixTargets converts the byte ranges of the fixes to UTF-16 offsets in
+// one pass over the source. It is indexed like diags.
+func quickFixTargets(source string, diags []dsl.Diagnostic) []*QuickFixTargetJSON {
+	targets := make([]*QuickFixTargetJSON, len(diags))
+	type bound struct {
+		offset int
+		set    *int
+	}
+	var bounds []bound
+	for i, d := range diags {
+		if d.Fix == nil || d.Fix.Target == nil {
+			continue
+		}
+		span := *d.Fix.Target
+		if span.Start < 0 || span.End < span.Start || span.End > len(source) {
+			continue
+		}
+		targets[i] = &QuickFixTargetJSON{Text: source[span.Start:span.End]}
+		bounds = append(bounds, bound{span.Start, &targets[i].Start}, bound{span.End, &targets[i].End})
+	}
+	sort.Slice(bounds, func(i, j int) bool { return bounds[i].offset < bounds[j].offset })
+	offset, units := 0, 0
+	for _, b := range bounds {
+		for _, r := range source[offset:b.offset] {
+			units += utf16.RuneLen(r)
+		}
+		offset = b.offset
+		*b.set = units
+	}
+	return targets
 }
 
 func appendRuntimeValidationWarning(diagnostics []DiagnosticJSON, prog *dsl.Program) []DiagnosticJSON {

@@ -11,7 +11,7 @@ import (
 // that is not a domain: its name, when it has no labels.
 func (v *Validator) checkDomainSignalConstraints(s *SignalDecl, context string) {
 	_, labelled := s.Fields["labels"]
-	for _, label := range domainLabels(s) {
+	for i, label := range domainLabels(s) {
 		if config.IsSupportedRoutingDomainName(label) {
 			continue
 		}
@@ -21,19 +21,23 @@ func (v *Validator) checkDomainSignalConstraints(s *SignalDecl, context string) 
 			message = fmt.Sprintf("%s: the name %q is not a domain, so the signal names the domains it matches: set labels to some of %s%s",
 				context, label, strings.Join(config.SupportedRoutingDomainNames(), ", "), formatDomainQuickFixSuffix(label))
 		}
-		v.addDiag(DiagConstraint, s.Pos, message, domainQuickFix(label))
+		v.addDiag(DiagConstraint, s.Pos, message, v.domainQuickFix(s, i, label))
 	}
 }
 
-func domainQuickFix(value string) *QuickFix {
+// domainQuickFix corrects the index-th domain the signal matches. A signal
+// without labels matches its name, which routes refer to, so it gets labels
+// instead of a new name.
+func (v *Validator) domainQuickFix(s *SignalDecl, index int, value string) *QuickFix {
 	suggestion := config.SuggestSupportedRoutingDomainName(value)
+	if _, labelled := s.Fields["labels"]; labelled {
+		return renameFix(fieldValues(s.rawFields)["labels"].stringItem(index), value, suggestion)
+	}
 	if suggestion == "" || suggestion == value {
 		return nil
 	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", suggestion),
-		NewText:     suggestion,
-	}
+	labels := fmt.Sprintf("[%q]", suggestion)
+	return v.setFieldFix("Set labels to "+labels, s.rawFields, s.end, "labels", labels)
 }
 
 func formatDomainQuickFixSuffix(value string) string {

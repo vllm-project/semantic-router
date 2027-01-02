@@ -6,6 +6,7 @@ import { Braces, FileUp, Rocket, ShieldCheck, X } from 'lucide-react'
 import { selectHasUnsavedChanges, useDSLStore } from '@/stores/dslStore'
 import type { DslMutationOutcome } from '@/stores/dslStoreTypes'
 import type { Diagnostic, DSLFieldObject, QuickFix } from '@/types/dsl'
+import { applyQuickFix, positionAt } from '@/lib/dslQuickFix'
 import { useReadonly } from '@/contexts/ReadonlyContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { canDeployConfig } from '@/utils/accessControl'
@@ -526,18 +527,17 @@ const BuilderPage: React.FC = () => {
   }
 
   const applyFix = (diagnostic: Diagnostic, fix: QuickFix) => {
-    const before = useDSLStore.getState().dslSource
-    const lines = before.split('\n')
-    const text = lines[diagnostic.line - 1]
-    if (text === undefined) return
-    let start = diagnostic.column
-    let end = diagnostic.column
-    while (start > 1 && /[\w\-.]/.test(text[start - 2])) start -= 1
-    while (end <= text.length && /[\w\-.]/.test(text[end - 1])) end += 1
-    lines[diagnostic.line - 1] = text.slice(0, start - 1) + fix.newText + text.slice(end - 1)
-    restoreSource(lines.join('\n'))
+    const { dslSource: before, diagnosticsSource } = useDSLStore.getState()
+    const after = applyQuickFix(before, diagnosticsSource, fix)
+    if (after === null || !fix.target) {
+      toast.error('The fix was not applied', {
+        description: `The source changed after this problem was found. Validate it again, or edit line ${diagnostic.line} by hand.`,
+      })
+      return
+    }
+    restoreSource(after)
     toast.success(fix.description || 'Fix applied', {
-      description: `Line ${diagnostic.line} now reads ${fix.newText}.`,
+      description: `Line ${positionAt(before, fix.target.start).lineNumber} now reads ${fix.newText.trim()}.`,
       action: { label: 'Undo', onClick: () => restoreSource(before) },
     })
   }

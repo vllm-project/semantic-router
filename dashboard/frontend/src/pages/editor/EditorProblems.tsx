@@ -149,19 +149,29 @@ export function EditorProblems({
                     </button>
                     {diagnostic.fixes?.length ? (
                       <div className="flex flex-wrap gap-1.5 pb-3 pl-[42px] pr-4">
-                        {diagnostic.fixes.map((fix) => (
-                          <Tooltip key={fix.description} content={`Replace with ${fix.newText}`}>
-                            <Button
-                              size="xs"
-                              variant="soft"
-                              className="h-6 px-2 text-[11.5px]"
-                              onClick={() => onFix(diagnostic, fix)}
+                        {diagnostic.fixes.map((fix) =>
+                          fix.target ? (
+                            <Tooltip key={fix.description} content={`Replace with ${fix.newText}`}>
+                              <Button
+                                size="xs"
+                                variant="soft"
+                                className="h-6 px-2 text-[11.5px]"
+                                onClick={() => onFix(diagnostic, fix)}
+                              >
+                                <WandSparkles />
+                                {fix.description || 'Apply fix'}
+                              </Button>
+                            </Tooltip>
+                          ) : (
+                            // Advice without one edit that carries it out.
+                            <span
+                              key={fix.description}
+                              className="text-[11.5px] text-muted-foreground"
                             >
-                              <WandSparkles />
-                              {fix.description || 'Apply fix'}
-                            </Button>
-                          </Tooltip>
-                        ))}
+                              {fix.description}
+                            </span>
+                          ),
+                        )}
                       </div>
                     ) : (
                       <div className="pb-1.5" />

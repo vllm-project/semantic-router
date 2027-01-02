@@ -103,7 +103,7 @@ func applyDecisionTreeItemToRoute(route *RouteDecl, item *rawDecisionTreeItem) {
 	case item.Description != nil:
 		route.Description = unquote(*item.Description)
 	case item.Tier != nil:
-		route.Tier = *item.Tier
+		route.Tier, route.tierToken = *item.Tier, lastToken(item.Tokens)
 	case item.Model != nil:
 		for _, model := range item.Model.Models {
 			route.Models = append(route.Models, rawToModelRef(model))
