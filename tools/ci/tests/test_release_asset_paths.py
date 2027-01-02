@@ -10,10 +10,12 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RELEASE_WORKFLOW = REPO_ROOT / ".github/workflows/release.yml"
-PYTHON_ASSETS = (
+RELEASE_ASSETS = (
     "release-assets/python/vllm_sr-0.4.0-py3-none-any.whl",
     "release-assets/python/vllm_sr-0.4.0.tar.gz",
     "release-assets/python/manifest.json",
+    "release-assets/client-matrix/client-matrix-release.md",
+    "release-assets/client-matrix/client-matrix-release.json",
 )
 
 
@@ -24,7 +26,7 @@ class ReleaseAssetPathTests(unittest.TestCase):
         cls.steps = workflow["jobs"]["release-notes"]["steps"]
 
     def _fixture(self, root: Path) -> None:
-        for relative in PYTHON_ASSETS:
+        for relative in RELEASE_ASSETS:
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"asset")
@@ -46,7 +48,7 @@ class ReleaseAssetPathTests(unittest.TestCase):
                 self.assertTrue(paths, f"Unmatched release asset glob: {pattern}")
                 self.assertTrue(all(path.is_file() for path in paths), pattern)
                 matched.update(str(path.relative_to(root)) for path in paths)
-            self.assertEqual(matched, set(PYTHON_ASSETS))
+            self.assertEqual(matched, set(RELEASE_ASSETS))
 
 
 if __name__ == "__main__":

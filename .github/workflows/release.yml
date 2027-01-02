@@ -103,14 +103,74 @@ jobs:
       tag: ${{ needs.validate.outputs.tag }}
       catalog_snapshot: ${{ needs.validate.outputs.catalog_snapshot }}
 
+  # The pinned clients run through the Router image the staged wheel starts,
+  # on replayed captures, beside the last stable release, before any publisher.
+  client-matrix:
+    name: Check Clients Against the Staged Release
+    needs: [validate, images, python-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/free-disk-space
+        with:
+          min-free-gb: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load the staged Router image
+        uses: ./.github/actions/load-ci-images
+        with:
+          images: '["vllm-sr"]'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vllm-sr-dist
+          path: .agent-harness/release-dist
+
+      - name: Run the client matrix against the staged release
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          wheels=(.agent-harness/release-dist/*.whl)
+          make test-client-matrix-release \
+            CLIENT_MATRIX_WHEEL="${wheels[0]}" \
+            CLIENT_MATRIX_ROUTER_IMAGE="$VLLM_SR_IMAGE" \
+            CLIENT_MATRIX_RELEASE_TAG="$RELEASE_TAG" \
+            CLIENT_MATRIX_RELEASE_DIR=.agent-harness/client-matrix-release
+
+      - name: Summarize what changed from the last stable release
+        if: always()
+        run: |
+          summary=.agent-harness/client-matrix-release/client-matrix-release.md
+          if [[ -f "$summary" ]]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          overwrite: true
+          name: client-matrix-release
+          path: .agent-harness/client-matrix-release/
+          include-hidden-files: true
+          if-no-files-found: error
+
   docker:
     name: Publish Images
-    needs: [validate, images, helm-build, python-build]
+    needs: [validate, images, helm-build, python-build, client-matrix]
     if: >-
       github.event_name == 'push'
       && needs.images.result == 'success'
       && needs.helm-build.result == 'success'
       && needs.python-build.result == 'success'
+      && needs.client-matrix.result == 'success'
     permissions:
       contents: read
       actions: read
@@ -125,12 +185,13 @@ jobs:
 
   helm:
     name: Publish Helm Chart
-    needs: [validate, images, helm-build, python-build]
+    needs: [validate, images, helm-build, python-build, client-matrix]
     if: >-
       github.event_name == 'push'
       && needs.images.result == 'success'
       && needs.helm-build.result == 'success'
       && needs.python-build.result == 'success'
+      && needs.client-matrix.result == 'success'
     permissions:
       contents: read
       actions: read
@@ -145,12 +206,13 @@ jobs:
 
   pypi:
     name: Publish Python Package
-    needs: [validate, images, helm-build, python-build]
+    needs: [validate, images, helm-build, python-build, client-matrix]
     if: >-
       github.event_name == 'push'
       && needs.images.result == 'success'
       && needs.helm-build.result == 'success'
       && needs.python-build.result == 'success'
+      && needs.client-matrix.result == 'success'
     uses: ./.github/workflows/pypi-publish.yml
     with:
       version: ${{ needs.validate.outputs.version }}
@@ -172,6 +234,11 @@ jobs:
           name: vllm-sr-dist
           path: release-assets/python
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-matrix-release
+          path: release-assets/client-matrix
+
       - name: Resolve lowercase registry owner
         id: owner
         run: |
@@ -192,11 +259,20 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             release-assets/python/*
+            release-assets/client-matrix/client-matrix-release.*
           body: |
             ## Release ${{ needs.validate.outputs.tag }}
 
             Release versions and artifact identities were checked before Docker,
             Helm, PyPI, and operator image publication.
+
+            ### Client compatibility
+
+            Before publication, the pinned OpenAI Python and JavaScript clients ran
+            buffered Chat and a streamed tool call through this release's Router
+            image on replayed Ollama and OpenRouter captures, beside the last
+            stable release. `client-matrix-release.md` lists each row and what
+            changed; no live canary ran.
 
             ### Container images
 
