@@ -330,6 +330,9 @@ func compileWorkflowRoles(fields map[string]Value) []config.WorkflowRoleConfig {
 		if v, ok := getStringField(roleObj.Fields, "prompt"); ok {
 			role.Prompt = v
 		}
+		if accessList, ok := getStringArrayField(roleObj.Fields, "access_list"); ok {
+			role.AccessList = accessList
+		}
 		roles = append(roles, role)
 	}
 	return roles
