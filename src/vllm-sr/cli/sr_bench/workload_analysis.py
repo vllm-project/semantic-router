@@ -313,9 +313,16 @@ def iterations(store, owner, project, previous_id, current_id):
     )
     quality_shifts = []
     regressions = []
+    router_match_losses = []
     for old, new in zip(old_rows, new_rows, strict=True):
         before, after = old["quality"], new["quality"]
         if before and after:
+            if (
+                old_plan["scorer"] == "exact_match"
+                and before["router"] == 1
+                and after["router"] == 0
+            ):
+                router_match_losses.append(new["event_id"])
             change = after["delta"] - before["delta"]
             quality_shifts.append({"group": new["group"], "quality": {"delta": change}})
             if change < 0:
@@ -340,6 +347,7 @@ def iterations(store, owner, project, previous_id, current_id):
         "quality_delta_ci95": matched_quality["delta_ci95"],
         "price_changed": price_changed,
         "quality_regressions": regressions,
+        "router_match_losses": router_match_losses,
         "notes": [
             "The two saved runs use the same workload and fixed model. Cache, serving load and model randomness can affect repeated measurements.",
             *(

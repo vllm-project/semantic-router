@@ -168,7 +168,21 @@ export default function WorkloadIterations({
                   </>
                 )}
               </p>
-              <h4>New quality regressions</h4>
+              {result.previous.plan.scorer === 'exact_match' && (
+                <>
+                  <h4>Router matches lost</h4>
+                  {result.router_match_losses.length > 0 ? (
+                    <ul className={css.uploadRows}>
+                      {result.router_match_losses.map((eventId) => (
+                        <li key={eventId}>{eventId}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>No router matches lost in scored pairs.</p>
+                  )}
+                </>
+              )}
+              <h4>Quality gap regressions</h4>
               {result.quality_regressions.length > 0 ? (
                 <ul className={css.uploadRows}>
                   {result.quality_regressions.map((row) => (
@@ -178,7 +192,7 @@ export default function WorkloadIterations({
                   ))}
                 </ul>
               ) : (
-                <p>No new quality regressions observed in scored pairs.</p>
+                <p>No quality gap regressions observed in scored pairs.</p>
               )}
               {result.notes.map((note) => (
                 <p key={note}>{note}</p>
