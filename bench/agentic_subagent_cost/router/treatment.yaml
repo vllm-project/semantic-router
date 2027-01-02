@@ -1,0 +1,141 @@
+version: v0.5
+listeners:
+  - name: treatment
+    address: 127.0.0.1
+    port: 18082
+    timeout: 1800s
+global:
+  services:
+    management_api:
+      bind_address: 127.0.0.1
+      remote_exposure: false
+      auth:
+        mode: disabled
+    response_api:
+      enabled: true
+      store_backend: memory
+      ttl_seconds: 86400
+      max_responses: 1000
+    router_replay:
+      store_backend: memory
+      ttl_seconds: 86400
+      async_writes: false
+  plugins:
+    - type: router_replay
+      configuration:
+        enabled: true
+        prompt_capture: none
+        capture_request_body: false
+        capture_response_body: false
+        max_records: 10000
+  router:
+    learning:
+      enabled: true
+      adaptation:
+        enabled: false
+      protection:
+        enabled: true
+        scope: session
+        identity:
+          headers:
+            session: x-claude-code-session-id
+            agent: x-claude-code-agent-id
+        tuning:
+          idle_timeout_seconds: 300
+          min_turns_before_switch: 1
+providers:
+  defaults:
+    model: claude-sonnet-5-5
+  models:
+    - name: claude-sonnet-5-5
+      provider_model_id: claude-sonnet-5-5
+      api_format: openai
+      reliability:
+        retry_count: 5
+        retry_on: connect-failure,refused-stream,retriable-status-codes
+        retriable_status_codes: [502, 503, 504]
+      reasoning:
+        type: chat_template_kwargs
+        parameter: enable_thinking
+        modes: [enabled, disabled]
+        default_mode: enabled
+      backend_refs:
+        - name: llm_provider
+          endpoint: https://api.example.com/v1
+          provider: vllm
+          auth:
+            header: Authorization
+            prefix: Bearer
+            api_key_env: LLM_API_KEY
+      context_window_size: 1000000
+      max_output_tokens: 128000
+      pricing:
+        currency: USD
+        prompt_per_1m: 2.0
+        cached_input_per_1m: 0.1
+        cache_write_per_1m: 2.5
+        completion_per_1m: 10.0
+      capabilities: [chat, reasoning, tools]
+      modalities: {input: [text, image], output: [text]}
+    - name: claude-haiku-5-5
+      provider_model_id: claude-haiku-5-5
+      api_format: openai
+      reliability:
+        retry_count: 5
+        retry_on: connect-failure,refused-stream,retriable-status-codes
+        retriable_status_codes: [502, 503, 504]
+      reasoning:
+        type: chat_template_kwargs
+        parameter: enable_thinking
+        modes: [enabled, disabled]
+        default_mode: enabled
+      backend_refs:
+        - name: llm_provider
+          endpoint: https://api.example.com/v1
+          provider: vllm
+          auth:
+            header: Authorization
+            prefix: Bearer
+            api_key_env: LLM_API_KEY
+      context_window_size: 1000000
+      max_output_tokens: 128000
+      pricing:
+        currency: USD
+        prompt_per_1m: 0.1
+        cached_input_per_1m: 0.01
+        cache_write_per_1m: 0.125
+        completion_per_1m: 0.5
+      capabilities: [chat, reasoning, tools]
+      modalities: {input: [text, image], output: [text]}
+recipes:
+  - name: default
+    signals:
+      agent:
+        - name: general_purpose_builder
+          description: A Claude Code general-purpose child delegated to build the task.
+          role: subagent
+          types: [general-purpose]
+    decisions:
+      - name: general_purpose_builder
+        description: Run delegated general-purpose builders on Haiku.
+        priority: 200
+        rules:
+          type: agent
+          name: general_purpose_builder
+        modelRefs:
+          - model: claude-haiku-5-5
+            use_reasoning: false
+      - name: parent_requests
+        description: Keep every parent request on Sonnet.
+        priority: 100
+        rules:
+          operator: AND
+          conditions: []
+        modelRefs:
+          - model: claude-sonnet-5-5
+            use_reasoning: false
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    default: true
+    allow_lossy_translation: [tools.defer_loading, tool_result.is_error]
