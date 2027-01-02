@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 const (
@@ -29,7 +28,7 @@ func NewStore(path string) (*Store, error) {
 			return nil, fmt.Errorf("create auth db directory: %w", err)
 		}
 	}
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open(sqliteDriverName, path)
 	if err != nil {
 		return nil, fmt.Errorf("open auth db: %w", err)
 	}
