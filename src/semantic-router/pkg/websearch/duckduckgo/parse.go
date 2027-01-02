@@ -102,9 +102,15 @@ func parseSimpleResults(page string, maxResults int) []Result {
 		if titleMatch := titlePattern.FindStringSubmatch(block); len(titleMatch) > 1 {
 			title = html.UnescapeString(strings.TrimSpace(titleMatch[1]))
 		}
-		snippet := ""
-		if snippetMatch := snippetFallbackPattern.FindStringSubmatch(block); len(snippetMatch) > 1 {
-			snippet = html.UnescapeString(strings.TrimSpace(snippetMatch[1]))
+		// Read the snippet the same way the primary parser does: DuckDuckGo
+		// bolds every query term, so the plain-text fallback pattern would
+		// stop at the first <b>. Keep that pattern only as a last resort for
+		// markup the primary patterns do not recognize.
+		snippet := extractSnippet(block)
+		if snippet == "" {
+			if snippetMatch := snippetFallbackPattern.FindStringSubmatch(block); len(snippetMatch) > 1 {
+				snippet = html.UnescapeString(strings.TrimSpace(snippetMatch[1]))
+			}
 		}
 
 		if title != "" {
