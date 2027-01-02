@@ -41,7 +41,10 @@ func failing(s step) step      { s.failed = true; return s }
 
 // loop is a conversation: an instruction and the tool turns after it.
 func loop(messages []map[string]any, instruction string, steps ...step) []map[string]any {
-	messages = append(slices.Clone(messages), agentUserText(instruction))
+	return appendToolSteps(append(slices.Clone(messages), agentUserText(instruction)), steps...)
+}
+
+func appendToolSteps(messages []map[string]any, steps ...step) []map[string]any {
 	for _, s := range steps {
 		id := fmt.Sprintf("t%d", len(messages))
 		calls := []map[string]any{{"type": "tool_use", "id": id, "name": s.tool, "input": map[string]any{"command": s.command}}}
@@ -122,6 +125,9 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 		"patches applied":            {testHandoff, []step{bash("git apply a.patch"), bash("patch <b.patch"), bash("go test ./...")}, "strong strong strong fast(handoff)"},
 		"a branch, then the change":  {testHandoff, []step{bash("cat a.go && git checkout -b feat/x"), bash("go test ./..."), edit(), edit(), bash("go test ./...")}, "strong strong strong strong strong fast(handoff)"},
 		"one edit":                   {testHandoff, []step{edit(), bash("go test ./..."), bash("go test ./..."), bash("cat a.go")}, "strong strong strong strong strong"},
+		"both edits failed":          {testHandoff, []step{failing(edit()), failing(edit()), bash("go test ./...")}, "strong strong strong strong"},
+		"retry after failed edit":    {testHandoff, []step{edit(), failing(edit()), bash("go test ./..."), edit(), bash("go test ./...")}, "strong strong strong strong strong fast(handoff)"},
+		"failed edit and run":        {testHandoff, []step{edit(), failing(bash("sed -i s/a/b/ a.go && go test ./...")), bash("cat a.go")}, "strong strong strong strong"},
 		"two edits at once":          {testHandoff, []step{{tool: "Edit", output: "edited", twice: true}, bash("go test ./..."), bash("go test ./..."), bash("cat a.go")}, "strong strong strong strong strong"},
 		"run before the second edit": {testHandoff, []step{edit(), bash("go test ./... && sed -i s/a/b/ a.go"), bash("cat a.go"), bash("cat b.go")}, "strong strong strong strong strong"},
 		"scratch tests":              {testHandoff, []step{bash(scratchTest), bash(scratchTest), bash(scratchTest), bash("npm test")}, "strong strong strong strong strong"},
@@ -138,6 +144,34 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 			router, _ := handoffRouter(t, tt.handoff, "plan")
 			if got, _ := run(t, router, "s1", nil, "Plan it.", tt.steps...); got != tt.want {
 				t.Errorf("the loop ran on %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// The successful result in a parallel turn must belong to the edit.
+func TestHandoffMatchesTheEditResult(t *testing.T) {
+	for _, tt := range []struct {
+		failed, succeeded, want string
+	}{
+		{"edit", "read", "strong"},
+		{"read", "edit", "fast"},
+	} {
+		t.Run(tt.failed+" failed", func(t *testing.T) {
+			router, _ := handoffRouter(t, testHandoff, "plan")
+			run(t, router, "s1", nil, "Plan it.", edit())
+			messages := append(loop(nil, "Plan it.", edit()),
+				map[string]any{"role": "assistant", "content": []map[string]any{
+					{"type": "tool_use", "id": "edit", "name": "Edit", "input": map[string]any{"path": "a.go"}},
+					{"type": "tool_use", "id": "read", "name": "Read", "input": map[string]any{"path": "b.go"}},
+				}},
+				agentToolResult(tt.succeeded, "ok", map[string]any{
+					"type": "tool_result", "tool_use_id": tt.failed, "content": "error", "is_error": true,
+				}))
+			routeAgentTurn(t, router, "s1", messages)
+			got := routeAgentTurn(t, router, "s1", appendToolSteps(messages, bash("go test ./...")))
+			if got.model != tt.want {
+				t.Fatalf("after the check got %s, want %s", got.model, tt.want)
 			}
 		})
 	}
