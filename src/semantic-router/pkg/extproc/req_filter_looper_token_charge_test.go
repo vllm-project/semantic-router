@@ -64,19 +64,21 @@ func TestATokenLimitCountsTheCallsOfALooperRun(t *testing.T) {
 	}
 }
 
-// A token limit on one model counts the calls of a run to that model alone.
+// A token limit on one model counts the calls of a run to that model alone. A
+// fallback that answers in place of the synthesizer counts as the model it is.
 func TestATokenLimitOnAModelCountsTheCallsToIt(t *testing.T) {
 	const limit = 10_000
-	models := []string{"small-model", "big-model", "main-model", "slow-a", "slow-b"}
+	models := []string{"small-model", "big-model", "main-model", "slow-a", "slow-b", "fail-a"}
 	for _, tc := range []struct {
 		text   string
 		stream bool
 		calls  []int
 	}{
-		{"LOOPER question", false, []int{1, 1, 0, 0, 0}},
-		{"PANEL question", false, []int{1, 1, 1, 0, 0}},
-		{"FUSED question", false, []int{0, 0, 2, 1, 1}},
-		{"FUSED question", true, []int{0, 0, 2, 1, 1}},
+		{"LOOPER question", false, []int{1, 1, 0, 0, 0, 0}},
+		{"PANEL question", false, []int{1, 1, 1, 0, 0, 0}},
+		{"FUSED question", false, []int{0, 0, 2, 1, 1, 0}},
+		{"FUSED question", true, []int{0, 0, 2, 1, 1, 0}},
+		{"RESCUED question", true, []int{0, 0, 0, 2, 1, 0}},
 	} {
 		t.Run(fmt.Sprintf("%s, stream %t", tc.text, tc.stream), func(t *testing.T) {
 			var matches []string

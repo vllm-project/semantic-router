@@ -109,7 +109,10 @@ Executors make additional model calls, in process. Each call runs the matched
 decision's plugins and goes to the called model's
 `providers.models[].backend_refs`, so every model an executor calls needs a
 backend. A rate limit counts a run as one request, and the tokens of each
-answered call toward `tokens_per_unit`, for the model that was called.
+answered call toward `tokens_per_unit`, for the model that was called. It is
+checked once, before the run, for the model that `static` selection picks from
+the decision. A used-up limit on another model of the run does not stop the
+calls to it.
 
 :::warning Executors cost more and share content
 The extra calls add latency and tokens, and intermediate content goes to

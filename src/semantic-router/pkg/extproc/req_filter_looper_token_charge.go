@@ -15,9 +15,11 @@ type looperTokenChargeKey struct{}
 // its request was admitted under, each as it is answered: an answered call is
 // paid for however the run ends. Calls may be answered at once.
 type looperTokenCharge struct {
-	mu       sync.Mutex
-	limiter  *ratelimit.RateLimitResolver
-	admitted ratelimit.Context
+	mu      sync.Mutex
+	limiter *ratelimit.RateLimitResolver
+	// admitted is the request's RateLimitCtx when the run starts. A fallback
+	// that answers for the final stage is admitted, and charged, on its own.
+	admitted *ratelimit.Context
 }
 
 // withLooperTokenCharge gives the hops of reqCtx's Looper run, whose sessions
@@ -26,7 +28,7 @@ func (r *OpenAIRouter) withLooperTokenCharge(ctx context.Context, reqCtx *Reques
 	if r.RateLimiter == nil || reqCtx.RateLimitCtx == nil {
 		return ctx
 	}
-	reqCtx.looperTokenCharge = &looperTokenCharge{limiter: r.RateLimiter, admitted: *reqCtx.RateLimitCtx}
+	reqCtx.looperTokenCharge = &looperTokenCharge{limiter: r.RateLimiter, admitted: reqCtx.RateLimitCtx}
 	return context.WithValue(ctx, looperTokenChargeKey{}, reqCtx.looperTokenCharge)
 }
 
@@ -50,7 +52,7 @@ func (c *looperTokenCharge) add(model string, used ratelimit.TokenUsage) {
 	used.Model = model
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.limiter.Report(c.admitted, used)
+	c.limiter.Report(*c.admitted, used)
 	if used.InputTokens > 0 {
 		// The provider's count has replaced the estimate charged at admission.
 		c.admitted.TokenCount = 0
@@ -78,12 +80,12 @@ func (r *OpenAIRouter) reportLimitedTokens(ctx *RequestContext, usage responseUs
 	r.chargeTokens(ctx, used)
 }
 
-// chargeTokens charges the call that answered the client to the token limits
-// the request was admitted under.
+// chargeTokens charges the call that answered the client to the token limits it
+// was admitted under.
 func (r *OpenAIRouter) chargeTokens(ctx *RequestContext, used ratelimit.TokenUsage) {
-	switch {
-	case ctx.looperTokenCharge != nil:
-		ctx.looperTokenCharge.add(ctx.LooperTargetModel, used)
+	switch run := ctx.looperTokenCharge; {
+	case run != nil && run.admitted == ctx.RateLimitCtx:
+		run.add(ctx.LooperTargetModel, used)
 	case r.RateLimiter != nil && ctx.RateLimitCtx != nil:
 		r.RateLimiter.Report(*ctx.RateLimitCtx, used)
 	}
