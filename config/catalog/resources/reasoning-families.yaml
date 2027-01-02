@@ -266,6 +266,14 @@
   disabled: none
   modes: [enabled, disabled]
   default_mode: enabled
+# DeepInfra's "none" shortens Mini's reasoning without switching it off.
+- id: inkling-2-mini
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [none, low, medium, high, xhigh]
+  default: high
+  modes: [enabled]
+  default_mode: enabled
 - id: muse-spark-open
   type: reasoning_effort
   parameter: reasoning_effort
