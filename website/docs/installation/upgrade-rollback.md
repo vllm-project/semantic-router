@@ -364,11 +364,12 @@ dashboard:
     digest: "sha256:<dashboard-index-digest>"
 ```
 
-Replace each placeholder with 64 lowercase hexadecimal characters. Keep
-`image.repository` and `dashboard.image.repository` free of `@sha256:` and do
-not set a tag and digest for the same image. The chart renders
-`repository@sha256:...` when a digest is set. If the Dashboard is disabled,
-its image is not deployed.
+Replace each placeholder with 64 lowercase hexadecimal characters. You can
+also put the full `repository@sha256:<64 lowercase hex characters>` reference
+directly in `image.repository` or `dashboard.image.repository`, as with the
+Operator. Use only one of a repository digest, a separate digest field, or an
+explicit tag for each image. The chart renders `repository@sha256:...` when a
+digest is set. If the Dashboard is disabled, its image is not deployed.
 
 Then deploy with:
 

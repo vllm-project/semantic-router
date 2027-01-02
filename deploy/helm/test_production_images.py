@@ -131,7 +131,9 @@ class ProductionImageTests(unittest.TestCase):
     def test_installs_with_both_pinned_digests(self) -> None:
         router = "sha256:" + "a" * 64
         dashboard = "sha256:" + "b" * 64
-        result = self.install(f"image.digest={router},dashboard.image.digest={dashboard}")
+        result = self.install(
+            f"image.digest={router},dashboard.image.digest={dashboard}"
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             self.rendered_images(),
@@ -176,8 +178,14 @@ class ProductionImageTests(unittest.TestCase):
             "image.tag=v0.5.0,image.digest=" + digest + ",dashboard.image.tag=v0.5.0",
             "image.digest=" + digest + ",dashboard.image.digest=sha256:ABC",
             "image.repository=ghcr.io/example/router@sha256:abc,dashboard.image.tag=v0.5.0",
-            "image.repository=ghcr.io/example/router@" + digest + ",image.tag=v0.5.0,dashboard.image.tag=v0.5.0",
-            "image.repository=ghcr.io/example/router@" + digest + ",image.digest=" + digest + ",dashboard.image.tag=v0.5.0",
+            "image.repository=ghcr.io/example/router@"
+            + digest
+            + ",image.tag=v0.5.0,dashboard.image.tag=v0.5.0",
+            "image.repository=ghcr.io/example/router@"
+            + digest
+            + ",image.digest="
+            + digest
+            + ",dashboard.image.tag=v0.5.0",
         ):
             with self.subTest(overrides=overrides):
                 result = self.install(overrides)
