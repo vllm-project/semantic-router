@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from torch.overrides import TorchFunctionMode
 from vllm_srun.accel.kernels import reference_kernels
 from vllm_srun.engines.native import models
 from vllm_srun.engines.native.adapters import load_adapter_network, module_name
@@ -169,6 +170,57 @@ def test_long_padded_rows_attend_without_dense_masks(package, monkeypatch) -> No
     real = mask.bool()
     assert torch.allclose(blocked[real], dense[real], atol=1e-5)
     assert torch.allclose(unpadded[0], dense[0], atol=1e-5)
+
+
+class GpuTensorsOnCpu(TorchFunctionMode):
+    """Allocate on the CPU what the code under test asks for on ``cuda``."""
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        def place(value):
+            named = isinstance(value, str | torch.device)
+            return "cpu" if named and str(value).startswith("cuda") else value
+
+        kwargs = kwargs or {}
+        if func is not torch.device:
+            args = [place(value) for value in args]
+            kwargs = {name: place(value) for name, value in kwargs.items()}
+        return func(*args, **kwargs)
+
+
+# ROCm builds of PyTorch name their GPUs "cuda" as well and set torch.version.hip.
+VENDORS = pytest.mark.parametrize(
+    ("hip", "limit"), [(None, 2048), ("7.15", 4096)], ids=["cuda", "rocm"]
+)
+
+
+@VENDORS
+def test_each_gpu_vendor_takes_blocks_from_its_own_width(
+    package, monkeypatch, hip, limit
+) -> None:
+    module = backbone(package)
+    monkeypatch.setattr(torch.version, "hip", hip)
+    with GpuTensorsOnCpu():
+        below = module.padded(None, 1, limit - 1, "cuda").groups[0]
+        reached = module.padded(None, 1, limit, "cuda").groups[0]
+    dense = (1, 1, limit - 1, limit - 1)
+    assert below.band is None
+    assert {kind: mask.shape for kind, mask in below.masks.items()} == {
+        FULL: dense,
+        SLIDING: dense,
+    }
+    assert reached.band is not None
+    assert reached.masks == {FULL: None}
+
+
+@VENDORS
+def test_the_cpu_keeps_key_masks_at_every_gpu_threshold(
+    package, monkeypatch, hip, limit
+) -> None:
+    module = backbone(package)
+    monkeypatch.setattr(torch.version, "hip", hip)
+    group = module.padded(None, 1, limit, "cpu").groups[0]
+    assert group.band is None
+    assert group.masks[FULL].shape == group.masks[SLIDING].shape == (1, 1, 1, limit)
 
 
 def test_adapter_network_shares_the_backbones_weights(package) -> None:

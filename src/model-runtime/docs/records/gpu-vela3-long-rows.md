@@ -1,8 +1,9 @@
 # GPU: long vela3-fast rows without dense masks
 
 vela3-fast's padded path passed two `[rows, 1, width, width]` float masks to
-SDPA on every layer, as the package's modeling code does. On CUDA and ROCm
-GPUs, rows of 4,096 tokens or more now skip them (`ultrabert.BLOCKS_FROM`):
+SDPA on every layer, as the package's modeling code does. On GPUs, rows of
+2,048 tokens or more on CUDA and 4,096 on ROCm now skip them
+(`ultrabert.BLOCKS_FROM`):
 global layers read a `[rows, 1, 1, width]` key mask, or none when no row is
 padded, and local layers attend in 128-query blocks over their ±128 keys. This
 is a default that can move an answer in its last bits, so this record holds
@@ -22,6 +23,7 @@ states differ by up to 1.5e-3), and its padded path has its own key masks.
 | Blocks against dense masks, widths 4,095 to 8,192 | RTX 4070 Ti SUPER | identical |
 | Dense and blocks on the same requests, `vela3-fast` | RTX PRO 4000 Blackwell | identical wherever both finished |
 | the same, `vela3.1-pico-150m`, `vela3.1-pico-380m`, `vela3-fast-vision` (text) | RTX PRO 4000 Blackwell | identical |
+| 216 decision and span requests, rows of about 860 to 4,000 tokens, with the blocks forced at every width, `vela3-fast`, `vela3.1-pico-150m`, `vela3.1-pico-380m` | H100 SXM, RTX 4090 | identical |
 
 The GPU parity bar is 0.02.
 
@@ -52,9 +54,33 @@ The longest rows are a single timed run.
 
 ## The threshold
 
-4,096 comes from the MI300X, where one row of 3,072 tokens is still faster with
-the dense masks (66 against 70 ms). On the RTX PRO 4000 Blackwell the blocks
-are faster below it as well: one row through the `vela3.1-pico-380m` backbone
-took 113 against 127 ms at 2,048 tokens and 187 against 224 ms at 3,072. A
-lower threshold would have to be for NVIDIA alone, since ROCm reports its
-device as `cuda` too.
+ROCm reports its device as `cuda` too, so `ultrabert.blocks_threshold` tells the
+two apart by `torch.version.hip`.
+
+ROCm's 4,096 comes from the MI300X, where one row of 3,072 tokens is still
+faster with the dense masks (66 against 70 ms).
+
+CUDA's 2,048 was measured by koladefaj on 2027-01-01 with PyTorch 2.14.1+cu130
+and driver 595.112.13: the released `vela3-fast` backbone, median of 11
+alternating passes after a warm-up, dense masks → blocks.
+
+| Row width | H100 SXM, 1 row | H100 SXM, 8 rows | RTX 4090, 1 row | RTX 4090, 8 rows |
+| ---: | --- | --- | --- | --- |
+| 1,024 | 24.4 → 24.6 ms | 147 → 143 ms | 26.6 → 25.8 ms | 195 → 187 ms |
+| 1,536 | 39.3 → 36.5 ms | 236 → 217 ms | 49.0 → 43.3 ms | 330 → 302 ms |
+| 2,048 | 47.7 → 43.2 ms | 334 → 293 ms | 61.7 → 52.6 ms | 479 → 421 ms |
+| 3,072 | 84.3 → 70.4 ms | 559 → 453 ms | 109 → 86.4 ms | 814 → 653 ms |
+| 4,095 | 109 → 80.0 ms | 840 → 632 ms | 158 → 113 ms | 1,295 → 933 ms |
+
+Padded rows and batches of 4 gain about as much, and `vela3.1-pico-150m` gains
+more (17% to 25% at 2,048). Hidden states were identical at every width. The RTX
+PRO 4000 Blackwell agrees: one row through the `vela3.1-pico-380m` backbone went
+from 127 to 113 ms at 2,048 tokens and from 224 to 187 ms at 3,072. The blocks
+already win at 1,536 tokens, by 3 to 6 ms for one row; 2,048 keeps a margin for
+cards not measured here.
+
+The block mask is built on the host. With more PyTorch threads than the
+container has CPUs (80 against 17 on the H100), passes stalled by 50 to 70 ms.
+The server caps its threads at startup unless `--threads` or `OMP_NUM_THREADS`
+sets them (`accel.cpu.cap_threads`); a script that loads the engine itself has to
+do the same.
