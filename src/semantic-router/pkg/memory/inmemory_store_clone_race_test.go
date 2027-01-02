@@ -35,6 +35,34 @@ func TestInMemoryStoreReturnsIsolatedClonesDuringConcurrentUpdates(t *testing.T)
 	require.Equal(t, "initial", got.Content)
 	require.Equal(t, []float32{1, 0}, got.Embedding)
 
+	// Mutating memories returned by Retrieve or List must not affect stored state.
+	retrieved, retrieveErr := store.Retrieve(ctx, RetrieveOptions{
+		UserID:    "u1",
+		Query:     "q",
+		Threshold: 0,
+		Limit:     1,
+	})
+	require.NoError(t, retrieveErr)
+	require.Len(t, retrieved, 1)
+	retrieved[0].Memory.Content = "retrieve-mutated"
+	retrieved[0].Memory.Embedding[0] = 0
+
+	got, getErr = store.Get(ctx, "m1")
+	require.NoError(t, getErr)
+	require.Equal(t, "initial", got.Content)
+	require.Equal(t, []float32{1, 0}, got.Embedding)
+
+	listed, listErr := store.List(ctx, ListOptions{UserID: "u1"})
+	require.NoError(t, listErr)
+	require.Len(t, listed.Memories, 1)
+	listed.Memories[0].Content = "list-mutated"
+	listed.Memories[0].Embedding[0] = 0
+
+	got, getErr = store.Get(ctx, "m1")
+	require.NoError(t, getErr)
+	require.Equal(t, "initial", got.Content)
+	require.Equal(t, []float32{1, 0}, got.Embedding)
+
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {

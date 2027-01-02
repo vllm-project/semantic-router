@@ -129,7 +129,7 @@ func (s *InMemoryStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*
 		}
 
 		results = append(results, &RetrieveResult{
-			Memory: cloneMemory(mem),
+			Memory: mem,
 			Score:  similarity,
 		})
 	}
@@ -142,6 +142,10 @@ func (s *InMemoryStore) Retrieve(ctx context.Context, opts RetrieveOptions) ([]*
 	// Apply limit
 	if opts.Limit > 0 && len(results) > opts.Limit {
 		results = results[:opts.Limit]
+	}
+
+	for _, r := range results {
+		r.Memory = cloneMemory(r.Memory)
 	}
 
 	return results, nil
