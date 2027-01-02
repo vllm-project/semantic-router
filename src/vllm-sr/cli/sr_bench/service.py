@@ -52,6 +52,7 @@ from .report import compare, make_report
 from .run_options import run_options
 from .store import Store
 from .workload_store import WorkloadStorage
+from .workload_worker import WorkloadWorker
 
 PREFIX = "/api/sr-bench/v1"
 DEFAULT_STORE = Path.home() / ".local" / "share" / "vllm-sr" / "sr-bench"
@@ -101,6 +102,7 @@ class Server(ThreadingHTTPServer):
         workloads=None,
         *,
         workload_dsn=None,
+        enable_workload_execution=True,
     ):
         self.store = store
         self.workload_storage = WorkloadStorage(workload_dsn, store=workloads)
@@ -113,8 +115,17 @@ class Server(ThreadingHTTPServer):
             store_identity or hashlib.sha256(str(store.root).encode()).hexdigest()
         )
         super().__init__(address, Handler)
+        self.workload_worker = (
+            WorkloadWorker(self.workload_storage)
+            if self.workload_storage.configured and enable_workload_execution
+            else None
+        )
+        if self.workload_worker:
+            self.workload_worker.start()
 
     def shutdown(self):
+        if self.workload_worker:
+            self.workload_worker.close()
         self.preparations.close()
         self.engine.close()
         super().shutdown()
@@ -291,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method):
         try:
+            if self.path == workload_routes.CAPTURE_PATH:
+                return workload_routes.capture(self, method)
             actor, role = self._actor()
             owner = None if role == "admin" else actor
             parsed = urlparse(self.path)
@@ -314,7 +327,9 @@ class Handler(BaseHTTPRequestHandler):
             if route[0] == "workloads":
                 # Workload projects can contain private application data, so even
                 # Dashboard admins operate on their own projects here.
-                return workload_routes.workloads(self, method, route, actor)
+                return workload_routes.workloads(
+                    self, method, route, actor, parsed.query
+                )
             if (
                 route in (["replay-options"], ["comparison-options"])
                 and method == "GET"
