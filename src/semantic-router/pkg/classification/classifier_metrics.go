@@ -1,6 +1,8 @@
 package classification
 
 import (
+	"strings"
+
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
@@ -12,6 +14,20 @@ func (c *Classifier) recordSignalExtraction(signalType, signalName string, laten
 
 func (c *Classifier) recordSignalMatch(signalType, signalName string) {
 	metrics.RecordSignalMatch(signalType, c.scopedSignalName(signalName))
+}
+
+func (c *Classifier) recordSignalError(signalType, signalName, reason string) {
+	metrics.RecordSignalError(signalType, c.scopedSignalName(signalName), reason)
+}
+
+func (c *Classifier) recordSignalErrors(errors map[string]string) {
+	for key, reason := range errors {
+		signalType, signalName, ok := strings.Cut(key, ":")
+		if !ok {
+			signalType, signalName = key, ""
+		}
+		c.recordSignalError(signalType, signalName, reason)
+	}
 }
 
 // recordSignalFailClosed logs a guard rule that matched without model
