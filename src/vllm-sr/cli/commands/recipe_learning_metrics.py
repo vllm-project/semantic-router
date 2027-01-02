@@ -9,6 +9,8 @@ _SUPPORT_REPLAY_LIMIT = 10
 _SWITCH_ACTIONS = frozenset({"allow_switch", "rescue_switch"})
 _RELEASE_SWITCH_ACTION = "release_switch"
 _RELEASE_KEPT_CURRENT_REASON = "release_kept_current"
+_SHADOW_DISPATCH_SOURCE = "shadow_dispatch"
+_PROMPT_CACHE_KEEP_WARM_SOURCE = "prompt_cache_keep_warm"
 
 
 def escape_path_segment(name: str) -> str:
@@ -376,7 +378,13 @@ def update_experience_counts(
     for outcome in record.get("outcomes") or []:
         if not isinstance(outcome, dict) or outcome.get("target") != "model":
             continue
-        model = str(outcome.get("target_ref") or record_selected_model(record)).strip()
+        source = str(outcome.get("source") or "").strip().lower()
+        if source == _PROMPT_CACHE_KEEP_WARM_SOURCE:
+            continue
+        target_ref = str(outcome.get("target_ref") or "").strip()
+        if source == _SHADOW_DISPATCH_SOURCE and not target_ref:
+            continue
+        model = target_ref or record_selected_model(record).strip()
         verdict = str(outcome.get("verdict") or "").strip()
         if not model or verdict not in {
             "good_fit",
