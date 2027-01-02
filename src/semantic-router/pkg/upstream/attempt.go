@@ -221,7 +221,9 @@ func (r *run) exchange(c *call) (*http.Response, []byte, *Error) {
 	}
 	whole := false
 	if err == nil && c.req.Streamed != nil && streamsAnswer(resp) {
-		c.started.Store(true)
+		if c.req.Started == nil || c.req.Started(head) {
+			c.started.Store(true)
+		}
 		head, err = r.readWhole(resp, head, c.req.Streamed.Read(), c.policy.Timeouts.Idle)
 		whole = err == nil
 	}

@@ -157,6 +157,34 @@ func TestDoGivesAWholeAnswerTimeToStart(t *testing.T) {
 	}
 }
 
+// A stream that reaches the read-ahead limit before its answer starts still has to
+// start within the call's response start deadline; reading ahead is not starting.
+func TestDoKeepsTheStartDeadlineAfterAHeadLimit(t *testing.T) {
+	frame := "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"" +
+		strings.Repeat("a", 300<<10) + "\"}}]}\n\n"
+	set := newSet(t, Options{}, clusterOf("head", endpointOf(t, "e", backend(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, frame)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))))
+	req := wantsWhole("head", Timeouts{Total: 10 * time.Second}, nil)
+	start := time.Now()
+	req.ResponseStartDeadline = start.Add(300 * time.Millisecond)
+	resp, err := set.Do(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusGatewayTimeout || time.Since(start) > 2*time.Second {
+		t.Fatalf("status = %d after %v, want a 504 within the start deadline", resp.StatusCode, time.Since(start))
+	}
+	if resp.Local == nil || resp.Local.Kind != KindTimeout || resp.Local.Stage != StageTotal {
+		t.Fatalf("local = %v", resp.Local)
+	}
+	assertIdle(t, set)
+}
+
 // The client of a whole answer has seen nothing yet when its stream stops, breaks off or
 // brings an error, so the call can be retried, and without a retry it fails as a call for
 // a whole answer does.
