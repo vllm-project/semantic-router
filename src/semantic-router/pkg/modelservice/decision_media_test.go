@@ -129,7 +129,7 @@ func TestDecisionMediaFusionRespectsSerializedLimit(t *testing.T) {
 		t.Fatal("oversized multi-state task was fused")
 	}
 	for _, task := range tasks {
-		if err := client.checkMediaBody(api.BundleRequest{Tasks: []api.BundleTask{task.task}}, true); err != nil {
+		if _, err := client.encodeMediaTasks([]api.BundleTask{task.task}); err != nil {
 			t.Fatal(err)
 		}
 	}

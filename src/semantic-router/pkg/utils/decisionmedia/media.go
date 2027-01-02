@@ -126,23 +126,36 @@ func (s *Source) validate() {
 		s.reason = "too_large"
 		return
 	}
-	data, err := base64.StdEncoding.Strict().DecodeString(payload)
-	if err != nil || len(data) == 0 {
-		s.reason = "malformed"
-		return
+	size, ok := decodedSize(payload)
+	if !ok {
+		// Line breaks are valid in base64 but would expand the JSON body.
+		payload = strings.NewReplacer("\r", "", "\n", "").Replace(payload)
+		if size, ok = decodedSize(payload); !ok {
+			s.reason = "malformed"
+			return
+		}
 	}
-	if len(data) > capBytes {
+	if size > capBytes {
 		s.reason = "too_large"
 		return
 	}
-	if !signature(mime, data) {
+	head, err := base64.StdEncoding.DecodeString(payload[:min(len(payload), signatureChars)])
+	if err != nil || !signature(mime, head) {
 		s.reason = "malformed"
 		return
 	}
-	// Canonical base64 prevents accepted CR/LF from expanding the JSON body.
-	s.size = len(data)
-	s.value = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	s.size = size
+	// A URL already in its canonical form is used as it is, not copied.
+	prefix := "data:" + mime + ";base64,"
+	if len(s.URL) == len(prefix)+len(payload) && strings.HasPrefix(s.URL, prefix) {
+		s.value = s.URL
+		return
+	}
+	s.value = prefix + payload
 }
+
+// signatureChars are the base64 characters of the bytes signature reads.
+const signatureChars = (4096 + 2) / 3 * 4
 
 func allowed(kind, mime string) bool {
 	if kind == "image" {

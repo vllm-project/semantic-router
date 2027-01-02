@@ -75,14 +75,15 @@ func TestDecisionMediaSerializedBodyLimit(t *testing.T) {
 	}
 	body, _ := json.Marshal(wire)
 	client.requestBytes.Store(int64(len(body)))
-	if err := client.checkMediaBody(wire, true); err != nil {
+	encoded, err := client.encodeMediaRequest(&wire)
+	if err != nil {
 		t.Fatal("exact boundary rejected", err)
 	}
-	client.requestBytes.Store(int64(len(body) - 1))
-	if err := client.checkMediaBody(wire, true); !errors.Is(err, ErrRejected) {
-		t.Fatal("oversized body accepted", err)
+	if sent, _ := io.ReadAll(encoded.reader()); !bytes.Equal(sent, body) || encoded.size != len(body) {
+		t.Fatal("the body differs from its plain encoding")
 	}
-	if err := client.checkMediaBody(wire, false); err != nil {
-		t.Fatal("default-off behavior changed")
+	client.requestBytes.Store(int64(len(body) - 1))
+	if _, err := client.encodeMediaRequest(&wire); !errors.Is(err, ErrRejected) {
+		t.Fatal("oversized body accepted", err)
 	}
 }

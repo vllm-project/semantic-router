@@ -92,6 +92,8 @@ type Request struct {
 	MaxTokens int
 	Window    int
 	Parallel  int
+	// media identifies the attachments attachDecisionMedia set.
+	media *mediaIdentity
 }
 
 // DefaultWindowParallel is how many windows of a stage's guard scans one

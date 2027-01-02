@@ -25,7 +25,10 @@ func PrepareDecisionMedia(deployments map[string]config.ModelDeployment, sources
 			Videos: decisionMediaLimit(deployment.Input.Media.Videos, 1, card.VideoMaxBytes),
 		}
 		selected := decisionmedia.Select(sources, policy, RecordMediaSkip)
-		result[name] = DecisionMedia{Images: selected.Images, Videos: selected.Videos}
+		result[name] = DecisionMedia{
+			Images: selected.Images, Videos: selected.Videos,
+			identity: &mediaIdentity{images: selected.Images, videos: selected.Videos},
+		}
 	}
 	return result
 }
