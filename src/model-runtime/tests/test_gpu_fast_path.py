@@ -170,7 +170,7 @@ def test_fast_path_equals_eager(case):
     assert fast.install_fused(fused) == len(fused.layers)
     if lora:
         assert fast.install_lean_lora(fused)["lean"] > 0
-    graphs = fast.Graphs(fused, fast.Masks())
+    graphs = fast.Graphs(fused, fast.causal_masks)
     generator = torch.Generator().manual_seed(11)
     torch_device = accelerator.torch_device(device)
     for lengths in LENGTHS:
@@ -217,7 +217,7 @@ def test_full_graph_cache_runs_eager():
     fused = copy.deepcopy(reference)
     fused.kernels = reference.kernels
     fast.install_fused(fused)
-    graphs = fast.Graphs(fused, fast.Masks(), max_graphs=2)
+    graphs = fast.Graphs(fused, fast.causal_masks, max_graphs=2)
     torch_device = accelerator.torch_device(device)
     shapes = [[8], [13], [37, 200], [64] * 8]
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
@@ -239,7 +239,7 @@ def test_captures_share_one_stream(monkeypatch):
     fused = build(qwen3_5(4, 1024, 16, 8), 7, False, accelerator, device)
     _skip_without_gated_delta_prep(fused.kernels)
     fast.install_fused(fused)
-    graphs = fast.Graphs(fused, fast.Masks())
+    graphs = fast.Graphs(fused, fast.causal_masks)
     created = []
     stream_class = torch.cuda.Stream
 
@@ -279,7 +279,7 @@ def test_a_full_graph_cache_admits_only_its_captured_shapes():
     fused = build(qwen3_5(4, 1024, 16, 8), 7, False, accelerator, device)
     _skip_without_gated_delta_prep(fused.kernels)
     fast.install_fused(fused)
-    graphs = fast.Graphs(fused, fast.Masks(), max_graphs=1)
+    graphs = fast.Graphs(fused, fast.causal_masks, max_graphs=1)
     torch_device = accelerator.torch_device(device)
     assert graphs.admits((1, 8, False), 8)
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
@@ -314,7 +314,7 @@ def test_attention_prep_above_2gib():
     )
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
         want = reference(ids, mask)
-        got = fused(ids, mask, masks=fast.Masks().build(mask, False))
+        got = fused(ids, mask, masks=fast.causal_masks(mask, False))
     assert not fused.layers[0]._fused_failed
     assert torch.equal(want, got)
 

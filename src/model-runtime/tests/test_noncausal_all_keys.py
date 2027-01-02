@@ -49,7 +49,7 @@ def test_only_unpadded_rows_over_the_threshold_drop_the_mask(
     if padded:
         attention_mask[0, 0] = 0
     full, linear = noncausal_masks(attention_mask, padded, unmasked_above)
-    masks = fast.NoncausalMasks(unmasked_above).build(attention_mask, padded)
+    masks = fast.NoncausalMasks(unmasked_above)(attention_mask, padded)
     assert masks["full"] is full if unmasked else torch.equal(masks["full"], full)
     if unmasked:
         assert full is ALL_KEYS and linear is None

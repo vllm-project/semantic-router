@@ -46,7 +46,7 @@ def test_qwen35_fused_layers_and_graphs_without_causal_conv1d(monkeypatch):
     assert kernels.has("gdn_prep")
     assert fast.fused_unavailable(module, kernels) is None
     assert fast.install_fused(module) == 4
-    graphs = fast.Graphs(module, fast.Masks())
+    graphs = fast.Graphs(module, fast.causal_masks)
     generator = torch.Generator().manual_seed(11)
     for lengths in ([13], [5, 17, 33]):
         ids, mask = batch(lengths, generator, accelerator.torch_device(device))

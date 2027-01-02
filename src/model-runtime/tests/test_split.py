@@ -96,7 +96,7 @@ def test_stage_graphs_run_each_stage_like_one_device():
     split = copy.deepcopy(whole)
     split.kernels = whole.kernels
     split.split_across(Split((CPU, CPU), (0, 0, 0, 1, 1, 1, 1, 1)))
-    graphs = fast.StageGraphs(split, fast.Masks())
+    graphs = fast.StageGraphs(split, fast.causal_masks)
     assert [len(layers) for _, layers, _ in graphs.stages] == [3, 5]
     ids = torch.randint(1, VOCAB, (3, 12), generator=torch.Generator().manual_seed(1))
     for lengths in ([12, 9, 5], [12, 12, 12]):

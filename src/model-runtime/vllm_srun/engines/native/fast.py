@@ -861,7 +861,13 @@ def _lean_weights(
 # ---------------------------------------------------------------------------
 
 
-class Masks:
+# A forward's masks from its attention mask and whether any row is padded (host-known).
+MaskBuilder = Callable[[torch.Tensor, bool], dict[str, torch.Tensor | AllKeys | None]]
+
+
+def causal_masks(
+    attention_mask: torch.Tensor, padded: bool
+) -> dict[str, torch.Tensor | AllKeys | None]:
     """The masks the eager backbone builds for a right-padded batch, from host-known padding.
 
     Unpadded: no mask for either layer type (SDPA runs causal; the gated-delta
@@ -874,33 +880,29 @@ class Masks:
     No mask is kept for the next forward: a [T, T] mask per length can fill the
     device, and one that a captured graph reads could never be freed.
     """
-
-    def build(
-        self, attention_mask: torch.Tensor, padded: bool
-    ) -> dict[str, torch.Tensor | AllKeys | None]:
-        if not padded:
-            return {"full": None, "linear": None}
-        length = attention_mask.shape[1]
-        causal = torch.ones(
-            length, length, dtype=torch.bool, device=attention_mask.device
-        ).tril()
-        allowed = causal[None, None] & attention_mask.bool()[:, None, None, :]
-        stride = -(-length // MASK_ALIGN) * MASK_ALIGN
-        additive = torch.zeros(
-            attention_mask.shape[0],
-            1,
-            length,
-            stride,
-            dtype=torch.bfloat16,
-            device=attention_mask.device,
-        )[..., :length]
-        return {
-            "full": additive.masked_fill_(allowed.logical_not(), float("-inf")),
-            "linear": attention_mask,
-        }
+    if not padded:
+        return {"full": None, "linear": None}
+    length = attention_mask.shape[1]
+    causal = torch.ones(
+        length, length, dtype=torch.bool, device=attention_mask.device
+    ).tril()
+    allowed = causal[None, None] & attention_mask.bool()[:, None, None, :]
+    stride = -(-length // MASK_ALIGN) * MASK_ALIGN
+    additive = torch.zeros(
+        attention_mask.shape[0],
+        1,
+        length,
+        stride,
+        dtype=torch.bfloat16,
+        device=attention_mask.device,
+    )[..., :length]
+    return {
+        "full": additive.masked_fill_(allowed.logical_not(), float("-inf")),
+        "linear": attention_mask,
+    }
 
 
-class NoncausalMasks(Masks):
+class NoncausalMasks:
     """The masks of a noncausal backbone (``noncausal_masks``) from host-known padding.
 
     Both are read from the attention mask on the device without a read-back, so
@@ -914,7 +916,7 @@ class NoncausalMasks(Masks):
     def __init__(self, unmasked_above: int | None = None):
         self.unmasked_above = unmasked_above
 
-    def build(
+    def __call__(
         self, attention_mask: torch.Tensor, padded: bool
     ) -> dict[str, torch.Tensor | AllKeys | None]:
         full, linear = noncausal_masks(attention_mask, padded, self.unmasked_above)
@@ -1001,7 +1003,7 @@ class Graphs:
     def __init__(
         self,
         backbone: nn.Module,
-        masks: Masks,
+        masks: MaskBuilder,
         *,
         capture_after: int = CAPTURE_AFTER,
         max_graphs: int = MAX_GRAPHS,
@@ -1143,7 +1145,7 @@ class Graphs:
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool
     ) -> torch.Tensor:
         hidden: torch.Tensor = self.backbone(
-            input_ids, attention_mask, masks=self.masks.build(attention_mask, padded)
+            input_ids, attention_mask, masks=self.masks(attention_mask, padded)
         )
         return hidden
 
@@ -1251,7 +1253,7 @@ class StageGraphs:
     eager, as one device does.
     """
 
-    def __init__(self, backbone: Qwen3_5Backbone, masks: Masks):
+    def __init__(self, backbone: Qwen3_5Backbone, masks: MaskBuilder):
         split = backbone.split
         assert split is not None, "split the backbone before capturing its stages"
         self.backbone = backbone
@@ -1302,7 +1304,7 @@ class StageGraphs:
         sin: torch.Tensor,
         attention_mask: torch.Tensor,
     ) -> torch.Tensor:
-        masks = self.masks.build(attention_mask, padded)
+        masks = self.masks(attention_mask, padded)
         for layer in layers:
             hidden = layer(
                 hidden,

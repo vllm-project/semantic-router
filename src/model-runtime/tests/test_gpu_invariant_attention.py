@@ -17,7 +17,7 @@ from vllm_srun.accel.kernels import (  # noqa: E402
     sdpa_ref,
     varlen_attention_ref,
 )
-from vllm_srun.engines.native.fast import Masks  # noqa: E402
+from vllm_srun.engines.native.fast import causal_masks  # noqa: E402
 from vllm_srun.engines.native.models.common import (  # noqa: E402
     ALL_KEYS,
     attention,
@@ -87,7 +87,7 @@ def test_padded_decoder_rows_attend_as_alone(form):
     q, k, v = random_rows(LENGTHS, width)
     attention_mask = padding(LENGTHS, width)
     if form == "additive":
-        mask = Masks().build(attention_mask, padded=True)["full"]
+        mask = causal_masks(attention_mask, padded=True)["full"]
     else:
         mask = causal_mask(attention_mask, width)
     batched = attention(kernels, q, k, v, mask, groups=GROUPS, scaling=SCALE)

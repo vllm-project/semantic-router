@@ -87,7 +87,7 @@ def _split(stages, fused=False):
     split.split_across(Split((first, second), stages))
     if fused:
         _fuse(whole, split)
-    return whole, fast.StageGraphs(split, fast.Masks()), first
+    return whole, fast.StageGraphs(split, fast.causal_masks), first
 
 
 def _replays(whole, graphs, first):
