@@ -156,6 +156,9 @@ providers:
   one with a one-hour breakpoint, a request with an extended-thinking budget
   (`thinking.type: enabled`), which cannot leave out its output, and an answer
   that ended its turn, since the user may never come back to it.
+- **What it tells routing:** the session's prompt counts as read at that time,
+  so [cache economics and the session policy](../learning/protection.md) price a
+  move away from the model as leaving a warm cache.
 
 It works with the client's own breakpoints as well as the Router's, with or
 without `automatic`. To send the prompt again, the Router holds the request and

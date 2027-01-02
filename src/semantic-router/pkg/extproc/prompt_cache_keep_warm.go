@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // Anthropic keeps a cached prompt for five minutes from the last time it read
@@ -88,6 +91,8 @@ type warmPrompt struct {
 	caller *RequestContext
 	// record names the request's Replay record.
 	record warmPromptRecord
+	// session names what the Router remembers of the session's cache.
+	session warmPromptSession
 	// tokens is the part of the prompt the provider cached.
 	tokens int
 	// reads is how many times the Router has read the prompt again, and most
@@ -104,6 +109,56 @@ type warmPrompt struct {
 type warmPromptRecord struct {
 	request, replay, decision string
 	recipe                    config.RecipeName
+}
+
+// warmPromptSession is where the Router keeps when a session's prompt was last
+// read: the cache receipts under its state keys and, with the session policy
+// on, its routing memory.
+type warmPromptSession struct {
+	keys   []string
+	memory sessionMemoKey
+	policy config.SessionPolicy
+	// dated is when the Router last dated the prompt. A state from after it
+	// is that of a later prompt of the session.
+	dated time.Time
+}
+
+func warmPromptSessionOf(ctx *RequestContext) warmPromptSession {
+	session := warmPromptSession{keys: []string{routingSessionStateKey(ctx), protectionSessionStateKey(ctx)}, dated: time.Now()}
+	if ctx.routingMemory != nil {
+		session.memory, session.policy = ctx.routingMemory.key, ctx.routingMemory.policy
+	}
+	return session
+}
+
+// readAt dates the session's cache of model from a read the Router made, so
+// that a policy weighing a move sees the prompt as warm as it is. A state that
+// is a later prompt's, as after a compaction, is left alone by every later read
+// too: the time of this one would make it look like the read prompt's.
+func (session *warmPromptSession) readAt(model string, at time.Time) {
+	since := session.dated
+	session.dated = at
+	session.keys = slices.DeleteFunc(session.keys, func(key string) bool {
+		return !sessiontelemetry.RecordCacheRead(key, model, since, at)
+	})
+	if session.policy.Enabled {
+		session.policy.Enabled = session.memoryReadAt(model, since, at)
+	}
+}
+
+// memoryReadAt is readAt for the routing memory and reports whether that is
+// the read prompt's.
+func (session *warmPromptSession) memoryReadAt(model string, since, at time.Time) bool {
+	entry, ok := routerRoutingMemories.getLatest(session.memory, session.policy.TTL, at, laterRoutingMemory)
+	if !ok {
+		return false
+	}
+	memory, err := sessionpolicy.Decode([]byte(entry.value))
+	if err != nil || !memory.ReadAgain(model, since, at) {
+		return false
+	}
+	(&routingMemoryRequest{key: session.memory, policy: session.policy, memory: memory}).store()
+	return true
 }
 
 // warmPrompts holds the prompts waiting to be read again, one for each agent
@@ -196,6 +251,7 @@ func (r *OpenAIRouter) keepPromptWarm(ctx *RequestContext, usage responseUsageMe
 		record: warmPromptRecord{
 			request: ctx.RequestID, replay: ctx.RouterReplayID, recipe: ctx.Routing.RecipeName(), decision: ctx.VSRSelectedDecisionName,
 		},
+		session: warmPromptSessionOf(ctx),
 	})
 }
 
@@ -353,6 +409,11 @@ func (r *OpenAIRouter) readPromptAgain(ctx context.Context, prompt *warmPrompt) 
 		verdict = metrics.PromptCacheRewritten
 	}
 	r.recordWarmRead(prompt, verdict, usage, time.Since(started), err)
+	if err == nil {
+		// A prompt the provider had dropped is written again, so it is warm
+		// from now on too.
+		prompt.session.readAt(prompt.model, started)
+	}
 	return verdict == metrics.PromptCacheKeptWarm
 }
 

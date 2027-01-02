@@ -337,3 +337,19 @@ func (m *Memory) warm(usage Usage, now int64) {
 		m.Warm = m.Warm[len(m.Warm)-limit:]
 	}
 }
+
+// ReadAgain dates the model's warm entry from a read of the session's prompt
+// that served no request, and reports whether it did. A memory that went on
+// after since holds a later prompt, which was not read.
+func (m *Memory) ReadAgain(model string, since, at time.Time) bool {
+	if m.LastAt > since.Unix() {
+		return false
+	}
+	for index := range m.Warm {
+		if m.Warm[index].Model == model {
+			m.Warm[index].LastUsedAt = at.Unix()
+			return true
+		}
+	}
+	return false
+}
