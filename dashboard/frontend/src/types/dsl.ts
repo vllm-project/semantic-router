@@ -186,6 +186,9 @@ export interface ASTEntrypointDecl {
   memoryModel?: string
   allowLossyTranslation?: string[]
   reasoningEffortPolicy?: 'always' | 'when_client_unset' | 'never'
+  protection?: {
+    identity?: { headers: { session?: string; conversation?: string; agent?: string } }
+  }
   modelNames: string[]
   recipe: string
   pos: ASTPosition

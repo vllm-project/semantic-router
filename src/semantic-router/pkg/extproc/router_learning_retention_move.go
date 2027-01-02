@@ -160,7 +160,7 @@ func refsHoldingStep(refs []config.ModelRef, step config.ModelRef) []config.Mode
 // for the request's key, or, for a side request that goes on from its agent's
 // conversation, the one it holds for the agent.
 func (r *OpenAIRouter) protectionHeldCandidate(ctx *RequestContext) (config.ModelRef, bool) {
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() || ctx.LooperRequest || ctx.Hop != nil {
 		return config.ModelRef{}, false
 	}

@@ -38,6 +38,12 @@ config:
       recipe: masking-rules
     - model_names: ["vllm-sr/agent-session"]
       recipe: agent-session
+    # The same recipe with protection reading the headers the harnesses send
+    # instead of the global x-e2e-agent-session.
+    - model_names: ["vllm-sr/agent-session-harness"]
+      recipe: agent-session
+      protection:
+        identity: {}
   recipes:
     - name: default
       decisions:

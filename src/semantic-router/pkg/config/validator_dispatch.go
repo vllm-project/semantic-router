@@ -27,6 +27,7 @@ var (
 		validateModelSelectionConfig,
 		validateGlobalRouterLearningConfig,
 		validateLossyTranslationContracts,
+		validateEntrypointProtectionContracts,
 		validateRoutingInputContracts,
 		validateContextWindowContracts,
 		validateMaxToolsPerRequest,

@@ -83,7 +83,7 @@ func (r *OpenAIRouter) shouldObserveRouterLearningProviderFailure(ctx *RequestCo
 	if r == nil || r.Config == nil || ctx == nil || ctx.RequestModel == "" || !r.Config.RouterLearning.Enabled {
 		return false
 	}
-	cfg := r.Config.RouterLearning.Protection
+	cfg := r.requestProtection(ctx)
 	if !cfg.EffectiveEnabled() || protectionMode(ctx) == config.DecisionAdaptationModeBypass {
 		return false
 	}
