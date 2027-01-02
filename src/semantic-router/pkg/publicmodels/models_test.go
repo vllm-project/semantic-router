@@ -26,6 +26,49 @@ func TestChatDiscoveryExcludesNativeOnlyAliases(t *testing.T) {
 	}
 }
 
+// An embedding model answers no chat request, so list_backend_models leaves
+// it and its adapters out and /v1/models stays as it was. The chat model and
+// its adapter, served the same way, are the control: they stay listed.
+func TestChatDiscoveryExcludesEmbeddingModels(t *testing.T) {
+	const document = `
+version: v0.5
+global:
+  router:
+    list_backend_models: true
+providers:
+  defaults:
+    model: chat-model
+  models:
+    - name: chat-model
+      loras: [{name: chat-adapter}]
+      backend_refs: [{provider: vllm, endpoint: "10.0.0.1:8000"}]
+    - name: embed-model
+      api_format: embeddings
+      loras: [{name: embed-adapter}]
+      backend_refs: [{provider: vllm, endpoint: "10.0.0.2:8000"}]
+recipes:
+  - name: default
+`
+	cfg, err := config.ParseYAMLBytes([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The embedding model and its adapter are served, so only the
+	// api_format filter keeps them out of the list.
+	for _, name := range []string{"embed-model", "embed-adapter"} {
+		if !cfg.RoutesModelToBackend(name) || cfg.GetModelAPIFormat(name) != config.APIFormatEmbeddings {
+			t.Fatalf("%s: routed %v, api_format %q; the test needs a served embedding model", name, cfg.RoutesModelToBackend(name), cfg.GetModelAPIFormat(name))
+		}
+	}
+	var ids []string
+	for _, model := range NewOpenAIModelList(cfg, 123).Data {
+		ids = append(ids, model.ID)
+	}
+	if got, want := strings.Join(ids, ","), "vllm-sr/auto,chat-adapter,chat-model"; got != want {
+		t.Fatalf("listing = %s, want %s", got, want)
+	}
+}
+
 func TestEntrypointsOnlyCatalogListsOnlyExplicitChatAliases(t *testing.T) {
 	cfg := &config.RouterConfig{
 		RouterOptions: config.RouterOptions{EntrypointsOnly: true, ListBackendModels: true},

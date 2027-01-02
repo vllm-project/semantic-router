@@ -1,6 +1,7 @@
 package apiregistry
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,6 +32,7 @@ func TestTheLLMAPIsKeepTheirCodecs(t *testing.T) {
 		Images:          llmprotocol.OpenAIImagesV1,
 		ImageEdits:      llmprotocol.OpenAIImageEditsV1,
 		Speech:          llmprotocol.OpenAISpeechV1,
+		Embeddings:      llmprotocol.OpenAIEmbeddingsV1,
 	}
 	for name, format := range want {
 		api, err := Resolve(string(name))
@@ -41,6 +43,29 @@ func TestTheLLMAPIsKeepTheirCodecs(t *testing.T) {
 		if schema.WireFormat != format {
 			t.Fatalf("%s speaks %q, want %q", name, schema.WireFormat, format)
 		}
+	}
+}
+
+// Embeddings is opt-in, and no listener serves it until its routing lands.
+func TestEmbeddingsIsNotOnByDefault(t *testing.T) {
+	api, err := Resolve(string(Embeddings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if api.DefaultOn || !api.UpstreamOnly {
+		t.Fatal("embeddings must be off by default and upstream-only until its routing lands")
+	}
+	if !api.Serves("/v1/embeddings") {
+		t.Fatal("embeddings must answer /v1/embeddings")
+	}
+	if found, ok := ForPath("/v1/embeddings"); ok {
+		t.Fatalf("an upstream-only API's path belongs to no API, got %s", found.Name)
+	}
+	if slices.Contains(ListenerNames(), string(Embeddings)) || !slices.Contains(AcceptedNames(), string(Embeddings)) {
+		t.Fatalf("embeddings must be an api_format name but not a listener API name: %v", ListenerNames())
+	}
+	if api.Kind != KindLLM || len(api.Settings) != 0 {
+		t.Fatalf("embeddings kind %q, settings %v", api.Kind, api.Settings)
 	}
 }
 
@@ -79,7 +104,7 @@ func TestTheVendorNamesAreAliases(t *testing.T) {
 	if Canonical("responses") != "responses" {
 		t.Fatal("a canonical name is its own canonical name")
 	}
-	if _, err := Resolve("realtime"); err == nil || !strings.Contains(err.Error(), "chat_completions, responses, messages, images, image_edits, speech, systemone") {
+	if _, err := Resolve("realtime"); err == nil || !strings.Contains(err.Error(), "chat_completions, responses, messages, images, image_edits, speech, embeddings, systemone") {
 		t.Fatalf("an unknown api: %v", err)
 	}
 }

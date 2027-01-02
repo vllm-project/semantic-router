@@ -204,6 +204,7 @@ var differentialWireTargets = []wireTarget{
 	{"anthropic", func() any { return &anthropicRequestWire{} }, true},
 	{"images", func() any { return &imagesRequestWire{} }, true},
 	{"speech", func() any { return &speechRequestWire{} }, true},
+	{"embeddings", func() any { return &embeddingsRequestWire{} }, true},
 	{"chat messages", func() any { return &[]chatMessageWire{} }, false},
 	{"raw values", func() any { return &[]json.RawMessage{} }, false},
 }
