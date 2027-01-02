@@ -518,20 +518,26 @@ func TestMatchedStopSequenceCannotSilentlyCrossWireFormats(t *testing.T) {
 	}
 	for _, target := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.OpenAIResponsesV1} {
 		t.Run(string(target), func(t *testing.T) {
-			_, err := engine.EncodeResponse(target, response, llmprotocol.Envelope{})
-			assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability")
-			_, _, err = engine.EncodeResponseStream(
+			encoded, err := engine.EncodeResponse(target, response, llmprotocol.Envelope{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireDroppedField(t, encoded.Diagnostics, "matched_stop_sequence")
+			_, diagnostics, err := engine.EncodeResponseStream(
 				target,
 				response,
 				llmprotocol.StreamContext{Context: context.Background()},
 			)
-			assertProtocolError(t, err, llmprotocol.ErrorUnsupportedFeature, "unsupported_capability")
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireDroppedField(t, diagnostics, "matched_stop_sequence")
 		})
 	}
 }
 
 func TestStreamFinalizationPreservesCancellationCategory(t *testing.T) {
-	errorEvent := streamFinalizationError(context.Canceled, "incomplete")
+	errorEvent := streamFinalizationError(context.Canceled)
 	if !errors.Is(errorEvent, context.Canceled) || errorEvent.Code != "stream_canceled" {
 		t.Fatalf("cancellation = %+v", errorEvent)
 	}

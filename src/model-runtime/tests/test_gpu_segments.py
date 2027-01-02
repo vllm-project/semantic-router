@@ -1,4 +1,4 @@
-"""GPU: segments behind kept states on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201).
+"""GPU: segments behind kept states on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201, gfx1151).
 
 The fused layers must give the same bits whether or not a forward keeps its states, plain and looped; and rows that
 run behind a kept state, eager and without the state's rows, must answer as the branched forward does within BF16

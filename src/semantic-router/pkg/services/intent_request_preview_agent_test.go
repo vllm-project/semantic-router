@@ -28,7 +28,7 @@ func TestPreviewAgentReachesTheAgentSignalFacts(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			input, err := req.resolveSignalInputWith(nil)
+			input, err := req.resolveSignalInputWith(nil, nil)
 			require.NoError(t, err)
 			want := req.PreviewContext.Agent
 			assert.Equal(t, classification.AgentFacts{
@@ -40,7 +40,7 @@ func TestPreviewAgentReachesTheAgentSignalFacts(t *testing.T) {
 }
 
 func TestPreviewWithoutAnAgentHasNoAgentFacts(t *testing.T) {
-	input, err := IntentRequest{Text: "hello", PreviewContext: &PreviewContext{SessionID: "s1"}}.resolveSignalInputWith(nil)
+	input, err := IntentRequest{Text: "hello", PreviewContext: &PreviewContext{SessionID: "s1"}}.resolveSignalInputWith(nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, classification.AgentFacts{}, input.requestFacts.Agent)
 }
@@ -55,7 +55,7 @@ func TestPreviewAgentRefusesWhatTheAgentSignalCannotName(t *testing.T) {
 		"type newline":  {Type: "Explore\nx"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := IntentRequest{Text: "hello", PreviewContext: &PreviewContext{Agent: &agent}}.resolveSignalInputWith(nil)
+			_, err := IntentRequest{Text: "hello", PreviewContext: &PreviewContext{Agent: &agent}}.resolveSignalInputWith(nil, nil)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrInvalidRequestFacts)
 		})

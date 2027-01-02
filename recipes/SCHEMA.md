@@ -18,12 +18,14 @@ The one vocabulary every other file draws from.
 | `scenarios` | What each routing recipe is for, one per recipe |
 | `deployments` | Where a style's models run: `cloud`, `self-hosted`, `hybrid` |
 | `decision_model_families` | Decision-model families, each with its title and the provider that publishes it: `decision-3`, `vela-3`, `mobius` |
+| `new_models` | The decision models shown as new, by slug, in this order: pinned on the Engine page, first in every list, and marked; with an empty list the section and the marks are gone |
+| `precisions` | The formats a decision model comes in: `fp32`, `bf16`, `fp8`, `int4` |
 | `platforms` | Where a decision model runs, with the `vllm-sr serve --platform` value and the Router's device: `cpu`, `amd` (`rocm`), `nvidia` (`cuda`) |
 | `hardware` | Hardware ids, `cpu` and the GPUs from [vLLM recipes](https://github.com/vllm-project/recipes)' taxonomy, each with its platform |
 | `router_harnesses` | The harness ids the Router's agent signal recognizes |
 | `support_layers`, `support_checks`, `support_statuses` | The harness support contract: its twelve checks in four layers |
 | `protocols` | `chat` (OpenAI Chat Completions), `responses` (OpenAI Responses), `messages` (Anthropic Messages) |
-| `question_types`, `modalities`, `verification` | System One's question types and inputs, and a platform's verification state |
+| `verification` | A platform's verification state |
 
 ## Routing recipe: `routing/<id>/`
 
@@ -61,7 +63,6 @@ packs:
   supported: [open-weights, closed-models, hybrid-ai]
 decision_model:
   default: {cpu: vllm-sr/vela3.1-fast, gpu: vllm-sr/d3-flash}   # gpu covers amd and nvidia
-  judgment: agent-turn-reading           # the questions it answers: a judgment set
 ladder:                                  # the recipe's steps, cheapest first
   - {model: free}
   - {model: fast, failover: [fast.1]}
@@ -83,7 +84,8 @@ site's `/r/<old id>` links resolve one to the recipe, with a notice; an old id i
 style does the same, for a link's `style=<old id>`.
 
 `decision_model.default` names the decision model `serve --recipe` and the Dashboard start with: `cpu` on a CPU, `gpu`
-on AMD or NVIDIA. Any decision model with a `serving` entry for the platform can take its place. The probes check the
+on AMD or NVIDIA. Any decision model that answers the question types the recipe's signals ask, with a `serving` entry
+for the platform, can take its place. The probes check the
 recipe with the defaults; they don't rank decision models.
 
 A **slot** names a level's model in the style: `strong` is the level's first model, `strong.1` its second, and a slot
@@ -190,6 +192,8 @@ meta:
   title: d3-mini
   slug: d3-mini                          # the file's name, unique across providers
   provider: vLLM Semantic Router         # provider.name, as vLLM recipes' meta has it
+  tagline: One line.                     # optional: what a new model's card says, with
+  size: 9B                               # its size as its name gives it
   description: A paragraph.
   date_added: "2026-10-10"
   date_updated: "2026-12-20"
@@ -204,10 +208,12 @@ model:
 serving:                                 # per platform: the Engine command's flags
   cpu: {args: [--platform, cpu]}
   amd: {args: [--platform, rocm], device: "rocm:0", replicas: true, validated_on: [mi325x]}
-variants:
+variants:                                # its formats: the default is model.model_id, each other one an id of its own
   default: {precision: bf16}
+  fp8: {precision: fp8, model_id: vllm-sr/d3-mini-FP8}
 records:                                 # the runs behind its claims and numbers, and what each ran on
   - {source: src/model-runtime/docs/records/decision3-parity.md, platforms: [cpu, amd], hardware: [cpu, mi325x]}
+  - {source: src/model-runtime/docs/records/decision3-formats.md, platforms: [amd], hardware: [mi325x], variants: [fp8]}
 ```
 
 A platform is `verified` only when the runtime has reference answers for that device class and every hardware it
@@ -224,29 +230,18 @@ On a given hardware id a decision model is in one of three states:
 - **Not supported:** it has no `serving` entry for the platform, or needs more device memory than one GPU of that
   hardware has (`vram_gb / gpu_count`, in GB, against the facts' `device_memory_gib`, in GiB).
 
+A model has one file and one page, whatever formats it comes in: each is a variant, once, whose model id the runtime's
+catalog has. A format is in one of the same three states, by its own memory; it is verified where the model is and the
+runtime has reference answers for that format, on the hardware of the records that list it. A record's `variants` are
+the formats it measured, each named in its text; a record without them measured the default.
+
 The model's facts (revision, parameters, backbone, device memory, question types, modalities, span heads) aren't
 written here: `build.py facts` reads them from the runtime's catalogs, the way the Supported models pages do, and adds
-`docs_page`, the model's page under `/docs/`.
+`docs_page`, the model's page under `/docs/`. Under `variants` it gives each format its own revision, memory, page and
+tested hardware.
 
 Engine mode serves it with `vllm-sr serve <model_id> -e <serving args>`, adding `-dp <n> --device-ids ...` for
 replicas where `replicas` is true.
-
-## Judgment set: `judgments/<id>/judgment.yaml`
-
-```yaml
-schema: vllm-sr/judgment-set/v1
-id: guardrails
-title: Guardrails
-summary: One line.
-description: A paragraph.
-requires: {question_types: [noul, span], modalities: [text], spans: true}
-request:                                 # a POST /v1/systemone body without its model
-  state: "..."
-  questions: {jailbreak: {type: noul, instructions: "..."}, ...}
-```
-
-The models that can answer a set are those whose question types and modalities cover `requires` (and that have a span
-head when `spans` is true). A set holds the request only, never a model's answer to it.
 
 ## Harness: `harnesses/<id>.yaml`
 
@@ -307,7 +302,8 @@ Nothing generated is committed but `recipe.dsl` and the docs' support table.
 | `build.py support-matrix [--check]` | The docs' harness support table, `website/docs/installation/_harness-support-matrix.md` |
 
 `check.py` validates every file against its schema and checks the cross-references (levels, slots, styles, decision
-models, judgment sets), that probes reach every decision, that each default decision model runs on its platforms, that a
-decision model sits under its provider with that provider's one block, that each hardware a decision model claims as
+models), that probes reach every decision, that each default decision model runs on its platforms and answers what the
+recipe asks, that a decision model sits under its provider with that provider's one block, that each of its formats is in
+the runtime's catalog, listed once and without a file of its own, that each hardware a decision model claims as
 verified has a record of a run on it, that every recipe composes with every style it supports, and that nothing looks
 like an address, a mail address or a credential.

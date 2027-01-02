@@ -62,6 +62,8 @@ type umbrellaBackend struct {
 	// OpenRouter does: the first without an output format, the second with
 	// one.
 	providers []string
+	// cited adds the sources of its answers to a Chat backend's replies.
+	cited bool
 }
 
 func newUmbrellaBackend(t *testing.T, format llmprotocol.WireFormat) (*umbrellaBackend, *httptest.Server) {
@@ -140,22 +142,30 @@ func (b *umbrellaBackend) reply(request llmprotocol.Request) ([]byte, string) {
 	return b.nameProvider(request, encoded.Body), "application/json"
 }
 
-// nameProvider adds the provider the backend names for request to a Chat
-// answer, buffered or every chunk of a stream.
+// nameProvider adds the provider the backend names for request, and its
+// sources, to a Chat answer, buffered or every chunk of a stream.
 func (b *umbrellaBackend) nameProvider(request llmprotocol.Request, reply []byte) []byte {
-	if len(b.providers) != 2 || b.format != llmprotocol.OpenAIChatV1 {
+	if len(b.providers) != 2 && !b.cited || b.format != llmprotocol.OpenAIChatV1 {
 		return reply
 	}
-	provider := b.providers[0]
-	if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
-		provider = b.providers[1]
+	members := map[string]any{}
+	if len(b.providers) == 2 {
+		members["provider"] = b.providers[0]
+		if request.OutputFormat.Kind == llmprotocol.OutputJSONSchema || request.OutputFormat.Kind == llmprotocol.OutputJSONObject {
+			members["provider"] = b.providers[1]
+		}
+	}
+	if b.cited {
+		members["citations"] = []string{"https://example.com/weather"}
 	}
 	name := func(object []byte) []byte {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(object, &fields) != nil {
 			return object
 		}
-		fields["provider"], _ = json.Marshal(provider)
+		for member, value := range members {
+			fields[member], _ = json.Marshal(value)
+		}
 		named, err := json.Marshal(fields)
 		if err != nil {
 			b.t.Errorf("name the provider: %v", err)
@@ -470,6 +480,23 @@ func TestStructuredOutputPassLetsTheModelCallToolsAndHoldsTheFinalAnswerToTheSch
 				})
 			}
 		}
+	}
+}
+
+// What the client misses of the second answer is reported, and nothing of the
+// first, which it never gets.
+func TestStructuredOutputPassReportsWhatItsAnswerLoses(t *testing.T) {
+	backend, server := newUmbrellaBackend(t, llmprotocol.OpenAIChatV1)
+	backend.cited = true
+	router, model := umbrellaRouter(t, llmprotocol.OpenAIChatV1, server)
+	for _, stream := range []bool{false, true} {
+		question := umbrellaBody(t, umbrellaRequest(llmprotocol.AnthropicMessagesV1, model, true, stream))
+		_, answer, replies, _ := umbrellaTurn(t, router, backend, llmprotocol.AnthropicMessagesV1, question, false)
+		require.Len(t, backend.ownCalls(), 1)
+		require.NotContains(t, answer, "example.com")
+		warnings := protocolDiagnosticsHeader(replies[len(replies)-1].GetResponseBody().GetResponse().GetHeaderMutation())
+		require.Equal(t, 1, strings.Count(warnings, `citations"`), "stream %t: %s", stream, warnings)
+		require.Contains(t, warnings, `;field="citations"`, "stream %t", stream)
 	}
 }
 
