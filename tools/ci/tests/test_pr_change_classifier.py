@@ -453,6 +453,28 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(manual["expected_verification_ids"], [identity])
                 self.assertEqual(len(manual["component_batches"]), 1)
 
+    def test_agent_replay_configs_dispatch_router_contracts(self):
+        cases = {
+            "configs/router.yaml": True,
+            "configs/router-learning.yaml": True,
+            "replay.py": False,
+            "test_replay.py": False,
+        }
+        for path, needs_core in cases.items():
+            with self.subTest(path=path):
+                plan = make_plan(
+                    [f"bench/agent_run_replay/{path}"],
+                    source_sha=SHA,
+                    require_approval=True,
+                )
+                self.assertIn("bench-tools", plan["expected_verification_ids"])
+                self.assertEqual(
+                    "core" in plan["required_verification_ids"], needs_core
+                )
+                self.assertEqual(
+                    bool(json.loads(github_outputs(plan)["core"])), needs_core
+                )
+
     def test_agent_task_migration_keeps_native_and_cli_checks(self) -> None:
         for path in (
             "bench/agent_task_live_benchmark.py",

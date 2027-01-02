@@ -121,6 +121,8 @@ class CoreTestSelectionTest(unittest.TestCase):
         owners = {owner for targets in selection.INPUTS.values() for owner in targets}
         graph += [package(p) for p in owners | {"pkg/headers"}]
         for path in (
+            "bench/agent_run_replay/configs/router.yaml",
+            "bench/agent_run_replay/configs/router-learning.yaml",
             "config/recipes/a/config.yaml",
             "website/docs/installation/storage-overview.md",
             "website/static/model-catalog/catalog.json",

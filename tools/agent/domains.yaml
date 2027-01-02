@@ -909,6 +909,12 @@ domains:
       - tools/make/tooling.mk
     checks: [make test-agent-run-replay-bench]
     verifications: [bench-tools]
+    # pkg/config's TestMigrateEndToEnd checks these maintained Router configs.
+    escalation:
+      verifications: [core]
+      paths:
+        - bench/agent_run_replay/configs/router.yaml
+        - bench/agent_run_replay/configs/router-learning.yaml
 
   paper:
     owner: paper
