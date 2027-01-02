@@ -91,6 +91,10 @@ log_info "Testing the Router pod's grace period and lifecycle hooks..."
 python3 -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 echo ""
 
+log_info "Testing the CRDs the chart ships for upgrades..."
+python3 -m unittest discover -s deploy/helm -p test_crds.py -v
+echo ""
+
 log_info "Testing Dashboard management access..."
 python3 -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
 echo ""
