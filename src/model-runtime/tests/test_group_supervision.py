@@ -57,12 +57,30 @@ def test_fresh_channels_order_replies_and_discard_stale_frames():
     try:
         supervisor.start(_echo, [(b"A",), (b"B",)], _deadline())
         assert supervisor.exchange(
-            [b"stale", b"next"], _deadline(), discard=lambda data: data == b"old"
+            [b"stale", b"next"],
+            _deadline(),
+            discard=lambda rank, data: rank == 0 and data == b"old",
         ) == [b"Astale", b"Bnext"]
     finally:
         supervisor.close(_deadline())
         supervisor.close(_deadline())
     assert not failures
+
+
+@pytest.mark.parametrize("partial", [b"\0", struct.pack("!I", 2) + b"x"])
+def test_partial_reply_never_blocks_a_ready_peer(partial):
+    left, a = socket.socketpair()
+    right, b = socket.socketpair()
+
+    def inspect(rank, data):
+        assert (rank, data) == (1, b"error")
+        raise RuntimeError("peer failed")
+
+    with left, a, right, b:
+        a.sendall(partial)
+        send_frame(b, b"error")
+        with pytest.raises(RuntimeError, match="peer failed"):
+            group._replies([left, right], time.monotonic() + 2, inspect)
 
 
 def test_idle_death_notifies_once_and_shutdown_can_retry():

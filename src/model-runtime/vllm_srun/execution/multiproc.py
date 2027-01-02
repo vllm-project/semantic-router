@@ -1,4 +1,4 @@
-"""An opt-in, single-replica CPU executor. No device or model placement here."""
+"""An opt-in, single-replica executor. No device or model placement here."""
 
 from __future__ import annotations
 
@@ -6,28 +6,31 @@ import math
 import tempfile
 import threading
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, Generic
 
 from ..distributed.topology import Replica
-from ..plugins.base import ItemT
+from ..plugins.base import ItemT, ResultT
 from ..plugins.binding import ExecutionReport
 from ..plugins.execution import BatchInput, RunControl
 from ..supervision.group import GroupSupervisor
+from .bootstrap import RankMemory, StagedLoad
 from .coordinator import Coordinator, ReservationError, Work
+from .payload import RowValue
 from .protocol import MAX_ROWS
 from .steps import Step
 from .worker import RunnerFactory, worker_main
 
 
-class WorkerGroupExecutor(Generic[ItemT]):
+class WorkerGroup(ABC, Generic[ItemT, ResultT]):
     """One load owns one generation. Recovery constructs a fresh executor."""
 
     def __init__(
         self,
         plan: Callable[[BatchInput[ItemT]], Generator[Step[Work], int | None, None]],
-        runner: RunnerFactory,
+        runner: RunnerFactory | StagedLoad,
         *,
         replica_id: int,
         size: int,
@@ -58,6 +61,8 @@ class WorkerGroupExecutor(Generic[ItemT]):
 
     @property
     def max_batch_rows(self) -> int:
+        if isinstance(self._runner, StagedLoad):
+            return min(self._runner.max_batch_rows, MAX_ROWS)
         return MAX_ROWS
 
     def set_failure_handler(self, handler: Callable[[Exception], None]) -> None:
@@ -101,8 +106,16 @@ class WorkerGroupExecutor(Generic[ItemT]):
     ) -> ExecutionReport:
         if self._closed or self._directory is not None or self._failure is not None:
             raise RuntimeError("worker group cannot be restarted")
-        if accelerator != "cpu" or precision != "int64":
-            raise ValueError("this worker backend supports CPU int64 only")
+        load = self._runner if isinstance(self._runner, StagedLoad) else None
+        expected = load.precision if load is not None else "int64"
+        backend = load.backend if load is not None else None
+        kind = backend.accelerator if backend is not None else "cpu"
+        if accelerator != kind or precision != expected:
+            raise ValueError(
+                f"this worker backend supports {kind.upper()} {expected} only"
+            )
+        if backend is not None and len(backend.devices) != self.replica.size:
+            raise ValueError("expected one device per worker")
         deadline = time.monotonic() + self._startup_timeout
         self._directory = tempfile.TemporaryDirectory(prefix="srun-replica-")
         url = (Path(self._directory.name).absolute() / "store").as_uri()
@@ -121,7 +134,7 @@ class WorkerGroupExecutor(Generic[ItemT]):
                 ],
                 deadline,
             )
-            self._control.start(deadline)
+            self._control.start(deadline, load)
             self.check_alive()
         except BaseException as exc:
             self._abort(exc)
@@ -132,6 +145,10 @@ class WorkerGroupExecutor(Generic[ItemT]):
 
     def begin_traffic(self) -> None:
         self.check_alive()
+        # Reference batches and diagnostics already use the same sequence
+        # before traffic opens. Never insert a barrier in the middle of one.
+        if not self._active.acquire(blocking=False):
+            raise RuntimeError("cannot begin traffic during dispatch")
         try:
             self._control.begin_traffic()
             self.check_alive()
@@ -139,19 +156,26 @@ class WorkerGroupExecutor(Generic[ItemT]):
         except BaseException as exc:
             self._abort(exc)
             raise
+        finally:
+            self._active.release()
 
-    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[int]:
+    @abstractmethod
+    def decode(self, items: list[ItemT], rows: list[RowValue]) -> list[ResultT]:
+        """Interpret validated, ordered wire values on the owning host."""
+
+    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[ResultT]:
         self.check_alive()
         if control.nested or batch.shared_prefix:
-            raise ValueError("nested or shared forwards are unsupported by CPU workers")
+            raise ValueError("nested or shared forwards are unsupported by workers")
         if not self._traffic and not batch.reference:
             raise RuntimeError("worker group has not begun traffic")
         if not self._active.acquire(blocking=False):
             raise RuntimeError("concurrent dispatch on one replica")
         try:
 
-            def execute() -> list[int]:
-                return self._control.execute(len(batch.items), self._plan(batch))
+            def execute() -> list[ResultT]:
+                rows = self._control.execute(len(batch.items), self._plan(batch))
+                return self.decode(batch.items, rows)
 
             result = control.wrap(execute)()
             self.check_alive()
@@ -171,13 +195,29 @@ class WorkerGroupExecutor(Generic[ItemT]):
         with self._lock:
             self._closed = True
         self._group.close(deadline)
+        self._control.claim.release()
         if self._directory is not None:
             self._directory.cleanup()
             self._directory = None
 
+    def memory_stats(self) -> tuple[RankMemory, ...]:
+        """Explicit diagnostic between batches, never interleave with dispatch."""
+        backend = self._runner.backend if isinstance(self._runner, StagedLoad) else None
+        if backend is None:
+            return ()
+        self.check_alive()
+        if not self._active.acquire(blocking=False):
+            raise RuntimeError("cannot sample memory during dispatch")
+        try:
+            return self._control.memory_stats(backend.devices)
+        except BaseException as exc:
+            self._abort(exc)
+            raise
+        finally:
+            self._active.release()
+
     def memory_bytes(self) -> int:
-        # The host fixture owns no accelerator allocations.
-        return 0
+        return sum(report.weight_bytes for report in self.memory_stats())
 
     def probe_invariance(self, items: list[ItemT]) -> bool:
         raise NotImplementedError("worker invariance requires an explicit reference")
@@ -192,4 +232,11 @@ class WorkerGroupExecutor(Generic[ItemT]):
         return False
 
     def run_calibration(self, items: list[ItemT]) -> None:
-        raise NotImplementedError("CPU worker capacity comes from the handshake")
+        raise NotImplementedError("worker capacity comes from the handshake")
+
+
+class WorkerGroupExecutor(WorkerGroup[ItemT, RowValue]):
+    """The arithmetic and backbone verifiers consume raw worker rows."""
+
+    def decode(self, items: list[ItemT], rows: list[RowValue]) -> list[RowValue]:
+        return rows

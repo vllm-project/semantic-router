@@ -262,6 +262,40 @@ def _weights(root: Path) -> tuple[Path, ...]:
     return tuple(root / shard for shard in shards)
 
 
+def model_info(
+    package: VerifiedPackage,
+    extensions: Sequence[str],
+    parameters: int,
+    dtype: str,
+    images: bool,
+) -> ModelInfo:
+    return ModelInfo(
+        id=package.model_name,
+        family=MobiusFamily.name,
+        repo=package.ref.repo_id,
+        revision=package.ref.revision,
+        model_sha256=package.model_sha256,
+        manifest_sha256=package.manifest_sha256,
+        surfaces=tuple(sorted(MobiusFamily.surfaces)),
+        question_types=("noul", "choice", "score", "set", *sorted(extensions)),
+        limits={
+            "max_input_tokens": MAX_POSITIONS,
+            "max_request_tokens": MAX_TOKENS,
+            "max_questions": MAX_QUESTIONS,
+            "min_options": 1,
+            "max_options": media.MAX_OPTIONS,
+            "min_levels": 1,
+            "max_levels": media.MAX_LEVELS,
+        },
+        licence=package.licence,
+        parameters=parameters,
+        dtype=dtype,
+        modalities=("text", "image", "video") if images else ("text",),
+        image_placements=("state",) if images else (),
+        usage="state_once",
+    )
+
+
 class MobiusFamily(ModelFamily):
     name = "mobius"
     surfaces = frozenset({"decisions"})
@@ -529,30 +563,12 @@ class MobiusFamily(ModelFamily):
             raise PackageError(
                 f"loaded {parameters:,} parameters; the pinned revision has {expected:,}{without}"
             )
-        info = ModelInfo(
-            id=package.model_name,
-            family=self.name,
-            repo=package.ref.repo_id,
-            revision=package.ref.revision,
-            model_sha256=package.model_sha256,
-            manifest_sha256=package.manifest_sha256,
-            surfaces=tuple(sorted(self.surfaces)),
-            question_types=("noul", "choice", "score", "set", *sorted(loaded)),
-            limits={
-                "max_input_tokens": MAX_POSITIONS,
-                "max_request_tokens": MAX_TOKENS,
-                "max_questions": MAX_QUESTIONS,
-                "min_options": 1,
-                "max_options": media.MAX_OPTIONS,
-                "min_levels": 1,
-                "max_levels": media.MAX_LEVELS,
-            },
-            licence=package.licence,
-            parameters=parameters,
-            dtype="bf16/fp32-readout" if engine_model.device.type != "cpu" else "fp32",
-            modalities=("text", "image", "video") if images else ("text",),
-            image_placements=("state",) if images else (),
-            usage="state_once",
+        info = model_info(
+            package,
+            tuple(loaded),
+            parameters,
+            "bf16/fp32-readout" if engine_model.device.type != "cpu" else "fp32",
+            bool(images),
         )
         added = [
             token.content for token in tokenizer.get_added_tokens_decoder().values()
@@ -712,7 +728,15 @@ class MobiusItem:
         return [*self.state.ids, *front, *self.block]
 
 
-class MobiusModel(DecisionModel[MobiusItem, Read]):
+@dataclass(frozen=True)
+class PlannedExtension:
+    """Only the metadata required to render branches and decode answers."""
+
+    package: ext.Package
+    fork_from: int | None
+
+
+class MobiusSurface(DecisionModel[MobiusItem, Read]):
     # ``run`` encodes each state of a batch once, so the batcher packs whole requests into forwards (Decision
     # 3.0's state-once batching). Rows lie back to back, so a forward costs the sum of its rows. A request past
     # the batcher's token budget is split where its state can be kept between forwards (``context_split``), so
@@ -725,18 +749,16 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     # the size it reads them at.
     reads_assets = True
     request_options = frozenset({"max_image_pixels"})
+    image_unavailable_reason = (
+        "its package has no vision pack, or PyTorch is older than 2.12"
+    )
 
     def __init__(
         self,
         info: ModelInfo,
-        engine_model: EngineModel,
-        readout: torch.Tensor,
-        multiplier: float,
-        softcap: float | None,
         encoder: Encoder,
-        temperatures: dict[str, Temperature],
         control_tokens: frozenset[str],
-        extensions: Mapping[str, Extension] | None = None,
+        extensions: Mapping[str, Extension | PlannedExtension] | None = None,
         images: Images | None = None,
         image_token: int = -1,
         question_list: QuestionList | None = None,
@@ -758,60 +780,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
         self.zoom = zoom or Zoom()
         # Whether the packages say themselves where their rows stand (``d4-ext/2``, ``extension_layout.py``).
         self.segmented = any(e.package.design for e in self.extensions.values())
-        self.runner = MobiusRunner(
-            engine_model,
-            readout,
-            multiplier,
-            softcap,
-            temperatures,
-            {name: entry.heads for name, entry in self.extensions.items()},
-        )
         self.batch_invariant = False
-
-    # Existing local callers can inspect or replace these attributes. Keep a
-    # single binding so planning, execution and close always see the same engine.
-    @property
-    def engine_model(self) -> EngineModel:
-        return self.runner.engine_model
-
-    @engine_model.setter
-    def engine_model(self, value: EngineModel) -> None:
-        self.runner.engine_model = value
-
-    @property
-    def readout(self) -> torch.Tensor:
-        return self.runner.readout
-
-    @readout.setter
-    def readout(self, value: torch.Tensor) -> None:
-        self.runner.readout = value
-
-    @property
-    def multiplier(self) -> float:
-        return self.runner.multiplier
-
-    @multiplier.setter
-    def multiplier(self, value: float) -> None:
-        self.runner.multiplier = value
-
-    @property
-    def softcap(self) -> float | None:
-        return self.runner.softcap
-
-    @softcap.setter
-    def softcap(self, value: float | None) -> None:
-        self.runner.softcap = value
-
-    @property
-    def temperatures(self) -> dict[str, Temperature]:
-        return self.runner.temperatures
-
-    @temperatures.setter
-    def temperatures(self, value: dict[str, Temperature]) -> None:
-        self.runner.temperatures = value
-
-    def forward_token_budget(self) -> int | None:
-        return self.engine_model.max_forward_tokens()
 
     def plan_surface(
         self, surface: str, request: SurfaceRequest
@@ -851,8 +820,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
             if self.images is None:
                 raise RuntimeMediaError(
                     "image_unsupported",
-                    f"model {self.info.id} reads no images in this runtime: its package has no vision pack, "
-                    "or PyTorch is older than 2.12",
+                    f"model {self.info.id} reads no images in this runtime: {self.image_unavailable_reason}",
                 )
             # Box and track questions prepare what they read, unless a core question has the state read already.
             if any(
@@ -1249,7 +1217,7 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
     @staticmethod
     def _add_segments(
         plan: MobiusPlan,
-        extension: Extension,
+        extension: Extension | PlannedExtension,
         names: list[str],
         questions: list[dict[str, Any]],
         read: ext.Encoded,
@@ -1832,6 +1800,101 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
                 body["thresholds"][qid] = threshold
         return body
 
+    def answer(self, item: Any, logits: Read) -> dict[str, Any]:
+        if logits is None or not isinstance(logits, list):
+            return {"type": item.task_type, "error": "invalid_model_output"}
+        return answer(
+            item.task_type, item.keys, item.descriptions, cast(list[float], logits)
+        )
+
+
+class MobiusModel(MobiusSurface):
+    """The local variant also holds a device engine and executes its own steps."""
+
+    def __init__(
+        self,
+        info: ModelInfo,
+        engine_model: EngineModel,
+        readout: torch.Tensor,
+        multiplier: float,
+        softcap: float | None,
+        encoder: Encoder,
+        temperatures: dict[str, Temperature],
+        control_tokens: frozenset[str],
+        extensions: Mapping[str, Extension] | None = None,
+        images: Images | None = None,
+        image_token: int = -1,
+        question_list: QuestionList | None = None,
+        lists_lines: bool = False,
+        images_only: str | None = None,
+        zoom: Zoom | None = None,
+    ) -> None:
+        super().__init__(
+            info,
+            encoder,
+            control_tokens,
+            extensions,
+            images,
+            image_token,
+            question_list,
+            lists_lines,
+            images_only,
+            zoom,
+        )
+        self.runner = MobiusRunner(
+            engine_model,
+            readout,
+            multiplier,
+            softcap,
+            temperatures,
+            {name: entry.heads for name, entry in (extensions or {}).items()},
+        )
+
+    # Existing local callers can inspect or replace these attributes. Keep a
+    # single binding so planning, execution and close always see the same engine.
+    @property
+    def engine_model(self) -> EngineModel:
+        return self.runner.engine_model
+
+    @engine_model.setter
+    def engine_model(self, value: EngineModel) -> None:
+        self.runner.engine_model = value
+
+    @property
+    def readout(self) -> torch.Tensor:
+        return self.runner.readout
+
+    @readout.setter
+    def readout(self, value: torch.Tensor) -> None:
+        self.runner.readout = value
+
+    @property
+    def multiplier(self) -> float:
+        return self.runner.multiplier
+
+    @multiplier.setter
+    def multiplier(self, value: float) -> None:
+        self.runner.multiplier = value
+
+    @property
+    def softcap(self) -> float | None:
+        return self.runner.softcap
+
+    @softcap.setter
+    def softcap(self, value: float | None) -> None:
+        self.runner.softcap = value
+
+    @property
+    def temperatures(self) -> dict[str, Temperature]:
+        return self.runner.temperatures
+
+    @temperatures.setter
+    def temperatures(self, value: dict[str, Temperature]) -> None:
+        self.runner.temperatures = value
+
+    def forward_token_budget(self) -> int | None:
+        return self.engine_model.max_forward_tokens()
+
     def forwards(
         self, items: list[MobiusItem]
     ) -> Iterator[planning.Branches | planning.Segments]:
@@ -1880,13 +1943,6 @@ class MobiusModel(DecisionModel[MobiusItem, Read]):
 
     def temperature(self, item: MobiusItem) -> float:
         return self.runner.temperature(item.task_type, len(item.keys))
-
-    def answer(self, item: Any, logits: Read) -> dict[str, Any]:
-        if logits is None or not isinstance(logits, list):
-            return {"type": item.task_type, "error": "invalid_model_output"}
-        return answer(
-            item.task_type, item.keys, item.descriptions, cast(list[float], logits)
-        )
 
 
 def _as_shown(state: Any, text: str) -> Any:

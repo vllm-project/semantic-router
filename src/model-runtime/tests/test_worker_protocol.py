@@ -1,10 +1,12 @@
 """Exercise the wire format and one worker without spawning processes."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from vllm_srun.distributed.topology import MAX_WORKERS, Replica
+from vllm_srun.execution import worker as worker_module
 from vllm_srun.execution.protocol import (
     MAX_ROWS,
     Access,
@@ -12,6 +14,7 @@ from vllm_srun.execution.protocol import (
     Phase,
     ProtocolError,
     RankStep,
+    RunFailure,
     stale,
 )
 from vllm_srun.execution.worker import Completion, Worker
@@ -212,12 +215,50 @@ def test_refused_preparation_can_be_aborted_and_retried(capacity):
     assert worker.accept(Frame(2, Phase.PREPARE, STEP.pack(()))).data[0] == 1
 
 
+@pytest.mark.parametrize("invalid", [0, 1, None, (0, 1)])
+def test_invalid_admission_decision_never_runs(invalid):
+    worker = _worker()
+    worker.admits = lambda *_: invalid
+    with pytest.raises(ProtocolError, match="invalid PREPARE admission decision"):
+        worker.accept(Frame(1, Phase.PREPARE, STEP.pack(())))
+    assert worker.prepared is None
+
+
 def test_refused_work_cannot_run():
     worker = _worker()
     large = replace(STEP, units=13)
     assert worker.accept(Frame(1, Phase.PREPARE, large.pack(()))).data == (0,)
     with pytest.raises(ProtocolError):
         worker.accept(Frame(1, Phase.RUN))
+
+
+def test_worker_failure_identifies_rank_and_phase_without_input(monkeypatch):
+    replica = Replica(4, 2, 1)
+    commands = iter(
+        [
+            Frame(0, Phase.START),
+            Frame(1, Phase.PREPARE, STEP.pack(())),
+            Frame(1, Phase.RUN),
+        ]
+    )
+    monkeypatch.setattr(worker_module, "cpu_group", lambda *_: nullcontext())
+    replies = []
+    monkeypatch.setattr(worker_module, "send_frame", lambda _, raw: replies.append(raw))
+    monkeypatch.setattr(
+        worker_module, "recv_frame", lambda _: next(commands).encode(replica, 1)
+    )
+
+    def fail(*_):
+        raise MemoryError("private input")
+
+    runner = SimpleNamespace(capacity=12, prepare=lambda step: step, run=fail)
+    with pytest.raises(RuntimeError, match="RUN on rank 1") as error:
+        worker_module.worker_main(None, replica, 1, "", 1, lambda *_: runner)
+    assert "MemoryError" in str(error.value) and "private input" not in str(error.value)
+    assert error.value.__suppress_context__
+    assert Frame.decode(replies[-1], replica, 1, reply=True) == Frame(
+        1, Phase.RUN, RunFailure.MEMORY.value
+    )
 
 
 def test_reordered_materialized_rows_rejected_before_run():

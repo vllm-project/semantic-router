@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import selectors
 import socket
 import struct
 import threading
@@ -39,11 +40,16 @@ def _read(sock: socket.socket, size: int, deadline: float | None) -> bytes:
     return bytes(data)
 
 
-def recv_frame(sock: socket.socket, deadline: float | None = None) -> bytes:
-    """Check the length before allocating. Partial reads consume the same budget."""
-    (size,) = _SIZE.unpack(_read(sock, _SIZE.size, deadline))
+def _frame_size(header: bytes | bytearray) -> int:
+    (size,) = _SIZE.unpack(header)
     if size > MAX_FRAME:
         raise ValueError("worker frame too large")
+    return int(size)
+
+
+def recv_frame(sock: socket.socket, deadline: float | None = None) -> bytes:
+    """Check the length before allocating. Partial reads consume the same budget."""
+    size = _frame_size(_read(sock, _SIZE.size, deadline))
     return _read(sock, size, deadline)
 
 
@@ -51,6 +57,44 @@ def send_frame(sock: socket.socket, data: bytes) -> None:
     if len(data) > MAX_FRAME:
         raise ValueError("worker frame too large")
     sock.sendall(_SIZE.pack(len(data)) + data)
+
+
+def _replies(
+    channels: list[socket.socket],
+    deadline: float,
+    discard: Callable[[int, bytes], bool] | None,
+) -> list[bytes]:
+    """Observe failed peers even if another rank stalls halfway through a frame."""
+    replies = [b""] * len(channels)
+    buffers = [bytearray() for _ in channels]
+    ends = [_SIZE.size] * len(channels)
+    with selectors.DefaultSelector() as poll:
+        for rank, channel in enumerate(channels):
+            channel.setblocking(False)
+            poll.register(channel, selectors.EVENT_READ, rank)
+        while poll.get_map():
+            for key, _ in poll.select(_remaining(deadline)):
+                rank = key.data
+                channel, data = channels[rank], buffers[rank]
+                try:
+                    chunk = channel.recv(ends[rank] - len(data))
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    raise EOFError("worker channel closed")
+                data.extend(chunk)
+                if len(data) == _SIZE.size:
+                    ends[rank] += _frame_size(data)
+                if len(data) < ends[rank]:
+                    continue
+                reply = bytes(data[_SIZE.size :])
+                data.clear()
+                if discard is not None and discard(rank, reply):
+                    ends[rank] = _SIZE.size
+                    continue
+                replies[rank] = reply
+                poll.unregister(channel)
+    return replies
 
 
 def _watch_parent(sentinel: int) -> None:
@@ -153,7 +197,7 @@ class GroupSupervisor:
         messages: list[bytes],
         deadline: float,
         *,
-        discard: Callable[[bytes], bool] | None = None,
+        discard: Callable[[int, bytes], bool] | None = None,
     ) -> list[bytes]:
         """Each rank has its own channel. A send or reply failure fences all ranks."""
         self.check_alive()
@@ -165,12 +209,7 @@ class GroupSupervisor:
                 # the whole frame, including retries when the peer stops reading.
                 channel.settimeout(_remaining(deadline))
                 send_frame(channel, data)
-            replies = []
-            for channel in self._channels:
-                reply = recv_frame(channel, deadline)
-                while discard is not None and discard(reply):
-                    reply = recv_frame(channel, deadline)
-                replies.append(reply)
+            replies = _replies(self._channels, deadline, discard)
             _remaining(deadline)
             self.check_alive()
             return replies

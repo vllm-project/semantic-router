@@ -116,6 +116,9 @@ python_version = "3.10"
 files = [
   "vllm_srun/plugins",
   "vllm_srun/execution",
+  "vllm_srun/parallel",
+  "vllm_srun/distributed",
+  "vllm_srun/placement.py",
   "vllm_srun/scheduler",
   "vllm_srun/config.py",
   "vllm_srun/dtypes.py",
@@ -148,6 +151,7 @@ ignore_errors = true
 testpaths = ["tests"]
 markers = [
   "gpu: needs a CUDA or ROCm device; skipped on CPU-only hosts",
+  "npu: opt-in Ascend hardware test, requires SR_TEST_NPU=1 and assigned devices",
   "reference: needs the Transformers reference implementation",
   "prod_weights: needs full model checkpoints under models/ at the repository root",
 ]

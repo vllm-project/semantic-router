@@ -1562,11 +1562,11 @@ worker runs the rest in expected-finish order with the new arrivals.
 
 ### 10.1 Placement
 
-Each model is placed on its own device. `--device` names `auto` or any
+By default each model runs on one device. `--device` names `auto` or any
 installed accelerator plugin with an optional `:N` (`cpu`, `cuda`, `rocm`,
-`xpu` and `mps` are built in); an explicit device is honoured or fails, and
-one this host does not have fails before the model is resolved, so nothing is
-downloaded.
+`npu`, `xpu` and `mps` are built in). An explicit single device is honoured or
+fails. The runtime checks for that device before resolving or downloading the
+model.
 `auto` tries the accelerators in the order of their `auto_priority` (ROCm,
 CUDA, then the CPU; an accelerator without one, such as XPU, MPS or a
 third-party plugin by default, serves only when named) and takes the first
@@ -1600,6 +1600,158 @@ any other device refuses it before its weights load. A package with NVFP4
 weights likewise requires `nvfp4`, which a GPU of compute capability 10.x or
 12.x (Blackwell) reports. When every device the
 model may use lacks a capability, the failure is final instead of retried.
+
+#### 10.1.1 Tensor parallel placement
+
+With [tensor parallelism](../README.md#mobius-1-text-with-tensor-parallelism)
+the host plans a request once. Each worker owns a shard of the same model,
+runs the same ordered steps and exchanges data over a private NCCL or HCCL
+group. The last device in the list holds the FP32 readout heads. Workers
+keep their own attention keys and values across steps. If any member lacks
+the saved state, all members recompute the shared prefix.
+
+The coordinator owns step order, admission and recovery for one replica.
+It dispatches rank-local inputs and waits for all members before committing
+state. The device backend owns device discovery, the collective group and
+its reduction checks. The MOBIUS adapter owns text packing, LoRA routing and
+answer decoding. Adding another model requires its own shard plan, step
+adapter and verification before enabling it in the deployment matrix.
+The TP width counts cooperating shards of one request. It does not set
+the number of independent replicas or partition the input sequence.
+
+The direct worker supports the pinned MOBIUS-1 text model on two
+CUDA GPUs with native BF16 support or two or four Ascend 910B2 NPUs. `engine: auto` selects `native` and `dtype: auto` selects
+the published BF16 backbone. Batch invariance, explicit shared context and
+layer yielding are unavailable. Each group needs distinct devices. Other
+models in the process must use disjoint, explicit placements such as `cpu`
+or an unclaimed `cuda:N` or `npu:N`. The launcher controls visibility across processes.
+For four Ascend ranks, workers default `HCCL_DETERMINISTIC` to `true` and accept
+an existing value of `true` or `strict`.
+Workers reject a missing index in a nonempty device list, an unsupported
+chip or an incompatible collective setting before opening the group.
+These failures stop loading immediately. A backend that has not yet
+enumerated any devices can be retried under the load policy.
+
+`--memory-budget` or a model's `memory_budget_gib` applies to **each device**.
+Every worker checks its own device capacity and free memory before loading
+weights and before execution. The checks account for resident weights,
+cached state, temporary allocations and headroom. If one rank cannot fit a
+step, the whole group declines it before computation. A successful load
+alone gives no guarantee that a long input will fit. Each Ascend worker also
+checks its allocator peak after the step synchronizes, including temporary
+blocks released before the check. The check uses the current device usage
+outside the allocator and that step's reserved peak. A peak violation
+after dispatch invalidates the group. This accounting cannot reserve
+memory against other processes.
+
+On CUDA, each rank checks live usage and allocator growth on completion.
+A question can attend to its own block and the fresh or retained prefix.
+If that span exceeds the sliding window, the TP worker uses explicit
+segment masks. This avoids depending on how a particular CUDA flash kernel
+aligns unequal query and key lengths. Shorter branches retain packed attention
+where available. Ordinary single-device execution keeps its own dispatch.
+
+When an NPU text rank owns one KV head shared by multiple query heads,
+the worker binds the same head grouping policy to the memory estimate
+and to every attention layer. Large SDPA calls run successive groups
+of query heads against the complete keys, values and mask. The policy
+halves the group width (rounding up) until its score count fits
+2^31 - 1 elements or one head remains. This is a scheduling target.
+A single larger head is charged in full. The budget includes query
+staging and output assembly, retains the full mask and GQA allowances,
+and bounds all calls, including smaller blocks that run more heads at
+once. Native single-device execution keeps its original attention path.
+See the [910B2 measurements](records/mobius-tp4-precision.md#long-input-admission).
+
+The text group projects K and V at the published width, including their
+adapter contributions, then copies only the KV heads owned by each rank.
+For this release each rank computes 256 channels and retains 128 per
+projection. On TP4, each KV head serves two ranks with different query
+heads. The load plan counts the extra weights and the step budget
+includes the wider temporary output. Cached states retain the local width.
+
+CUDA TP2 reduces FP32 partial sums for attention output and MLP down
+projections. Even an FP32 sum of partial products can round differently
+from a single full dot product. On Ascend TP2 and TP4, as in the CPU
+verifier, ranks own disjoint output channels for these projections.
+Each rank gathers the BF16 inputs, computes complete dot products for its own
+outputs and gathers the BF16 results in rank order. It loads only its own
+weight shard. Small calls can repeat that shard temporarily to keep the
+native matrix width, discarding the duplicate outputs before applying LoRA.
+Large projections can overlap transfers and computation on successive tiles.
+Halving the output width from TP2 to TP4 changes the matrix shape. The
+MLP down projection therefore uses 4,096-row tiles on TP4 and 2,048-row
+tiles on TP2. For a routed attention output, TP4 can split the base
+multiplication locally and apply LoRA once at the original row offsets.
+
+Before exchanging activations, HCCL ranks compare the ordered projection
+descriptors for the forward, including shapes and tile boundaries. A local
+mismatch, incomplete plan or failed transfer invalidates the group. When
+one native forward has several independent fresh states, both sizes keep
+their projections together if the step fits. Attention and readouts stay
+separate for each state. Reused states retain the versioned cache protocol.
+The admission check accounts for the transient wider projections, gathered
+activations and any repeated heads for rectangular attention blocks.
+The last channel transfer finishes before the next attention call. Admission
+retains shared tensors and reserves the larger of the attention scratch
+space and the MLP plus channel buffers. Per-device capacity checks still
+apply. See the [TP2](records/mobius-ascend-tp2-projection-parity.md) and
+[TP4](records/mobius-tp4-precision.md) measurements for the latency and
+memory trade-offs.
+
+At startup, workers check device identities and the collective backend. The
+runtime runs each golden request twice through the group. Missing, malformed
+or non-finite answers fail readiness. CUDA requires identical answers across
+both runs. The pinned release has no CUDA reference, so L20 reports
+`unverified` with zero reference comparisons. A CUDA recording, if present,
+must match. NPU permits at most 0.02 absolute drift between the two runs,
+with identical structure and selections. If an NPU reference
+exists, both runs must also match its selections, probabilities, scores and
+confidence values. The pinned BF16 release has a hardware-specific
+`npu:Ascend910B2` record in `registry/golden_answers_mobius.json`. It comes
+from native single-device inference before the TP implementation, using
+PyTorch 2.10.0+cpu and torch_npu 2.10.0.post7. The check compares both runs
+of the three published questions against that record. An unrelated device
+cannot inherit it. Without an applicable reference, `unverified` records a
+successful self-check.
+
+The startup check covers only these three questions and their input. Changing
+the width of a projection or the order of a reduction can move a BF16
+result across a rounding boundary. Even small changes in probabilities
+can produce larger shifts in a weighted score or its confidence. Before
+deployment, replay representative inputs at each intended width and check
+the thresholds used by the application.
+
+An Ascend 910B2 test used a synthetic 3,966-token prefix and three
+question blocks (48, 42 and 40 tokens). The most likely difficulty
+level stayed at 0. Full-width K/V alone left TP4 across a confidence
+threshold of 0.30. Keeping each dot product intact and choosing a
+suitable tile size restored the native answer on this input.
+
+| Execution | Difficulty score | Confidence | Confidence ≥ 0.30 |
+| --- | ---: | ---: | --- |
+| Single device | 0.491959 | 0.262061 | No |
+| TP2, sharded K/V (earlier) | 0.458263 | 0.312606 | Yes |
+| TP4, sharded K/V (earlier) | 0.461561 | 0.307659 | Yes |
+| TP2, full K/V, partial sums (earlier) | 0.478994 | 0.281509 | No |
+| TP2, full K/V, output channels | 0.491959 | 0.262061 | No |
+| TP4, full K/V, partial sums (earlier) | 0.466241 | 0.300638 | Yes |
+| TP4, full K/V, output channels | 0.491959 | 0.262061 | No |
+
+On this input the TP2 and TP4 confidence differences fell from
+0.019448 and 0.038577 respectively to zero.
+Both widths matched the independent startup record. The startup
+tolerance applies to the checked golden requests and their available
+references. It gives no bound on differences from single-device scores
+on other requests. This example measures numerical agreement on a
+synthetic input without a labeled answer. The
+[native-to-TP comparison](records/mobius-tp4-precision.md) also covers
+nearby lengths, the cost of alternative projection layouts, and a case
+where a small probability change moves the most likely difficulty level.
+
+Worker failure takes the replica out
+of service under the restart policy in section 10.2. The runtime never
+silently reduces the group size or moves the model to another backend.
 
 ### 10.2 Readiness and health
 

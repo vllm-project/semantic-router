@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { Command, Field, RunSteps, RunSection, Segmented, Select, StateIcon, StepItem, TITLE } from "@/components/ui";
+import { Command, Disclosure, Field, RunSteps, RunSection, Segmented, Select, StateIcon, StepItem, TITLE } from "@/components/ui";
 import { Logo } from "@/components/Logo";
 import { INSTALL } from "@/lib/router";
 import { STATES, byBrand, hardwareOption, hardwareState } from "@/lib/hardware";
@@ -18,7 +18,7 @@ const QUERY_KEYS = ["format", "hardware", "target", "replicas", "lang"];
 const COUNT = ["No", "One", "Two", "Three", "Four", "Five"];
 const LANGS = [{ id: "curl", label: "curl" }, { id: "python", label: "Python" }, { id: "typescript", label: "TypeScript" }];
 
-export function EngineBuilder({ data, initial }) {
+export function EngineBuilder({ data, initial, guides }) {
   const [sel, setSel] = useState(initial);
   // The hardware the reader or the link chose; without one, each format shows where it's verified.
   const [hardware, setHardware] = useState(null);
@@ -56,6 +56,14 @@ export function EngineBuilder({ data, initial }) {
   return (
     <>
       <Facts dm={dm} />
+
+      {guides[sel.format] && (
+        <div className="wrap mt-10">
+          <Disclosure id="tensor-parallelism" title={`Tensor parallelism · ${sel.format.toUpperCase()} on multiple devices`}>
+            <div className="max-w-3xl">{guides[sel.format]}</div>
+          </Disclosure>
+        </div>
+      )}
 
       <RunSection title="Run it." className="mt-20 lg:mt-28" side={(
         <>

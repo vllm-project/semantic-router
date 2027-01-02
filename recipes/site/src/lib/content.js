@@ -265,6 +265,9 @@ function decisionModel(file, root, generated, taxonomy) {
   return {
     ...withFormat({ formats }),
     formats,
+    // Keep the guide off the cards and the managed Engine's hardware and replica selectors.
+    tensorParallel: Object.fromEntries(Object.values(r.variants || {})
+      .filter((v) => v.tensor_parallel).map((v) => [v.precision, v.tensor_parallel])),
     slug,
     isNew: taxonomy.newModels.includes(slug),
     tagline: meta.tagline || null,

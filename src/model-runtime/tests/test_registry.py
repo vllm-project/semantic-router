@@ -128,6 +128,18 @@ def test_mobius_has_its_mi300x_golden_answers():
         assert all(well_formed(answer) for answer in answers.values())
 
 
+def test_mobius_has_a_single_device_ascend_reference():
+    from vllm_srun.plugins.decisions import well_formed
+
+    model = builtin.lookup("vllm-sr/mobius-1")
+    assert model is not None
+    answers = model.golden_answers["npu:Ascend910B2"]
+    assert "npu" not in model.golden_answers
+    assert set(answers) == {"domain", "reasoning", "difficulty"}
+    assert all(well_formed(answer) for answer in answers.values())
+    assert answers["domain"]["choice"] == "code"
+
+
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):
     from vllm_srun.families.decision2.family import Decision2Family
     from vllm_srun.plugins.base import (

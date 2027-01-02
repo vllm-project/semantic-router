@@ -11,6 +11,7 @@ from vllm_srun.errors import VerificationError
 from vllm_srun.plugins.base import ModelInfo, SurfacePlan
 from vllm_srun.plugins.binding import ExecutionReport, GroupBinding
 from vllm_srun.runtime import Runtime, _RuntimeStoppingError
+from vllm_srun.supervision.readiness import GoldenResult
 from vllm_srun.timing import ServerTiming
 
 from .test_execution_binding import Policy
@@ -64,6 +65,7 @@ class PairPolicy(Policy):
 
 def verify_pair(reference):
     assert reference("classify", PAIR)["results"] == [11, 22]
+    return GoldenResult("matched", 2, 2, "pair-fixture")
 
 
 def pair_binding(executor, verify=verify_pair):
@@ -184,9 +186,10 @@ def test_failure_policy_applies_only_after_group_readiness(monkeypatch):
     served_models = (ModelConfig(model="pair", name="pair"),)
 
     def fail_reference(reference):
-        verify_pair(reference)
+        result = verify_pair(reference)
         first.notify(RuntimeError("worker lost at startup"))
         assert runtime.lookup(None).scheduler.stop(5)
+        return result
 
     attempts = iter([pair_binding(first, fail_reference), pair_binding(second)])
     runtime = Runtime(

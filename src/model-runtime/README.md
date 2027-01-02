@@ -80,6 +80,62 @@ legacy semantics. Router-option schema expansion remains unchanged, matching
 the published package's outer router path. This does not change the default
 model or thresholds, or establish full-checkpoint parity.
 
+## MOBIUS-1 text with tensor parallelism
+
+One replica can span two CUDA GPUs (tested on NVIDIA L20) or two or four
+Ascend 910B2 NPUs on one host. Use the complete pinned `vllm-sr/mobius-1`
+package, including the vision files, even though TP serves text only.
+
+For two GPUs with native BF16 support, use a CUDA build of PyTorch with NCCL.
+
+```bash
+vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+  --device cuda:0,1 --tensor-parallel-size 2
+```
+
+For Ascend, use compatible versions of PyTorch, `torch_npu`, CANN and HCCL.
+
+```bash
+vllm-srun serve vllm-sr/mobius-1 --engine native --dtype bfloat16 \
+  --device npu:0,1 --tensor-parallel-size 2
+```
+
+For four NPUs use `--device npu:0,1,2,3 --tensor-parallel-size 4`. The list
+gives visible device indices in rank order. The default size of 1 keeps
+ordinary single-device placement. With `vllm-srun serve --models models.yaml`,
+set the size per model. This example caps each NPU at 48 GiB.
+
+```yaml
+models:
+  - model: vllm-sr/mobius-1
+    device: "npu:0,npu:1"
+    tensor_parallel_size: 2
+    memory_budget_gib: 48
+```
+
+Check `GET /health` and the model's `device`, `modalities` and `golden.status`
+in `GET /v1/models`. For the pinned BF16 release on Ascend 910B2, expect
+`matched`, reference `npu:Ascend910B2`, and six matches (three questions
+checked twice against a native single-device recording). A failed group
+cannot fall back to a single device.
+
+On L20, expect `unverified` with no reference and zero comparisons. One L20
+cannot fit the BF16 backbone. The runtime requires complete, identical
+answers on two startup runs. This checks repeatability only. A matching
+CUDA reference, when available, must pass. For a short request without
+starting HTTP, run `python examples/mobius_cuda_tp2.py`.
+
+**Validate routing thresholds at each TP size.** On an Ascend 910B2 synthetic
+4,096-token request, TP4 previously moved difficulty confidence from
+0.2621 to 0.3006, crossing a 0.30 cutoff. With complete dot products,
+one device, TP2 and TP4 all returned 0.2621 on that input. Passing the
+startup check gives no error bound for other requests. Review the
+[accuracy and memory measurements](docs/records/mobius-tp4-precision.md)
+and [replay representative inputs](docs/records/mobius-tp4-precision.md#reproduce-a-comparison)
+before switching a threshold-sensitive route.
+See [placement and verification](docs/design.md#1011-tensor-parallel-placement)
+for memory limits and recovery.
+
 ## Plugins
 
 Families, engines and accelerators are entry-point plugins; batching is the
@@ -129,3 +185,15 @@ The tests generate tiny random-weight Qwen3 and Qwen3.5 packages, check the
 native backbones bit for bit against the Transformers reference on CPU,
 validate every response against the OpenAPI contract and run the server over
 a Unix socket and TCP. GPU tests are marked `gpu` and skip on CPU hosts.
+
+From `src/model-runtime`, run the configuration, tiny-weight and service
+tests in an environment with the test dependencies. The second command
+requires two assigned NPUs and a local copy of the pinned package. Set
+`SR_TEST_TP_SIZE=4` to repeat it with four assigned NPUs.
+
+```bash
+python -m pytest -q -m 'not npu' tests/test_tp_config.py \
+  tests/test_tp_mobius.py tests/test_tp_deployment.py
+SR_TEST_NPU=1 SR_TEST_TP_SIZE=2 SR_MOBIUS_PATH=/path/to/mobius-1 \
+  python -m pytest -q -m npu tests/test_tp_mobius.py tests/test_tp_deployment.py
+```

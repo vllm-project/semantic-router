@@ -16,6 +16,7 @@ from .config import (
     DEFAULT_MAX_NUM_BATCHED_TOKENS,
     DEFAULT_MAX_NUM_SEQS,
     DTYPES,
+    TENSOR_PARALLEL_SIZES,
     EngineArgs,
     ModelConfig,
     OptionError,
@@ -83,6 +84,17 @@ def add_serve_arguments(parser: argparse.ArgumentParser) -> None:
         "--device",
         default=MODEL_DEFAULTS["device"],
         help="auto, or an installed accelerator with an optional :N: cpu, cuda, npu, rocm, xpu and mps are built in (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--tensor-parallel-size",
+        type=int,
+        choices=TENSOR_PARALLEL_SIZES,
+        help=(
+            "devices per replica (default: 1). For native MOBIUS-1 text, list "
+            "two CUDA GPUs or two or four NPUs in rank order, e.g. --device cuda:0,1 "
+            "--tensor-parallel-size 2. With multiple models, set tensor_parallel_size "
+            "per entry in --models"
+        ),
     )
     parser.add_argument(
         "--host",
@@ -344,6 +356,11 @@ def _models(
 ) -> tuple[ModelConfig, ...]:
     """The served models, from MODEL arguments or --models."""
     positional = list(args.model or [])
+    placement = {"device": args.device, "engine": args.engine, "family": args.family}
+    if args.tensor_parallel_size is not None:
+        if len(positional) > 1:
+            raise SystemExit("--tensor-parallel-size applies to one model")
+        placement["tensor_parallel_size"] = args.tensor_parallel_size
     if args.models_file:
         if positional:
             raise SystemExit("give either MODEL arguments or --models, not both")
@@ -352,15 +369,7 @@ def _models(
                 "--revision and --served-model-name apply to one MODEL argument"
             )
         try:
-            return load_models_file(
-                args.models_file,
-                engine_args,
-                placement={
-                    "device": args.device,
-                    "engine": args.engine,
-                    "family": args.family,
-                },
-            )
+            return load_models_file(args.models_file, engine_args, placement)
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
     if not positional:
@@ -379,10 +388,8 @@ def _models(
                 model=model,
                 revision=revision or args.revision,
                 name=args.served_model_name,
-                device=args.device,
-                engine=args.engine,
-                family=args.family,
                 memory_budget_gib=args.memory_budget,
+                **placement,
             )
         )
     return tuple(models)
@@ -392,6 +399,10 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
     engine_args = _engine_args(args)
     models = _models(args, engine_args)
     try:
+        if any(model.tensor_parallel_size != 1 for model in models):
+            from .placement import tp_targets
+
+            tp_targets(models)
         return ServeConfig(
             models=models,
             host=args.host,
@@ -423,6 +434,10 @@ def config_from_args(args: argparse.Namespace) -> ServeConfig:
         # ServeConfig names the field it refuses; the operator set a flag.
         flag = SERVE_FLAGS.get(exc.field, f"--{exc.field.replace('_', '-')}")
         raise SystemExit(f"{flag} {exc.requirement}") from exc
+    except ValueError as exc:
+        if all(model.tensor_parallel_size == 1 for model in models):
+            raise
+        raise SystemExit(str(exc)) from exc
 
 
 def build_parser() -> argparse.ArgumentParser:

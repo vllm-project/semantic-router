@@ -6,8 +6,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Generic, Protocol
 
+from ..supervision.readiness import GoldenResult
 from .base import ItemT, ModelInfo, Results, ResultT, SurfacePlan, SurfaceRequest
 from .execution import BatchExecutor, BatchPolicy
+
+Reference = Callable[[str, dict[str, Any]], dict[str, Any]]
+GroupVerifier = Callable[[Reference], GoldenResult]
 
 
 class FamilyFrontend(Protocol[ItemT, ResultT]):
@@ -135,7 +139,9 @@ class GroupBinding(ExecutionBinding[ItemT, ResultT]):
 
     The initial report describes the requested execution environment. The
     runtime replaces it with the facts returned after all workers start.
+    The verifier runs uncached requests through the group. Its result counts
+    actual comparisons, independently of the number of forwards performed.
     """
 
     executor: GroupExecutor[ItemT, ResultT]
-    verify: Callable[[Callable[[str, dict[str, Any]], dict[str, Any]]], None]
+    verify: GroupVerifier

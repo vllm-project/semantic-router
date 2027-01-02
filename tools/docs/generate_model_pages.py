@@ -98,6 +98,7 @@ DEVICES = {
     "cuda:sm_90": "NVIDIA Hopper (sm_90)",
     "cuda:sm_121": "NVIDIA GB10 (sm_121)",
     "npu": "Ascend NPU",
+    "npu:Ascend910B2": "Ascend 910B2",
     "npu:Ascend950DT": "Ascend 950DT",
 }
 CLASSES = {"cpu": "a CPU", "rocm": "an AMD GPU", "cuda": "an NVIDIA GPU"}
