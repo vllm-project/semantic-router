@@ -226,9 +226,13 @@ func startPostgresAsyncWriter(store *PostgresStore) {
 	go store.asyncWriter()
 }
 
-// createTable creates the records table if it doesn't exist.
+// createTable creates the records table if it doesn't exist, and adds what a
+// table of an earlier release lacks.
 func (p *PostgresStore) createTable(ctx context.Context) error {
 	query := postgresCreateTableQuery(p.tableName)
+	if current, err := p.schemaCurrent(ctx, query); err != nil || current {
+		return err
+	}
 	_, err := p.db.ExecContext(ctx, query)
 	return err
 }

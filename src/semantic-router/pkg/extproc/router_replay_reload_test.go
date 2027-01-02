@@ -2,6 +2,8 @@ package extproc
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,9 +12,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/internal/testutil/storagetest"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerruntime"
@@ -71,6 +75,67 @@ func TestAReloadKeepsTheMemoryReplayRecords(t *testing.T) {
 	restarted := replayRuntimeRouter(t, parseReplayConfig(t, dir, strings.Replace(memoryReplayDocument, "ttl_seconds: 3600", "ttl_seconds: 600", 1)))
 	_, found = restarted.ReplayRecorder.GetRecord("before-the-restart")
 	require.False(t, found, "the records outlived every generation that held them")
+}
+
+// A client that reads the Postgres Replay table, such as a backup, holds up
+// neither the start of a Router nor a reload.
+//
+// StorageIntegration: postgres
+func TestAReadOfTheReplayTableHoldsUpNoStartOrReload(t *testing.T) {
+	storagetest.Require(t, "postgres")
+	raw := os.Getenv("ROUTER_REPLAY_TEST_POSTGRES_CONFIG")
+	if raw == "" {
+		storagetest.Unavailable(t, "postgres", "set ROUTER_REPLAY_TEST_POSTGRES_CONFIG to run against PostgreSQL")
+	}
+	var postgresConfig map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &postgresConfig))
+	table := fmt.Sprintf("replay_reload_%d", time.Now().UnixNano())
+	postgresConfig["table_name"] = table
+	connection, err := json.Marshal(postgresConfig)
+	require.NoError(t, err)
+	document := strings.Replace(memoryReplayDocument, "store_backend: memory", "store_backend: postgres\n      postgres: "+string(connection), 1)
+
+	t.Setenv(configsnapshot.HistoryDirEnv, t.TempDir())
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	first := replayRuntimeRouter(t, parseReplayConfig(t, dir, document))
+	_, err = first.ReplayRecorder.AddRecord(routerreplay.RoutingRecord{ID: "before"})
+	require.NoError(t, err)
+
+	var databaseConfig postgres.Config
+	require.NoError(t, json.Unmarshal(connection, &databaseConfig))
+	runtimeConfig, err := postgres.NewRuntimeConfig(&databaseConfig, table)
+	require.NoError(t, err)
+	db, err := postgres.OpenDB(t.Context(), runtimeConfig)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, dropErr := db.Exec("DROP TABLE IF EXISTS " + table)
+		require.NoError(t, dropErr)
+		_ = db.Close()
+	})
+	reader, err := db.Begin()
+	require.NoError(t, err)
+	defer func() { _ = reader.Rollback() }()
+	var count int
+	require.NoError(t, reader.QueryRow("SELECT count(*) FROM "+table).Scan(&count))
+	require.Equal(t, 1, count)
+
+	cfg := parseReplayConfig(t, dir, document)
+	router, err := buildOpenAIRouterFromConfig(cfg)
+	require.NoError(t, err, "a Router did not start")
+	server := &Server{configPath: path, runtime: routerruntime.NewRegistry(cfg)}
+	snapshot, err := server.configManager().Install(context.Background(), configsnapshot.Update{
+		Origin: configsnapshot.Origin{Source: configsnapshot.SourceStartup}, Config: cfg,
+	})
+	require.NoError(t, err)
+	server.service = newRouterServiceWithSnapshot(router, snapshot)
+	t.Cleanup(func() { require.NoError(t, server.service.Close()) })
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(document, "127.0.0.1:8000", "127.0.0.1:8001", 1)), 0o600))
+	require.NoError(t, server.reloadRouterFromFile(path))
+	reloaded := server.service.GetRouter()
+	require.NotSame(t, router, reloaded)
+	_, err = reloaded.ReplayRecorder.AddRecord(routerreplay.RoutingRecord{ID: "after"})
+	require.NoError(t, err)
 }
 
 // A decision named global keeps its memory store apart from the store of the

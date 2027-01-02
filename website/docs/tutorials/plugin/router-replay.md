@@ -65,7 +65,10 @@ can read the history when it starts.
 All five built-in MoM recipes, including Vault, enable PostgreSQL Replay by
 default. Local `vllm-sr serve` manages PostgreSQL and its persistent volume.
 For another deployment method, configure the PostgreSQL connection in the
-[shared Replay service](../learning/memory-and-replay#configuration).
+[shared Replay service](../learning/memory-and-replay#configuration). The Router
+adds the columns and indexes of a new release to its table when it starts. It
+leaves a table that has them alone, so a backup that is reading the table holds
+up neither a start nor a reload.
 
 The `memory` store keeps records in the Router process only and loses them
 when the Router restarts. A reload of the configuration file, such as a
