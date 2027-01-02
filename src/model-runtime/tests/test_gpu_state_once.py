@@ -1,4 +1,4 @@
-"""GPU: the state-once branched forward on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201).
+"""GPU: the state-once branched forward on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201, gfx1151).
 
 Eight layers of d3-edge's widths (hidden 1024, 256-wide attention heads, 128-wide gated-delta heads), held in
 BF16 as Decision 3.0 holds them, for every state-once layout. Requests of several states (37 to 2,000 tokens)

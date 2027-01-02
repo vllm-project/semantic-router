@@ -3,9 +3,11 @@ package dsl
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
 )
 
 // ROUTING names the session_namespace of the default recipe and of a named
@@ -70,4 +72,54 @@ func TestSessionNamespaceSurvivesABrokenBlock(t *testing.T) {
 	require.NotEmpty(t, errs)
 	require.NotNil(t, prog)
 	require.Equal(t, "coding", prog.SessionNamespace)
+}
+
+func TestRecipeRoutingFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, routing string
+		strategy      config.RoutingStrategy
+		namespace     config.RecipeName
+		model         string
+	}{
+		{"header", "", "confidence", "", "medical-model"},
+		{"namespace", `ROUTING {session_namespace: "shared"}`, "confidence", "shared", "medical-model"},
+		{"plugins", `ROUTING {plugins: [{type: "router_replay"}]}`, "confidence", "", "medical-model"},
+		{"bindings", `ROUTING {model_bindings: {pii: "private-pii"}}`, "confidence", "", "medical-model"},
+		{"requirements", `ROUTING {candidate_requirements: {context: known_limits}}`, "confidence", "", "medical-model"},
+		{"override", `ROUTING {strategy: "priority"}`, "priority", "", "legal-model"},
+		{"repeated", `ROUTING {session_namespace: "shared"} ROUTING {strategy: "priority"}`, "priority", "shared", "legal-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, errs := Compile(`RECIPE assistant (strategy = "confidence") {
+  ` + tc.routing + `
+  SIGNAL domain law {description: "law"}
+  SIGNAL domain health {description: "health"}
+  ROUTE legal {PRIORITY 20 WHEN domain("law") MODEL "legal-model"}
+  ROUTE medical {PRIORITY 10 WHEN domain("health") MODEL "medical-model"}
+}`)
+			require.Empty(t, errs)
+			recipe, ok := cfg.RecipeByName("assistant")
+			require.True(t, ok)
+			scoped := cfg.ConfigForRecipe(recipe)
+			engine := decision.NewDecisionEngine(scoped.Decisions, scoped.Strategy)
+			result, err := engine.EvaluateDecisionsWithSignals(&decision.SignalMatches{
+				DomainRules:       []string{"law", "health"},
+				SignalConfidences: map[string]float64{"domain:law": 0.86, "domain:health": 0.95},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.Equal(t, tc.model, result.Decision.ModelRefs[0].Model)
+			require.Equal(t, tc.strategy, scoped.Strategy)
+			require.Equal(t, tc.namespace, scoped.SessionNamespace)
+
+			text, err := DecompileConfig(cfg)
+			require.NoError(t, err)
+			again, errs := Compile(text)
+			require.Empty(t, errs, text)
+			roundTrip, ok := again.RecipeByName("assistant")
+			require.True(t, ok, text)
+			require.Equal(t, tc.strategy, roundTrip.Profile.Strategy, text)
+			require.Equal(t, tc.namespace, roundTrip.Profile.SessionNamespace, text)
+		})
+	}
 }

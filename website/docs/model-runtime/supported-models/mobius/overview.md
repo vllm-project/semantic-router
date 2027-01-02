@@ -27,6 +27,7 @@ vllm-sr serve vllm-sr/mobius-1 -e --platform rocm
 | [MOBIUS-1 Flash](./mobius-1-flash) | 8.39B | choice, noul, score, set | — | text, image, video | 24 GiB |
 | [MOBIUS-1 Flash FP8](./mobius-1-flash-fp8) | 8.39B | choice, noul, score, set | — | text, image, video | 16 GiB |
 | [MOBIUS-1 Flash INT4](./mobius-1-flash-int4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
+| [MOBIUS-1 Flash NVFP4](./mobius-1-flash-nvfp4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
 | [MOBIUS-1 (30B)](./mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
 | [MOBIUS-1 (30B) FP8](./mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
 | [MOBIUS-1 (30B) INT4](./mobius-1-int4) | 28.4B | choice, noul, score, set | — | text, image, video | 32 GiB |
@@ -162,7 +163,7 @@ MOBIUS-1 Flash is the small one of the family: 9B on a Loop Transformer. It take
 
 | | MOBIUS-1 Flash | MOBIUS-1 (30B) |
 | --- | --- | --- |
-| Device memory | 24 GiB in BF16, 16 in FP8, 12 in INT4 | 72 GiB in BF16, 48 in FP8, 32 in INT4 |
+| Device memory | 24 GiB in BF16, 16 in FP8, 12 in INT4 or NVFP4 | 72 GiB in BF16, 48 in FP8, 32 in INT4 |
 | Layers a question goes through | 44: 32 layers of weights, twelve of them twice | each layer once |
 | Questions listed in front of the input | up to 64, none in longer requests | up to 128 |
 | Pictures | small ones are enlarged to about 1.6 million pixels | read at their own size |
