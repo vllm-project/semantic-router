@@ -10,7 +10,7 @@ import { Logo } from "@/components/Logo";
 import { INSTALL } from "@/lib/router";
 import { STATES, byBrand, hardwareOption, hardwareState } from "@/lib/hardware";
 import { formatQuery, withFormat } from "@/lib/formats";
-import { exampleRequest, readiness, requestExamples, serveCommand } from "@/lib/engine";
+import { engineSteps, exampleRequest, requestExamples } from "@/lib/engine";
 import { engineSelection, maxReplicas, readQuery } from "@/lib/selection";
 import { SITE } from "@/lib/site";
 
@@ -49,6 +49,7 @@ export function EngineBuilder({ data, initial }) {
   const hw = data.hardware[sel.hw];
   const platform = hw?.platform || "cpu";
   const state = hardwareState(dm, hw, data.hardware);
+  const steps = useMemo(() => engineSteps(dm, platform, { target: sel.target, replicas: sel.replicas }), [dm, platform, sel.target, sel.replicas]);
   const examples = useMemo(() => requestExamples(dm), [dm]);
   const questions = Object.keys(exampleRequest(dm).questions).length;
   const replicas = ["1", "2", "4", "8"].filter((n) => Number(n) <= maxReplicas(hw));
@@ -90,17 +91,19 @@ export function EngineBuilder({ data, initial }) {
           )}
         >
           <StepItem n={1} title="Install vllm-sr" summary="It runs the decision model in the Router's image."><Command code={INSTALL} label="Copy: Install vllm-sr" /></StepItem>
-          <StepItem
-            n={2}
-            title={`Serve ${dm.title}`}
-            summary={sel.target === "kubernetes"
-              ? "It deploys the Engine with Helm in kubectl's namespace; open weights at a pinned revision, no credentials."
-              : <>Open weights at a pinned revision, no credentials. Add <code className="font-mono text-[14px] text-foreground">--dashboard</code> for a playground in the browser.</>}
-          >
-            <Command code={serveCommand(dm, platform, { target: sel.target, replicas: sel.replicas })} label={`Copy: Serve ${dm.title}`} />
-          </StepItem>
-          <StepItem n={3} title="Check it's ready" summary="The Engine lists the models it serves once they're loaded."><Command code={readiness()} label="Copy: Check it's ready" /></StepItem>
-          <StepItem n={4} title="Ask" summary={`${COUNT[questions]} questions about one text, in one request.`} aside={<Segmented small label="Request in" options={LANGS} value={sel.lang} onChange={(lang) => choose({ lang })} />}>
+          {steps.map((step, i) => (
+            <StepItem
+              key={`${sel.target}-${step.id}`}
+              n={i + 2}
+              title={step.title}
+              summary={step.summary ?? (
+                <>Open weights at a pinned revision, no credentials. Add <code className="font-mono text-[14px] text-foreground">--dashboard</code> for a playground in the browser.</>
+              )}
+            >
+              <Command code={step.code} label={`Copy: ${step.title}`} />
+            </StepItem>
+          ))}
+          <StepItem n={steps.length + 2} title="Ask" summary={`${COUNT[questions]} questions about one text, in one request.`} aside={<Segmented small label="Request in" options={LANGS} value={sel.lang} onChange={(lang) => choose({ lang })} />}>
             <Command code={examples[sel.lang]} language={sel.lang === "curl" ? "shell" : sel.lang} label="Copy: Ask" dense />
             <p className="mt-5"><a href={SITE.responseFormatDocs} className="go text-[15px]">What comes back <ArrowRight size={15} aria-hidden /></a></p>
           </StepItem>
