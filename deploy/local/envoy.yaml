@@ -94,7 +94,7 @@ static_resources:
               # per-request headers; ext_proc may set no other x-envoy-* header.
               mutation_rules:
                 allow_expression:
-                  regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retriable-status-codes)$"
+                  regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retry-grpc-on|retriable-status-codes)$"
               grpc_service:
                 envoy_grpc:
                   cluster_name: extproc_service

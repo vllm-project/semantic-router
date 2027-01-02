@@ -251,7 +251,7 @@ static_resources:
               # Always rendered: the Router reloads its config without Envoy.
               mutation_rules:
                 allow_expression:
-                  regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retriable-status-codes)$"
+                  regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retry-grpc-on|retriable-status-codes)$"
           - name: envoy.filters.http.router
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

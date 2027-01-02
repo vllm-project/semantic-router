@@ -67,11 +67,11 @@ func TestEnvoyReliabilityHeadersFollowEnvoysPerRequestHeaders(t *testing.T) {
 		"Envoy has no per-request idle timeout")
 }
 
-func TestEnvoyReliabilityHeadersAreTheConfiguredFive(t *testing.T) {
+func TestEnvoyReliabilityHeadersAreTheConfiguredOnes(t *testing.T) {
 	one, total := 1, time.Second
 	full := &routing.Reliability{
 		TotalTimeout: &total, PerTryTimeout: &total, RetryCount: &one,
-		RetryOn: []string{"reset"}, RetriableStatusCodes: []int{503},
+		RetryOn: []string{"reset", "unavailable"}, RetriableStatusCodes: []int{503},
 	}
 	names := make([]string, 0, len(config.ReliabilityHeaders))
 	for name := range headerValues(envoyReliabilityHeaders(full, true)) {
@@ -131,4 +131,74 @@ func TestRoutingSessionReportsTheDecisionsReliability(t *testing.T) {
 	require.NotNil(t, got)
 	require.Equal(t, 2*time.Second, *got.TotalTimeout)
 	require.Nil(t, (&routingSession{ctx: &RequestContext{}}).Reliability())
+}
+
+// A model that names retry conditions without retries has no route retry
+// policy, so the decision's count carries the model's conditions, as the
+// native merge applies them.
+func TestEnvoyReliabilityHeadersCarryAZeroRetryModelsConditions(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
+		ModelConfig: map[string]config.ModelParams{
+			"limited": {Reliability: config.ProviderReliability{
+				RetryCount: intPtr(0), RetryOn: "retriable-status-codes", RetriableStatusCodes: []int{429},
+			}},
+		},
+	}}}
+	ctx := &RequestContext{VSRSelectedDecision: reliableDecision(config.DecisionReliability{RetryCount: intPtr(1)})}
+	response := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_RequestBody{
+		RequestBody: &ext_proc.BodyResponse{Response: &ext_proc.CommonResponse{HeaderMutation: &ext_proc.HeaderMutation{
+			SetHeaders: []*core.HeaderValueOption{{Header: &core.HeaderValue{Key: routing.RouteHeader, RawValue: []byte("limited")}}},
+		}}},
+	}}
+	router.addEnvoyReliabilityHeaders(response, ctx)
+	got := headerValues(response.GetRequestBody().GetResponse().GetHeaderMutation().GetSetHeaders())
+	require.Equal(t, "1", got["x-envoy-max-retries"])
+	require.Equal(t, "retriable-status-codes", got["x-envoy-retry-on"])
+	require.Equal(t, "429", got["x-envoy-retriable-status-codes"])
+}
+
+func TestWithModelRetryConditionsAddsToTheDecisionsOwn(t *testing.T) {
+	model := config.ProviderReliability{RetryCount: intPtr(0), RetryOn: "retriable-status-codes", RetriableStatusCodes: []int{429}}
+	got := withModelRetryConditions(&routing.Reliability{RetryOn: []string{"reset", "retriable-status-codes"}, RetriableStatusCodes: []int{503}}, model)
+	require.Equal(t, []string{"retriable-status-codes", "reset"}, got.RetryOn)
+	require.Equal(t, []int{429, 503}, got.RetriableStatusCodes)
+
+	total := time.Second
+	timeoutOnly := &routing.Reliability{TotalTimeout: &total}
+	require.Same(t, timeoutOnly, withModelRetryConditions(timeoutOnly, model), "an override that starts no retries is sent as is")
+
+	codesOnly := withModelRetryConditions(&routing.Reliability{RetryCount: intPtr(1)}, config.ProviderReliability{RetryCount: intPtr(0), RetriableStatusCodes: []int{429}})
+	require.Equal(t, []string{"connect-failure", "refused-stream"}, codesOnly.RetryOn,
+		"status codes alone keep the default conditions, as the native merge does")
+	require.Equal(t, []int{429}, codesOnly.RetriableStatusCodes)
+
+	count := &routing.Reliability{RetryCount: intPtr(1)}
+	require.Same(t, count, withModelRetryConditions(count, config.ProviderReliability{RetriableStatusCodes: []int{429}}),
+		"a model with the default retries is left to its route, as before")
+}
+
+// Envoy reads gRPC retry conditions from x-envoy-retry-grpc-on only, so a
+// zero-retry model's gRPC condition goes there, and the decision's count on a
+// route without a retry policy keeps the default HTTP conditions.
+func TestEnvoyReliabilityHeadersSendGRPCConditionsApart(t *testing.T) {
+	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{
+		ModelConfig: map[string]config.ModelParams{
+			"grpc": {Reliability: config.ProviderReliability{RetryCount: intPtr(0), RetryOn: "unavailable"}},
+		},
+	}}}
+	ctx := &RequestContext{VSRSelectedDecision: reliableDecision(config.DecisionReliability{RetryCount: intPtr(1)})}
+	response := &ext_proc.ProcessingResponse{Response: &ext_proc.ProcessingResponse_RequestBody{
+		RequestBody: &ext_proc.BodyResponse{Response: &ext_proc.CommonResponse{HeaderMutation: &ext_proc.HeaderMutation{
+			SetHeaders: []*core.HeaderValueOption{{Header: &core.HeaderValue{Key: routing.RouteHeader, RawValue: []byte("grpc")}}},
+		}}},
+	}}
+	router.addEnvoyReliabilityHeaders(response, ctx)
+	got := headerValues(response.GetRequestBody().GetResponse().GetHeaderMutation().GetSetHeaders())
+	require.Equal(t, "1", got["x-envoy-max-retries"])
+	require.Equal(t, "connect-failure,refused-stream", got["x-envoy-retry-on"])
+	require.Equal(t, "unavailable", got["x-envoy-retry-grpc-on"])
+
+	mixed := headerValues(envoyReliabilityHeaders(&routing.Reliability{RetryOn: []string{"reset", "cancelled"}}, true))
+	require.Equal(t, "reset", mixed["x-envoy-retry-on"])
+	require.Equal(t, "cancelled", mixed["x-envoy-retry-grpc-on"])
 }
