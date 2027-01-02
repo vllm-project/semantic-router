@@ -64,21 +64,34 @@ class ExecutionBatchTests(unittest.TestCase):
     def test_completed_platform_command_cannot_leave_a_listener_for_the_next_contract(
         self,
     ):
+        # Exiting the parent lets run_command kill the child. Wait for the
+        # complete line, since the file can exist before the port is written.
         child = (
             "import pathlib,socket,sys,time; "
             "s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); "
-            "pathlib.Path(sys.argv[1]).write_text(str(s.getsockname()[1])); time.sleep(60)"
+            "pathlib.Path(sys.argv[1]).write_text(str(s.getsockname()[1]) + '\\n'); "
+            "time.sleep(60)"
         )
-        parent = (
-            "import pathlib,subprocess,sys,time\n"
-            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\n"
-            "deadline=time.monotonic()+5\n"
-            "while not pathlib.Path(sys.argv[2]).exists() and time.monotonic()<deadline: time.sleep(.01)\n"
-            "sys.exit(int(sys.argv[3]))\n"
-        )
-        for code in (0, 1):
-            with tempfile.TemporaryDirectory() as directory:
+        parent = r"""
+import pathlib, subprocess, sys, time
+
+port = pathlib.Path(sys.argv[2])
+subprocess.Popen([sys.executable, "-c", sys.argv[1], port])
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
+    if port.exists() and port.read_text().endswith("\n"):
+        sys.exit(int(sys.argv[3]))
+    time.sleep(0.01)
+sys.exit(2)
+"""
+        for code, delayed in ((0, False), (1, False), (0, True), (1, True)):
+            with tempfile.TemporaryDirectory() as directory, self.subTest(
+                code=code, delayed=delayed
+            ):
                 port_file = Path(directory) / "port"
+                if delayed:
+                    # Model a writer paused between open and write without a sleep.
+                    port_file.touch()
                 result = run_command(
                     [sys.executable, "-c", parent, child, str(port_file), str(code)],
                     cwd=ROOT,
