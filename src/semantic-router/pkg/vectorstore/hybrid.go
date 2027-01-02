@@ -138,6 +138,15 @@ func (c *HybridSearchConfig) applyDefaults() {
 	}
 }
 
+func resolvedHybridSearchConfig(config *HybridSearchConfig) HybridSearchConfig {
+	var resolved HybridSearchConfig
+	if config != nil {
+		resolved = *config
+	}
+	resolved.applyDefaults()
+	return resolved
+}
+
 // normalizedWeights returns vector, bm25, ngram weights that sum to 1.
 func (c *HybridSearchConfig) normalizedWeights() (float64, float64, float64) {
 	total := c.VectorWeight + c.BM25Weight + c.NgramWeight
@@ -392,7 +401,8 @@ func fuseScoresWithTieBreak(
 	config *HybridSearchConfig,
 	lessOnTie func(a, b string) bool,
 ) []FusedChunk {
-	config.applyDefaults()
+	resolved := resolvedHybridSearchConfig(config)
+	config = &resolved
 
 	all := make(map[string]*FusedChunk)
 	for id, s := range vectorScores {
@@ -528,10 +538,8 @@ func GenericHybridRerank(
 	filter map[string]interface{},
 	config *HybridSearchConfig,
 ) ([]SearchResult, error) {
-	if config == nil {
-		config = &HybridSearchConfig{}
-	}
-	config.applyDefaults()
+	resolved := resolvedHybridSearchConfig(config)
+	config = &resolved
 
 	// Fetch an expanded candidate set from the base vector search. A non-positive
 	// topK means unlimited results, so preserve that contract for candidate fetches.

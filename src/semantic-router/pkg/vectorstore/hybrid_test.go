@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -437,6 +438,75 @@ func TestFuseScores_DefaultConfig(t *testing.T) {
 	sum := wV + wB + wN
 	if math.Abs(sum-1.0) > 1e-9 {
 		t.Errorf("normalized weights should sum to 1.0, got %f", sum)
+	}
+}
+
+func TestFuseScores_NilConfigUsesDefaults(t *testing.T) {
+	vectorScores := map[string]float64{"a": 0.9, "b": 0.5}
+	bm25Scores := map[string]float64{"b": 3.0, "a": 1.0}
+	ngramScores := map[string]float64{"a": 0.7}
+
+	gotNil := FuseScores(vectorScores, bm25Scores, ngramScores, nil)
+	gotZero := FuseScores(vectorScores, bm25Scores, ngramScores, &HybridSearchConfig{})
+	if len(gotNil) != len(gotZero) || len(gotNil) != 2 {
+		t.Fatalf("expected 2 fused results, got nil=%d zero=%d", len(gotNil), len(gotZero))
+	}
+	for i := range gotNil {
+		if gotNil[i] != gotZero[i] {
+			t.Fatalf("result[%d] mismatch: nil=%+v zero=%+v", i, gotNil[i], gotZero[i])
+		}
+	}
+}
+
+func TestHybridSearch_DoesNotMutateSharedConfigConcurrently(t *testing.T) {
+	backend := NewMemoryBackend(MemoryBackendConfig{})
+	ctx := context.Background()
+	if err := backend.CreateCollection(ctx, "vs_shared_cfg", 2); err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	chunks := []EmbeddedChunk{
+		{ID: "c1", FileID: "f1", Content: "quick brown fox", Embedding: []float32{1, 0}},
+		{ID: "c2", FileID: "f1", Content: "lazy brown dog", Embedding: []float32{0.5, 0.5}},
+	}
+	if err := backend.InsertChunks(ctx, "vs_shared_cfg", chunks); err != nil {
+		t.Fatalf("InsertChunks: %v", err)
+	}
+
+	sharedCfg := &HybridSearchConfig{}
+	var wg sync.WaitGroup
+	errCh := make(chan error, 16)
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			res, err := backend.HybridSearch(ctx, "vs_shared_cfg", "quick fox", []float32{1, 0}, 2, 0, nil, sharedCfg)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if len(res) == 0 {
+				errCh <- fmt.Errorf("HybridSearch returned no results")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			res, err := GenericHybridRerank(ctx, backend, "vs_shared_cfg", "quick fox", []float32{1, 0}, 2, 0, nil, sharedCfg)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if len(res) == 0 {
+				errCh <- fmt.Errorf("GenericHybridRerank returned no results")
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if *sharedCfg != (HybridSearchConfig{}) {
+		t.Fatalf("caller HybridSearchConfig was mutated: %+v", *sharedCfg)
 	}
 }
 
