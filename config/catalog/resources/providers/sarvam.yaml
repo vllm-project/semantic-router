@@ -15,7 +15,7 @@ auth:
   header: api-subscription-key
   prefix: ''
 presentation:
-  logo: monogram
+  logo: package:sarvam
   monogram: S
   monochrome: false
 conformance:

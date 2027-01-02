@@ -5,7 +5,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -884,18 +887,48 @@ class ManualCIWorkflowTests(unittest.TestCase):
             (ROOT / manual_ci.CONTROLLER).read_text(), Loader=yaml.BaseLoader
         )
 
+    def checkout_inputs(self, job):
+        checkouts = [
+            step["with"]
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkouts), 1)
+        return checkouts[0]
+
     def test_only_created_comments_trigger_trusted_code(self):
         self.assertEqual(self.workflow["on"], {"issue_comment": {"types": ["created"]}})
         for job in self.workflow["jobs"].values():
             self.assertEqual(job["runs-on"], "ubuntu-24.04")
             self.assertNotIn("secrets", job)
-            checkout = next(
-                step
-                for step in job["steps"]
-                if step.get("uses", "").startswith("actions/checkout@")
-            )
-            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-            self.assertEqual(checkout["with"]["persist-credentials"], "false")
+            inputs = self.checkout_inputs(job)
+            self.assertEqual(inputs["ref"], "${{ github.sha }}")
+            self.assertEqual(inputs["persist-credentials"], "false")
+
+    def test_each_job_starts_with_only_its_sparse_checkout(self):
+        for name, entrypoints in (
+            ("authorize", ["tools/ci/manual_ci.py"]),
+            ("rerun", ["tools/ci/manual_ci.py", "tools/ci/ci_reuse.py"]),
+        ):
+            with self.subTest(job=name), tempfile.TemporaryDirectory() as directory:
+                inputs = self.checkout_inputs(self.workflow["jobs"][name])
+                self.assertEqual(inputs.get("sparse-checkout-cone-mode"), "false")
+                paths = inputs["sparse-checkout"].splitlines()
+                self.assertCountEqual(
+                    paths, [*entrypoints, "tools/ci/manual_ci_feedback.py"]
+                )
+                root = Path(directory)
+                (root / "tools/ci").mkdir(parents=True)
+                for path in paths:
+                    shutil.copyfile(ROOT / path, root / path)
+                # Don't let PYTHONPATH or installed packages supply missing imports.
+                for script in entrypoints:
+                    subprocess.run(
+                        [sys.executable, "-E", "-S", "-B", script, "--help"],
+                        cwd=root,
+                        stdout=subprocess.DEVNULL,
+                        check=True,
+                    )
 
     def test_actions_write_is_confined_to_rerun_after_successful_authorization(self):
         self.assertNotIn("write", self.workflow["permissions"].values())

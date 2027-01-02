@@ -31,7 +31,10 @@ _run:
 		-f tools/make/helm.mk \
 		-f tools/make/openshift.mk \
 		-f tools/make/recipe-conformance.mk \
+		-f tools/make/recipes.mk \
+		-f tools/make/recipes-site.mk \
 		-f tools/make/tooling.mk \
+		-f tools/make/client-matrix.mk \
 		-f tools/make/e2e.mk \
 		-f tools/make/performance.mk \
 		-f tools/make/soak.mk \

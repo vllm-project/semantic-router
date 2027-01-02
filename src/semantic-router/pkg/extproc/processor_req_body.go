@@ -86,7 +86,7 @@ func (r *OpenAIRouter) handleRequestBody(
 	if err != nil {
 		return nil, err
 	}
-	captureRequestDemand(ctx, requestDemandStagePostContext, request, decisionState.selectedModel)
+	r.captureRequestDemand(ctx, requestDemandStagePostContext, request, decisionState.selectedModel)
 	return r.handleModelRoutingWithPersonalizedCache(
 		request,
 		originalModel,
@@ -130,7 +130,7 @@ func (r *OpenAIRouter) handleModelRouting(request *llmprotocol.Request, original
 			"decision":   decisionName,
 		})
 	}
-	captureRequestDemand(ctx, requestDemandStagePostToolPolicy, request, selectedModel)
+	r.captureRequestDemand(ctx, requestDemandStagePostToolPolicy, request, selectedModel)
 	isEntrypoint := ctx.Routing.SelectedRecipe() != nil
 	executesLooper := r.routeExecutesLooper(ctx)
 	if !isEntrypoint && !executesLooper && !r.usesExternalGatewayDispatch(originalModel) {
@@ -340,11 +340,14 @@ func (r *OpenAIRouter) providerPreparationFailure(err error, model string, ctx *
 	return r.imageFileDispatchFailure(err, ctx)
 }
 
+// unavailableModelResponse answers a model the Router does not serve with
+// model_not_found. A model the config declares with no backend yet goes on to
+// its dispatch, which answers model_not_ready.
 func (r *OpenAIRouter) unavailableModelResponse(
 	model string,
 	ctx *RequestContext,
 ) *ext_proc.ProcessingResponse {
-	if r != nil && r.Config.RoutesModelToBackend(model) {
+	if r != nil && (r.Config.RoutesModelToBackend(model) || declaresModelWithoutBackend(r.Config, model)) {
 		return nil
 	}
 	requestID := ""

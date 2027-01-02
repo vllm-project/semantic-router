@@ -1,3 +1,8 @@
+---
+title: PII Signal
+description: pii locates personal data in the request, with the exact characters of every span.
+---
+
 # PII Signal
 
 ## Overview
@@ -86,16 +91,17 @@ The question reads the current user turn, the earlier user turns with
 including what an Anthropic server tool such as `web_fetch` returned; tool
 calls and non-text content are not read. A fetched PDF or a search result's
 encrypted content reaches the model but not the detector, so it leaves the
-scan incomplete. It also reads what
-`global.router.routing_input` removes from the routing text, so personal data
-cannot hide in a fake memory block.
+scan incomplete. It also reads what the agent's harness wrote itself and what
+`global.router.routing_input` removes, which
+[the routing text leaves out](../overview#choose-the-user-text-signals-read), so
+personal data cannot hide in a fake reminder or memory block.
 
 A coding agent's user turn carries its harness's own instructions: Claude Code
 2.1.317, for example, puts a commit trailer with an email address into a
 reminder in the first user message. A rule meant for what the agent's tools
 bring back sets `input.request: false` with `input.tool_results: true`, as
 `tool_result_pii` above does, so it reads the tool results alone, and leaves
-out the current turn with what `routing_input` removed from it. Such a rule is
+out the current turn with what the routing text leaves out of it. Such a rule is
 not asked, and does not match, before the request has a tool result.
 
 It reads its whole input. An input longer than one of the deployment's

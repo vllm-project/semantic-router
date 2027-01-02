@@ -295,21 +295,6 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `existingRef` _[GatewayReference](#gatewayreference)_ | ExistingRef references an existing Gateway that calls the Router over<br />ext_proc. Setting it selects extproc mode. |  | Optional: \{\} <br /> |
 
-#### HNSWCacheConfig
-
-HNSWCacheConfig defines HNSW index configuration for hybrid/in-memory backends.
-
-_Appears in:_
-
-- [SemanticCacheConfig](#semanticcacheconfig)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `use_hnsw` _boolean_ | UseHNSW enables HNSW indexing for faster similarity search | false | Optional: \{\} <br /> |
-| `hnsw_m` _integer_ | M is the number of bi-directional links per node | 16 | Minimum: 2 <br />Optional: \{\} <br /> |
-| `hnsw_ef_construction` _integer_ | EfConstruction is the size of dynamic candidate list during construction | 200 | Minimum: 1 <br />Optional: \{\} <br /> |
-| `max_memory_entries` _integer_ | MaxMemoryEntries limits in-memory entries for hybrid backend | 1000 | Minimum: 0 <br />Optional: \{\} <br /> |
-
 #### ImageSpec
 
 ImageSpec defines the container image configuration
@@ -967,7 +952,6 @@ _Appears in:_
 | `qdrant` _[QdrantCacheConfig](#qdrantcacheconfig)_ | Qdrant configuration (required when backend_type is "qdrant") |  | Optional: \{\} <br /> |
 | `embedding_model` _string_ | EmbeddingModel is removed: embedding.deployment names the deployment<br />semantic reuse embeds with, embeddings.default without one. A resource<br />that sets it is refused. |  | Optional: \{\} <br /> |
 | `embedding` _[EmbeddingBinding](#embeddingbinding)_ | Embedding names the deployment semantic reuse embeds with, and the<br />width of its vectors. |  | Optional: \{\} <br /> |
-| `hnsw` _[HNSWCacheConfig](#hnswcacheconfig)_ | HNSW configuration for hybrid/in-memory backends |  | Optional: \{\} <br /> |
 
 #### SemanticRouter
 

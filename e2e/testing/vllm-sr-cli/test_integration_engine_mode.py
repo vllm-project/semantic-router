@@ -459,6 +459,7 @@ class TestEngineModeEngineArgs(EngineStack):
                 "batch_window_ms": 0.5,
                 "dtype": "auto",
                 "enable_shared_context": True,
+                "batch_invariant": False,
             },
         )
         self.assertEqual(primary["numerics"], "approximate")

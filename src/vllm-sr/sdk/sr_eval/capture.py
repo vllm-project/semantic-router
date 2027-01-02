@@ -21,6 +21,7 @@ REQUEST_FIELDS = {
     "tools",
     "tool_choice",
 }
+TRANSPORT_FIELDS = {"model", "stream", "stream_options"}
 SECRET_FIELDS = {
     "authorization",
     "api_key",
@@ -89,6 +90,9 @@ class Record:
         if capture.content:
             self.event["request"] = _clean(
                 copy.deepcopy({k: v for k, v in kwargs.items() if k in REQUEST_FIELDS})
+            )
+            self.event["request_has_unsupported_options"] = bool(
+                set(kwargs) - REQUEST_FIELDS - TRANSPORT_FIELDS
             )
 
     def chunk(self, chunk):

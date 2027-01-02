@@ -38,6 +38,7 @@ import {
   PageHeader,
   Skeleton,
   toast,
+  copyTextWithFeedback,
 } from '../ui'
 import { canAccessReplayFlowDetails } from '../utils/accessControl'
 import { formatDateTime } from '../utils/dateTime'
@@ -135,8 +136,7 @@ function exportRecord(record: InsightsRecord) {
 }
 
 function copy(value: string, label: string) {
-  void navigator.clipboard?.writeText(value).catch(() => undefined)
-  toast.success(`${label} copied`, { description: value })
+  void copyTextWithFeedback(value, `${label} copied`, value)
 }
 
 function RecordInsight() {
@@ -367,7 +367,10 @@ function RecordInsight() {
               <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuItem
                   onSelect={() =>
-                    copy(`${window.location.origin}${withBasePath(getInsightsRecordPath(record.id))}`, 'Link')
+                    copy(
+                      `${window.location.origin}${withBasePath(getInsightsRecordPath(record.id))}`,
+                      'Link',
+                    )
                   }
                 >
                   <Link2 />

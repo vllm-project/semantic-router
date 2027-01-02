@@ -69,6 +69,7 @@ class WorkloadWorker:
         keeper = threading.Thread(target=heartbeat, name="workload-lease", daemon=True)
         keeper.start()
         result = {"arms": {}, "quality": None}
+        requeued = False
         try:
             plan = job["plan"]
             case = plan["cases"][job["ordinal"]]
@@ -121,7 +122,12 @@ class WorkloadWorker:
             )
             if plan["scorer"] != "diagnostic" and result["quality"] is None:
                 status = "failed"
-        except (DispatchStoppedError, CallFailure) as exc:
+        except DispatchStoppedError as exc:
+            requeued = self.execution.release_undispatched(job)
+            if not requeued:
+                status = "failed"
+                result["error"] = str(exc)
+        except CallFailure as exc:
             status = "failed"
             result["error"] = str(exc)
         except Exception as exc:
@@ -130,7 +136,8 @@ class WorkloadWorker:
         finally:
             finished.set()
             keeper.join(timeout=1)
-        self.execution.finish(job, status, result)
+        if not requeued:
+            self.execution.finish(job, status, result)
 
     def _call(self, job, role, request, cancelled):
         plan = job["plan"]

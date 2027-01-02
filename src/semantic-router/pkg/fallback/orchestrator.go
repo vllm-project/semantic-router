@@ -101,6 +101,9 @@ func (o *Orchestrator) EvaluateAttempt(
 	// The admission token belongs to this attempt regardless of its outcome; a
 	// client error or cancellation must not leave a half-open probe claimable.
 	token := exec.takeCircuitToken(attempt.Backend)
+	if attempt.SuccessCounted {
+		token = countedToken
+	}
 
 	// 1. Success case
 	if classification.Reason == "success" && attempt.Error == nil {
@@ -108,7 +111,7 @@ func (o *Orchestrator) EvaluateAttempt(
 		exec.Attempts = append(exec.Attempts, attempt)
 		exec.SelectedModel = attempt.Model
 		exec.FinalStatus = "succeeded"
-		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionID, token)
+		o.circuitBreaker.RecordSessionSuccessToken(attempt.Backend, exec.SessionKey, token)
 		CorrelateExecution(exec)
 		return EvaluationResult{
 			CanFallback:  false,
@@ -129,7 +132,7 @@ func (o *Orchestrator) EvaluateAttempt(
 	isPerUserRefusal := o.policy.perUserCredentials &&
 		(attempt.StatusCode == 401 || attempt.StatusCode == 403 || attempt.StatusCode == 429)
 	if !isClientCancellation && !isClientError && !isPerUserRefusal {
-		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionID)
+		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionKey)
 	}
 	CorrelateExecution(exec)
 
@@ -205,9 +208,8 @@ func (o *Orchestrator) EvaluateAttempt(
 		}
 	}
 
-	// Safety Gate F: Attempt budget. It counts the candidates' calls, so the
-	// routed model's same-model retry leaves a failed chain its fallback.
-	if exec.candidateAttempts() >= o.policy.MaxAttempts {
+	// Safety Gate F: Attempt budget.
+	if !o.AttemptsLeft(exec) {
 		exec.FinalStatus = "max_attempts_exceeded"
 		return EvaluationResult{
 			CanFallback:  false,
@@ -256,6 +258,13 @@ func (o *Orchestrator) EvaluateAttempt(
 	}
 }
 
+// AttemptsLeft reports whether max_attempts leaves the chain another call. It
+// counts the candidates' calls, so the routed model's same-model retry leaves
+// a failed chain its fallback.
+func (o *Orchestrator) AttemptsLeft(exec *ExecutionRecord) bool {
+	return exec.candidateAttempts() < o.policy.MaxAttempts
+}
+
 // SelectNextCandidateIndex chooses the index of the next unvisited candidate strictly from the hard-eligible list.
 func (o *Orchestrator) SelectNextCandidateIndex(
 	exec *ExecutionRecord,
@@ -287,7 +296,7 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 				continue
 			}
 			if backend != "" {
-				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionID)
+				allowed, token := o.circuitBreaker.AllowSessionToken(backend, exec.SessionKey)
 				if !allowed {
 					sawCircuitOpen = true
 					exec.noteSkipped(model, circuitOpen)
@@ -309,6 +318,19 @@ func (o *Orchestrator) SelectNextCandidateIndex(
 
 	exec.FinalStatus = "candidates_exhausted"
 	return -1, ErrNoEligibleCandidates
+}
+
+// ReleaseUncalled gives the circuit breaker back the half-open probe it
+// admitted exec's selected candidate as, once the chain has dropped that
+// candidate before its call.
+func (o *Orchestrator) ReleaseUncalled(exec *ExecutionRecord) {
+	if o == nil || exec == nil {
+		return
+	}
+	for backend, token := range exec.circuitTokens {
+		o.circuitBreaker.ReleaseToken(backend, token)
+	}
+	exec.circuitTokens = nil
 }
 
 // CorrelateExecution ensures request identity continuity, assigns attempt IDs and ordinals,

@@ -18,6 +18,7 @@ MODEL_RUNTIME = REPO_ROOT / "src" / "model-runtime"
 STAGE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)\s+AS\s+(\S+)\s*$", re.M)
 STAGES = (
     "router-build",
+    "model-assets",
     "python-base",
     "torch-cpu",
     "torch-rocm-wheel",
@@ -223,7 +224,10 @@ def test_vllm_sr_image_ships_the_cli_runtime_sync_and_catalog() -> None:
     vllm_sr = stages()["vllm-sr"][1]
 
     assert "COPY src/vllm-sr/cli/ /app/cli/" in vllm_sr
-    assert "COPY config/recipes/built-in/ /app/cli/model_assets/" in vllm_sr
+    assert (
+        "COPY --from=model-assets /src/src/vllm-sr/cli/model_assets/ /app/cli/model_assets/"
+        in vllm_sr
+    )
     assert (
         "COPY config/fragments/algorithm/selection/latency-aware.yaml "
         "/app/cli/proposal_assets/fragments/algorithm/selection/latency-aware.yaml"

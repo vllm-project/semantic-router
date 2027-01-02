@@ -149,6 +149,10 @@ type InputItem struct {
 	// Content can be string or array of content parts
 	Content json.RawMessage `json:"content,omitempty"`
 
+	// Phase labels an assistant message: commentary or final_answer. A
+	// continuation sends it back to the backend with the history.
+	Phase string `json:"phase,omitempty"`
+
 	// Tool call fields are retained so a previous_response_id continuation
 	// can materialize the complete tool lifecycle for a stateless backend.
 	Name      string          `json:"name,omitempty"`
@@ -187,6 +191,9 @@ type OutputItem struct {
 
 	// Content is the message content (for message type)
 	Content []ContentPart `json:"content,omitempty"`
+
+	// Phase labels an assistant message: commentary or final_answer.
+	Phase string `json:"phase,omitempty"`
 
 	// Summary is the public reasoning summary (for reasoning type).
 	Summary          []ContentPart `json:"summary,omitempty"`

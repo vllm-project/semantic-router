@@ -31,13 +31,10 @@
 {{- if and $rejectMultiReplicaLocalLearningState $routerMultiReplica $localLearningStateEnabled -}}
 {{- fail "multi-replica router deployments cannot use Router Learning local state; disable global.router.learning, use one router replica, or set safetyGuards.rejectMultiReplicaLocalLearningState=false after accepting replica-local learning divergence" -}}
 {{- end }}
-{{- $customModelsMount := false -}}
+{{- $customModelsMount := eq (include "semantic-router.customModelsMount" .) "true" -}}
 {{- $customConfigMount := false -}}
 {{- $customDataMount := eq (include "semantic-router.customDataMount" .) "true" -}}
 {{- range .Values.extraVolumeMounts -}}
-{{- if eq (.mountPath | default "") "/app/models" -}}
-{{- $customModelsMount = true -}}
-{{- end -}}
 {{- if hasPrefix "/app/config/" (.mountPath | default "") -}}
 {{- $customConfigMount = true -}}
 {{- end -}}
@@ -57,30 +54,32 @@
 {{- fail (printf "args must not set %s when configMap.liveReload is true: the chart starts the Router with -config=/app/config-live/config.yaml so kubelet-refreshed saves activate without a rollout" (toString .)) -}}
 {{- end -}}
 {{- end }}
-{{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
-{{- if not $standalone -}}
-{{- $grpcTargetPort := toString .Values.service.grpc.targetPort -}}
-{{- $args := .Values.args | default list -}}
-{{- range $i, $raw := $args -}}
-{{- $arg := toString $raw -}}
-{{- if regexMatch "^--?port(=|$)" $arg -}}
-{{- /* The Router accepts both -port=N and -port N. */ -}}
-{{- $value := "" -}}
-{{- $shown := $arg -}}
-{{- if contains "=" $arg -}}
-{{- $value = regexReplaceAll "^--?port=" $arg "" -}}
-{{- else if lt (add1 $i) (len $args) -}}
-{{- $value = toString (index $args (add1 $i)) -}}
-{{- $shown = printf "%s %s" $arg $value -}}
-{{- else -}}
-{{- fail (printf "args set %s without a value: remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $arg) -}}
-{{- end -}}
-{{- if ne $value $grpcTargetPort -}}
-{{- fail (printf "args set %s, but the Router's ext_proc port must match service.grpc.targetPort (%s): remove it from args and set service.grpc.targetPort, from which the chart derives the Router's -port, probes and Services" $shown $grpcTargetPort) -}}
-{{- end -}}
-{{- end -}}
+{{- $hfEndpoint := dig "hfEndpoint" "" (.Values.modelDownload | default dict) -}}
+{{- if $hfEndpoint -}}
+{{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
+{{- if and (kindIs "map" .) (eq (toString (get . "name")) "HF_ENDPOINT") }}
+{{- fail "env and extraEnv must not set HF_ENDPOINT while modelDownload.hfEndpoint does: a second entry would leave the pod with a duplicate key" -}}
 {{- end -}}
 {{- end }}
+{{- end -}}
+{{- $standalone := eq (include "semantic-router.gatewayMode" .) "standalone" -}}
+{{- if not $standalone -}}
+{{- include "semantic-router.requirePortArg" (dict
+  "args" (.Values.args | default list)
+  "flag" "port"
+  "want" (toString .Values.service.grpc.targetPort)
+  "what" "the Router's ext_proc port"
+  "value" "service.grpc.targetPort"
+  "derives" "from which the chart derives the Router's -port, probes and Services") -}}
+{{- end }}
+{{- include "semantic-router.requirePortArg" (dict
+  "args" (.Values.args | default list)
+  "flag" "metrics-port"
+  "want" (toString .Values.service.metrics.targetPort)
+  "off" "^(0|-[0-9]+)$"
+  "what" "the Router's metrics port"
+  "value" "service.metrics.targetPort"
+  "derives" "from which the chart derives the Router's -metrics-port, metrics container port and Service") -}}
 {{- $tlsSecret := dig "tls" "secretName" "" (.Values.gateway | default (dict)) -}}
 {{- $extprocGRPCTLS := and (not $standalone) (eq (include "semantic-router.extprocGRPCTLS" .) "true") -}}
 {{- $listeners := list -}}
@@ -119,7 +118,9 @@ spec:
     {{- /* Remove server-defaulted rolling parameters from existing Deployments. */}}
     rollingUpdate: null
     {{- end }}
-  {{- else if and .Values.persistence.enabled (not $customModelsMount) }}
+  {{- else }}
+  {{- $recreate := false }}
+  {{- if and .Values.persistence.enabled (not $customModelsMount) }}
   {{- $modelAccessMode := default "" .Values.persistence.accessMode }}
   {{- /* A ReadWriteOncePod claim always needs Recreate: no second Pod can mount it. A
   ReadWriteOnce claim needs it for a single replica: the rolling update starts the new
@@ -130,7 +131,7 @@ spec:
   ReadWriteMany can be mounted from any node, so it keeps the rolling update. */}}
   {{- $maxReplicas := ternary .Values.autoscaling.maxReplicas .Values.replicaCount (eq .Values.autoscaling.enabled true) }}
   {{- $singleReplica := le (int $maxReplicas) 1 }}
-  {{- $recreate := eq $modelAccessMode "ReadWriteOncePod" }}
+  {{- $recreate = eq $modelAccessMode "ReadWriteOncePod" }}
   {{- if not .Values.persistence.existingClaim }}
   {{- /* pvc.yaml creates ReadWriteOnce for an empty or auto mode. */}}
   {{- $recreate = or $recreate (and $singleReplica (has $modelAccessMode (list "ReadWriteOnce" "auto" ""))) }}
@@ -140,6 +141,13 @@ spec:
   {{- $modes := $claim.spec.accessModes }}
   {{- $recreate = or (has "ReadWriteOncePod" $modes) (and $singleReplica (has "ReadWriteOnce" $modes) (not (has "ReadWriteMany" $modes))) }}
   {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- /* The data claim that data-pvc.yaml creates is mounted unless an extra mount
+  replaces the data volume. As ReadWriteOncePod it cannot take the new Pod of a rolling
+  update either, whatever the model claim allows. */}}
+  {{- if and .Values.data.persistence.enabled (not $customDataMount) (eq (toString .Values.data.persistence.accessMode) "ReadWriteOncePod") }}
+  {{- $recreate = true }}
   {{- end }}
   {{- if $recreate }}
   strategy:
@@ -155,7 +163,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- /* Hash the mounted data, independent of YAML formatting and ConfigMap metadata. */}}
+        {{- $routerConfigMap := include (print $.Template.BasePath "/configmap.yaml") . | fromYaml }}
+        checksum/config: {{ get $routerConfigMap "data" | mustToJson | sha256sum }}
       {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -195,6 +205,7 @@ spec:
           # follow service.grpc.targetPort reach a port it listens on.
           - -port={{ .Values.service.grpc.targetPort }}
           {{- end }}
+          - -metrics-port={{ .Values.service.metrics.targetPort }}
           {{- if .Values.configMap.liveReload }}
           # The directory mount refreshes in place, so the Router loads a saved
           # document without a rollout.
@@ -271,6 +282,20 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          {{- if $hfEndpoint }}
+          - name: HF_ENDPOINT
+            value: {{ $hfEndpoint | quote }}
+          {{- end }}
+          {{- $userReadyTimeout := false }}
+          {{- range concat (.Values.env | default list) (.Values.extraEnv | default list) }}
+          {{- if eq (toString .name) "VLLM_SRUN_READY_TIMEOUT" }}
+          {{- $userReadyTimeout = true }}
+          {{- end }}
+          {{- end }}
+          {{- if and .Values.startupProbe.enabled (not $userReadyTimeout) }}
+          - name: VLLM_SRUN_READY_TIMEOUT
+            value: {{ printf "%ds" (mul .Values.startupProbe.periodSeconds .Values.startupProbe.failureThreshold) | quote }}
+          {{- end }}
         {{- with .Values.env }}
           {{- toYaml . | nindent 10 }}
         {{- end }}
@@ -388,6 +413,9 @@ spec:
         {{- end }}
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
+      {{- with .Values.extraContainers }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
       volumes:
       - name: runtime-tmp
         emptyDir: {}

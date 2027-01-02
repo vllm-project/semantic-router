@@ -281,6 +281,9 @@ func writeConfigAtomically(configPath string, yamlData []byte) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), configMapWriteTimeout)
 		defer cancel()
+		// The views read the ConfigMap through a cache, which must not answer
+		// with the document this write replaces.
+		defer resetPersistedRouterConfigCache()
 		return writer.WriteIfUnchanged(ctx, target, mounted, yamlData)
 	}
 

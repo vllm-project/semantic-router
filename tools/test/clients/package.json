@@ -1,0 +1,11 @@
+{
+  "name": "semantic-router-client-matrix",
+  "private": true,
+  "description": "The pinned OpenAI JavaScript client of the Router client matrix",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "openai": "7.82.1"
+  }
+}

@@ -45,7 +45,9 @@ func TestResponsesReasoningSummaryReachesResponsesBackends(t *testing.T) {
 	}
 }
 
-func TestResponsesReasoningSummaryIsDroppedForChatAndMessages(t *testing.T) {
+// The Router asks a Messages backend for a summary in thinking.display, and a Chat
+// backend shows its thinking without being asked, so the codecs say nothing of it.
+func TestResponsesReasoningSummaryStaysBehindForChatAndMessages(t *testing.T) {
 	engine := NewBuiltinEngine()
 	for _, format := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1} {
 		t.Run(string(format), func(t *testing.T) {
@@ -58,11 +60,10 @@ func TestResponsesReasoningSummaryIsDroppedForChatAndMessages(t *testing.T) {
 				t.Fatalf("dispatch to %s carried the summary: %s", format, encoded.Body)
 			}
 			for _, diagnostic := range encoded.Diagnostics {
-				if diagnostic.Field == "reasoning.summary" && diagnostic.Action == llmprotocol.DiagnosticDropped {
-					return
+				if diagnostic.Field == "reasoning.summary" {
+					t.Fatalf("dispatch to %s reported %+v", format, diagnostic)
 				}
 			}
-			t.Fatalf("dispatch to %s did not report the dropped summary: %+v", format, encoded.Diagnostics)
 		})
 	}
 }

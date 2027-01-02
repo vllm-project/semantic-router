@@ -76,12 +76,16 @@ func TestMaterializedResponseHistoryIsPortableBeforeSelection(t *testing.T) {
 		t.Fatalf("portable retained-history rescue failed: selected=%+v err=%v", selected, err)
 	}
 	// Materialization proves context portability, not permission to transfer
-	// an active tool loop to a different model.
+	// an active tool loop to a different model while its own is a candidate.
 	ctx.VSRConversationFacts = classification.ConversationFacts{LastAssistantToolCall: true}
 	sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{SessionID: "materialized/conversation", SelectedModel: "cheap", Timestamp: time.Now()})
-	selected, _, err = router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: refs[1:], DecisionName: decision.Name}, nil, ctx)
-	if selected != nil || !errors.Is(err, selection.ErrNoEligibleCandidates) {
+	selected, _, err = router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: refs, DecisionName: decision.Name}, decision.Algorithm, ctx)
+	if err != nil || selected == nil || selected.Model != "cheap" {
 		t.Fatalf("materialization bypassed active tool ownership: selected=%+v err=%v", selected, err)
+	}
+	selected, _, err = router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: refs[1:], DecisionName: decision.Name}, nil, ctx)
+	if err != nil || selected == nil || selected.Model != primary {
+		t.Fatalf("a materialized tool loop did not outlive its model: selected=%+v err=%v", selected, err)
 	}
 	// A stale or unrelated proof must not make an unresolved identifier portable.
 	ctx.ResponseObjectState.PreviousResponseID = "resp_unrelated"
@@ -140,9 +144,9 @@ func TestSessionHardBoundaryConflictsRejectBeforeChangingOwnership(t *testing.T)
 					sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{SessionID: "conflict/conversation", SelectedModel: "prior", Timestamp: time.Now()})
 					before, _ := sessiontelemetry.GetRouterSessionSnapshot("conflict/conversation", time.Now())
 					selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: refs, DecisionName: decision.Name}, decision.Algorithm, ctx)
-					if mode != "apply" {
+					if mode != "apply" || boundary == "tool_loop" {
 						if err != nil || selected == nil || selected.Model != primary {
-							t.Fatalf("compatibility mode changed: model=%+v err=%v", selected, err)
+							t.Fatalf("a request bound to no candidate was refused: model=%+v err=%v", selected, err)
 						}
 						return
 					}
@@ -163,20 +167,24 @@ func TestSessionHardBoundaryConflictsRejectBeforeChangingOwnership(t *testing.T)
 	}
 }
 
-func TestSessionBoundaryDriftReleasesToolLoopLockInsteadOfDeadlocking(t *testing.T) {
+func TestSessionBoundaryReleasesToolLoopLockInsteadOfDeadlocking(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		nonPortable  bool
 		sameDecision bool
+		listed       bool
 		wantRejected bool
+		want         string
 	}{
-		{name: "tool_loop_drift_released"},
+		{name: "tool_loop_drift_released", want: selection.LoopReleaseDecisionDrift},
 		// The opaque case also carries a tool loop. Without that fact the
 		// rejection never reaches the !HasNonPortableContext carve-out.
 		{name: "tool_loop_and_opaque_state_drift_still_rejected", nonPortable: true, wantRejected: true},
 		// The recorded decision name matches the current one. An empty last
 		// decision never exercises the same-decision comparison.
-		{name: "same_decision_tool_loop_still_rejected", sameDecision: true, wantRejected: true},
+		{name: "same_decision_without_the_model_released", sameDecision: true, want: selection.LoopReleaseNotListed},
+		{name: "same_decision_model_not_admitted_released", sameDecision: true, listed: true, want: selection.LoopReleaseNotAdmitted},
+		{name: "same_decision_opaque_state_still_rejected", sameDecision: true, nonPortable: true, wantRejected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessiontelemetry.ResetRouterSessionMemoryForTesting()
@@ -196,21 +204,29 @@ func TestSessionBoundaryDriftReleasesToolLoopLockInsteadOfDeadlocking(t *testing
 			if tc.sameDecision {
 				recordedDecision = decision.Name
 			}
+			admitted := decision.ModelRefs
+			if tc.listed {
+				decision.ModelRefs = append(decision.ModelRefs, config.ModelRef{Model: "prior"})
+			}
 			sessiontelemetry.RecordSessionDecision(sessiontelemetry.SessionDecisionParams{
 				SessionID:     "driftlock/conversation",
 				SelectedModel: "prior",
 				DecisionName:  config.RoutingNamespaceKey("", recordedDecision),
 				Timestamp:     time.Now(),
 			})
-			selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: decision.ModelRefs, DecisionName: decision.Name}, decision.Algorithm, ctx)
+			selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{CandidateModels: admitted, DecisionName: decision.Name}, decision.Algorithm, ctx)
 			if tc.wantRejected {
-				if selected != nil || !errors.Is(err, selection.ErrNoEligibleCandidates) {
+				// The boundary refuses, before a selector is asked.
+				if selected != nil || !errors.Is(err, selection.ErrNoEligibleCandidates) || !strings.Contains(err.Error(), "outside the admitted candidate set") {
 					t.Fatalf("%s: lock was released: model=%+v err=%v", tc.name, selected, err)
 				}
 				return
 			}
 			if err != nil || selected == nil || selected.Model != primary {
-				t.Fatalf("drifted decision deadlocked the tool loop: model=%+v err=%v", selected, err)
+				t.Fatalf("the lock deadlocked the tool loop: model=%+v err=%v", selected, err)
+			}
+			if got := ctx.VSRLearningPolicy.Details.ProtectionTrace().LoopRelease; got != tc.want {
+				t.Fatalf("loop release = %q, want %q", got, tc.want)
 			}
 		})
 	}

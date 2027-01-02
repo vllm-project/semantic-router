@@ -88,6 +88,9 @@ func (r *OpenAIRouter) prependStoredResponseHistory(
 	}
 	request.Instructions = instructions
 	request.Messages = continued.Messages
+	// The additional_tools items' places don't survive the stored turns going
+	// in front; their tools stay among the top-level tools.
+	request.InputToolItems = nil
 	return true, nil
 }
 
