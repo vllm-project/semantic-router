@@ -61,6 +61,7 @@ class StorageInventoryTests(unittest.TestCase):
         self.assertCountEqual(
             inventory,
             [
+                "TestPostgresCleanupRemovesExpiredRecordsIntegration",
                 "TestPostgresHarnessQueriesIntegration",
                 "TestPostgresListPageKeepsTheToolCallsTheResponseAskedForIntegration",
                 "TestPostgresMetadataIntegration",
