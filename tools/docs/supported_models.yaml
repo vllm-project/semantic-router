@@ -59,6 +59,15 @@ models:
       about text, images and video. Like d3-turbo, it reads a request's input
       once and answers every question from that reading.
     records: [rocm-d3.1-nano.md]
+  vllm-sr/d3.1-nano-FP8:
+    page: d3-1-nano-fp8
+    precision: FP8
+    weights: 3.4 GB
+    summary: >-
+      d3.1-nano in FP8: 3.4 GB of weights instead of 4.4. It takes the same
+      requests and gives the BF16 package's answer to 99 of 100 text questions
+      and 97 of 100 image questions.
+    records: [d3.1-nano-fp8.md]
   vllm-sr/d3-mini:
     page: d3-mini
     summary: >-

@@ -2862,5 +2862,59 @@
    "cuda:sm_121": "2.10.0+cu128",
    "rocm:gfx942": "2.14.0+rocm10.1.0"
   }
+ },
+ "vllm-sr/d3.1-nano-FP8": {
+  "answers": {
+   "cuda:sm_90": {
+    "difficulty": {
+     "confidence": 0.4148076058678867,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.6186517217761581,
+      "1": 0.3725682936929416,
+      "2": 0.008779984530900321
+     },
+     "score": 0.3901282627547422,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9807663319379808,
+     "probabilities": {
+      "code": 0.9871775546253205,
+      "math": 0.007485799041129774,
+      "other": 0.005336646333549727
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.642747815918296,
+     "probabilities": {
+      "blue": 0.023018045736779295,
+      "green": 0.2116237914275641,
+      "other": 0.732060861938722,
+      "red": 0.03329730089693462
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.008462383712650559,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.14718310754273992,
+     "type": "noul"
+    }
+   }
+  },
+  "revision": "5e373ac01581241ae64b5adb8ebe16c611f71217",
+  "torch": {
+   "cuda:sm_90": "2.10.0+cu128"
+  }
  }
 }
