@@ -47,6 +47,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+preview_status() {
+  printf 'recipe-preview recipe=%s phase=%s status=%s elapsed_s=%d\n' \
+    "${recipe}" "$1" "$2" "$((SECONDS - phase_started))" >&2
+  # Host snapshots are best effort. A missing or failing utility must not fail a probe.
+  if [[ "$1/$2" != "probes/started" ]] && command -v free >/dev/null; then
+    free -m >&2 || true
+  fi
+}
+
 wait_for_router() {
   local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
   local curl_args=(--fail --silent)
@@ -103,22 +112,34 @@ for recipe in "${recipe_names[@]}"; do
   echo "=== recipe conformance: ${recipe} ==="
   cleanup
   configure_management_auth "${config}"
+  if [[ -r /proc/cpuinfo ]]; then
+    awk -F ': ' '/^model name[[:space:]]*:/{print "recipe-preview host_cpu=" $2; exit}' /proc/cpuinfo >&2 || true
+  fi
+  phase_started=$SECONDS
+  preview_status startup started
   if ! POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-router-secret}" \
     vllm-sr serve --image-pull-policy ifnotpresent --router-image "${ROUTER_IMAGE}" \
       --minimal --config "${config}"; then
+    preview_status startup serve-failed
     collect_logs "${recipe}"
     exit 1
   fi
   if ! wait_for_router; then
+    preview_status startup readiness-failed
     collect_logs "${recipe}"
     exit 1
   fi
+  preview_status startup ready
+  phase_started=$SECONDS
+  preview_status probes started
   if ! python3 "${CONFORMANCE}" --recipes-root "${RECIPES_ROOT}" \
     --output-dir "${REPORT_ROOT}" eval --recipe "${recipe}" \
     ${PROBE_SHARD:+--probe-shard "${PROBE_SHARD}"} \
     --runtime-config "${config}" --router-url "${ROUTER_URL}"; then
+    preview_status probes failed
     collect_logs "${recipe}"
     exit 1
   fi
+  preview_status probes passed
   collect_logs "${recipe}"
 done
