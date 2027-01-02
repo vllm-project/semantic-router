@@ -166,3 +166,32 @@ def test_metal_requires_offload_and_requests_all_layers(lib):
     assert model.device_info == device
     assert lib.llama_model_default_params.return_value.n_gpu_layers == -1
     model.close()
+
+
+def test_gguf_vision_uses_projector_and_preserves_text(lib, monkeypatch, batch):
+    projector = Mock()
+    projector.encode.return_value = torch.tensor([[1.0, 2.0]])
+    create = Mock(return_value=projector)
+    monkeypatch.setattr(engine.vision, "Projector", create)
+    tower = BackboneSpec(
+        model_type="qwen3_5_vision_gguf",
+        config={"parameters": 8},
+        weight_files=(Path("vision.gguf"),),
+    )
+    spec = replace(SPEC, towers={"vision": tower})
+    assert engine.LlamaCppEngine().supports(spec, CPU) is None
+    model = engine.LlamaCppModel(spec, CPU, EngineOptions())
+    features = model.tower_features("vision", torch.zeros(4, 1536), [(1, 2, 2)])
+    assert features.tolist() == [[1.0, 2.0]]
+    assert model.parameter_count() == 24
+    lib.llama_get_embeddings_seq.return_value = (ctypes.c_float * 2)(3, 4)
+    assert model.forward(batch).query.tolist() == [[3, 4], [3, 4]]
+    model.close()
+    projector.close.assert_called_once()
+
+
+def test_gguf_images_need_projector(lib):
+    model = engine.LlamaCppModel(SPEC, CPU, EngineOptions())
+    with pytest.raises(ValueError, match="projector"):
+        model.tower_features("vision", torch.zeros(4, 1536), [(1, 2, 2)])
+    model.close()
