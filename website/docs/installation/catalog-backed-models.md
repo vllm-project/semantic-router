@@ -372,6 +372,33 @@ catalog identity, so the mapping's pricing, reasoning transport, and effort
 limits still apply. Set it the same way when a self-hosted server serves the
 model under another name, such as vLLM's `--served-model-name`.
 
+### Ling 3.2 Flash served names
+
+The `vllm` catalog mapping for `inclusionai/ling-3.2-flash` sends
+`inclusionAI/Ling-3.2-flash` by default. Start vLLM with
+`--served-model-name inclusionAI/Ling-3.2-flash` to use that mapping as-is.
+
+The [pinned model card's vLLM example](https://huggingface.co/inclusionAI/Ling-3.2-flash/blob/e3042e5f03c61d012b1574a0956bb03b16f464fc/README.md)
+instead uses `--served-model-name auto`. Here `auto` is the literal API model
+name. If you use that launch command, set the served name on the Router alias:
+
+```yaml
+providers:
+  models:
+    - name: ling-flash
+      catalog: inclusionai/ling-3.2-flash
+      provider_model_id: auto
+      backend_refs:
+        - provider: vllm
+          endpoint: https://vllm.example.com/v1
+```
+
+The Router then sends `auto` while retaining the Ling card and its reasoning
+controls. If `external_model_ids.vllm` is also set, it takes precedence over
+`provider_model_id`. Check that vLLM's `/v1/models` lists the chosen name
+before routing requests to it. The catalog binding is based on published
+support; it does not certify a running deployment.
+
 ## Use catalog tags to form decision pools
 
 Signal-matched decisions choose among `modelRefs`. Build those pools from the
