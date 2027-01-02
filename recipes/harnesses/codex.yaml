@@ -105,7 +105,7 @@ support:
         versions: [Codex CLI 0.179.0]
     api:
       status: done
-      note: connect's probes speak OpenAI Responses through the Router, a basic reply then a streamed tool loop with its function_call_output. The Router translates Responses to Chat Completions and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go). Checked end to end through a Chat Completions backend.
+      note: connect's probes speak OpenAI Responses through the Router, a basic reply then a streamed tool loop with its function_call_output. The Router translates Responses to Chat Completions and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go). Codex CLI 0.179.0 ran Harbor tasks through Chat Completions, Responses and Messages backends (bench/coding_agent_live/README.md).
       evidence:
         test: src/vllm-sr/tests/test_connect_command.py::test_probe_checks_a_plain_reply_then_a_streamed_tool_loop
         docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
