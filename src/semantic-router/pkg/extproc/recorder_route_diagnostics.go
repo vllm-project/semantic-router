@@ -282,7 +282,7 @@ func replayTurnSelectionDiagnostics(diag *turnselection.Diagnostics) *routerrepl
 			out.DecisionsTruncated = true
 		}
 		out.Decisions = make([]routerreplay.TurnSelectionDecision, limit)
-		for i := 0; i < limit; i++ {
+		for i := range limit {
 			entry := diag.Decisions[i]
 			out.Decisions[i] = routerreplay.TurnSelectionDecision{
 				TurnID:         entry.TurnID,

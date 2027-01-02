@@ -46,7 +46,7 @@ func TestTurnSelectionDiagnosticsRoundTripAndClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var decoded Record
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
+	if err = json.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
 	if decoded.RouteDiagnostics == nil || decoded.RouteDiagnostics.TurnSelection == nil {

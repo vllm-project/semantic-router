@@ -130,7 +130,8 @@ class TestContextHistoryTurnSelectionConfig:
 
     def test_rejects_invalid_turn_bounds_and_extra_fields(self):
         with pytest.raises(
-            PydanticValidationError, match="min_recent_turns .* exceeds max_prior_turns"
+            PydanticValidationError,
+            match=r"min_recent_turns .* exceeds max_prior_turns",
         ):
             ContextPluginConfig(
                 enabled=True,

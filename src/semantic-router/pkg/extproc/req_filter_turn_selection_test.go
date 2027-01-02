@@ -1,10 +1,8 @@
 package extproc
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -210,7 +208,7 @@ func TestTurnSelectionDisabledIsByteIdenticalAcrossProtocols(t *testing.T) {
 
 			bytesA := respA.GetRequestBody().GetResponse().GetBodyMutation().GetBody()
 			bytesB := respB.GetRequestBody().GetResponse().GetBodyMutation().GetBody()
-			require.True(t, bytes.Equal(bytesA, bytesB), "disabled turn selection mutated provider wire bytes for %s", format)
+			require.Equal(t, bytesA, bytesB, "disabled turn selection mutated provider wire bytes for %s", format)
 		})
 	}
 }
@@ -353,13 +351,14 @@ func TestTurnSelectionRealisticBudgetPreservesOptionCorrectionAcrossProtocols(t 
 					idxCorr := strings.Index(wire, variant.marker)
 					idxRecent := strings.Index(wire, "get back to engineering")
 					idxLive := strings.Index(wire, "Continue with the second option")
-					require.True(t, idxDef < idxCorr && idxCorr < idxRecent && idxRecent < idxLive,
-						"surviving turns out of chronological order: def=%d corr=%d recent=%d live=%d", idxDef, idxCorr, idxRecent, idxLive)
+					require.Less(t, idxDef, idxCorr, "option definition must precede correction: def=%d corr=%d", idxDef, idxCorr)
+					require.Less(t, idxCorr, idxRecent, "correction must precede recent turn: corr=%d recent=%d", idxCorr, idxRecent)
+					require.Less(t, idxRecent, idxLive, "recent turn must precede live turn: recent=%d live=%d", idxRecent, idxLive)
 
 					// Re-decode provider wire bytes cleanly with target format codec.
 					decoded, _, _, decodeErr := protocolcodec.NewBuiltinEngine().DecodeRequest(format, wireBytes)
 					require.NoError(t, decodeErr, "provider body failed protocol re-decode")
-					require.Equal(t, 7, len(decoded.Messages))
+					require.Len(t, decoded.Messages, 7)
 
 					// Verify diagnostics and #6354 request-demand reduction.
 					diag := contCtx.TurnSelectionDiagnostics
@@ -829,7 +828,8 @@ func TestTurnSelectionConservativeFallbacksAndFailureModes(t *testing.T) {
 		require.GreaterOrEqual(t, ctx.TurnSelectionDiagnostics.FixedOverheadTokens, llmprotocol.InputImageTokens)
 		require.Equal(t, 1, ctx.TurnSelectionDiagnostics.RemovedTurns)
 		// Multimodal turn must survive (pinned), database turn survives (relevant), lunch turn dropped.
-		raw, _ := json.Marshal(req.Messages)
+		raw, marshalErr := json.Marshal(req.Messages)
+		require.NoError(t, marshalErr)
 		require.Contains(t, string(raw), "diagram.png")
 		require.Contains(t, string(raw), "Database latency checklist")
 		require.NotContains(t, string(raw), "lunch chat")
@@ -1247,7 +1247,7 @@ func TestTurnSelectionMixedFailureCandidatePoolDeferral(t *testing.T) {
 		eligible, err = outRouter.decisionEligibleModelRefs(outDec, outCtx)
 		require.Nil(t, eligible)
 		var budgetErr *selection.RequestBudgetError
-		require.True(t, errors.As(err, &budgetErr))
+		require.ErrorAs(t, err, &budgetErr)
 		require.Equal(t, "max_output_tokens_exceeded", budgetErr.Code)
 		require.False(t, outCtx.isTurnSelectionDeferred("wide-small-out"))
 		require.False(t, outCtx.isTurnSelectionDeferred("narrow-small-out"))
