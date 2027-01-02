@@ -1,7 +1,7 @@
 ---
 title: "MOBIUS-1 (30B) INT4"
 sidebar_label: "MOBIUS-1 (30B) INT4"
-sidebar_position: 7
+sidebar_position: 8
 description: "MOBIUS-1 (30B) in INT4: 15.7 GB of weights for the language model, for a card of 32 GB."
 custom_edit_url: null
 ---

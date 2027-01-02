@@ -47,7 +47,11 @@ type requestSpend struct {
 	model    string
 	hold     *spendbudget.Hold
 	estimate float64
-	charged  float64
+	// refusedHold is the reservation of a refused call while another vendor is
+	// asked in its place. The request pays for one of the two calls, so hold
+	// is only what the other vendor's may cost beyond it.
+	refusedHold *spendbudget.Hold
+	charged     float64
 	// metered counts the Router model calls already charged.
 	metered  int
 	unpriced int
@@ -176,7 +180,7 @@ func (r *OpenAIRouter) reserveDispatchSpend(ctx *RequestContext, model string, r
 		}
 		spend.add(0, 1)
 	}
-	hold, refusal := spendbudget.Process().Reserve(spend.limits, estimate)
+	hold, refusal := spend.reserve(estimate)
 	if refusal != nil {
 		return spend.refused(refusal)
 	}
@@ -195,6 +199,13 @@ func (r *OpenAIRouter) dispatchSpendEstimate(model string, request *llmprotocol.
 	if !ok || normalizeReplayCurrency(pricing.Currency) != currency {
 		return 0, false
 	}
+	return estimateDispatchCost(llmprotocol.EstimateInput(request).Tokens, r.dispatchOutputReserve(model, request), pricing), true
+}
+
+// dispatchOutputReserve is the output a call to model may write: the
+// request's limit capped by the model's, else the model's, else the budgets'
+// reserve.
+func (r *OpenAIRouter) dispatchOutputReserve(model string, request *llmprotocol.Request) int64 {
 	output := defaultSpendOutputTokens(r.Config, model)
 	if request != nil && request.Sampling.MaxOutputTokens != nil && *request.Sampling.MaxOutputTokens > 0 {
 		output = min(*request.Sampling.MaxOutputTokens, math.MaxInt32)
@@ -202,7 +213,7 @@ func (r *OpenAIRouter) dispatchSpendEstimate(model string, request *llmprotocol.
 			output = min(output, limit)
 		}
 	}
-	return estimateDispatchCost(llmprotocol.EstimateInput(request).Tokens, output, pricing), true
+	return output
 }
 
 func defaultSpendOutputTokens(cfg *config.RouterConfig, model string) int64 {
@@ -410,7 +421,8 @@ func (s *requestSpend) recheck(refusal *budgetRefusal) *budgetRefusal {
 
 func (s *requestSpend) settle(actual float64, settlement string) {
 	s.hold.Settle(actual)
-	s.hold = nil
+	s.refusedHold.Release()
+	s.hold, s.refusedHold = nil, nil
 	s.add(actual, 0)
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	if s.report == nil {
@@ -418,6 +430,36 @@ func (s *requestSpend) settle(actual float64, settlement string) {
 	}
 	s.report.Settlement = settlement
 	s.updateReport(status)
+}
+
+// reserve takes estimate from the request's budgets, or what it may cost
+// beyond the refused call the request pays for unless this one answers.
+func (s *requestSpend) reserve(estimate float64) (*spendbudget.Hold, *spendbudget.Refusal) {
+	if s.refusedHold != nil {
+		return spendbudget.Process().ReserveBeyond(s.refusedHold, estimate)
+	}
+	return spendbudget.Process().Reserve(s.limits, estimate)
+}
+
+// setRefusedAside keeps the reservation of the request's refused call while
+// another vendor is asked in its place, until that vendor's call settles.
+func (s *requestSpend) setRefusedAside() {
+	if s != nil {
+		s.hold, s.refusedHold = nil, s.hold
+	}
+}
+
+// takeRefusedBack makes the refused call the request's own again, since the
+// call sent in its place failed and the client gets the refusal.
+func (s *requestSpend) takeRefusedBack() {
+	if s == nil || s.refusedHold == nil {
+		return
+	}
+	s.hold.Release()
+	s.hold, s.refusedHold = s.refusedHold, nil
+	s.estimate = s.hold.Estimate()
+	status, _ := spendbudget.Process().Tightest(s.limits)
+	s.setReport(status, s.estimate)
 }
 
 func (s *requestSpend) setReport(status spendbudget.Status, estimate float64) {
@@ -471,12 +513,12 @@ func (r *OpenAIRouter) refreshReplayBudget(ctx *RequestContext) {
 	r.writeRouterReplayUsageCost(ctx, usage)
 }
 
-// budgetRefusalResponse answers a call a budget refused: 429
-// budget_exceeded, or 403 budget_unpriced, which retrying cannot change.
-// Both name the budget and what it has left. A refusal that no retry before
-// the budget's window starts again can clear tells the client not to retry,
-// with Retry-After at that start; one only the calls in flight cause asks
-// for a retry in a few seconds.
+// budgetRefusalResponse answers a call a budget refused: 429 budget_exceeded
+// or session_budget_exceeded, or 403 budget_unpriced, which retrying cannot
+// change. Each names the budget and what it has left. A refusal that no retry
+// before the budget's window starts again can clear tells the client not to
+// retry, with Retry-After at that start; one only the calls in flight cause
+// asks for a retry in a few seconds.
 func (r *OpenAIRouter) budgetRefusalResponse(ctx *RequestContext, refusal *budgetRefusal) *ext_proc.ProcessingResponse {
 	status, category, path := http.StatusTooManyRequests, llmprotocol.ErrorRateLimited, headers.ResponsePathRateLimited
 	if refusal.code == budgetUnpricedCode {
@@ -490,7 +532,7 @@ func (r *OpenAIRouter) budgetRefusalResponse(ctx *RequestContext, refusal *budge
 		appendImmediateResponseHeader(response, headers.VSRBudgetRemaining, formatBudgetAmount(refusal.status.Remaining))
 		appendImmediateResponseHeader(response, headers.VSRBudgetScope, refusal.status.Scope)
 	}
-	if refusal.code == budgetExceededCode && !refusal.inFlight {
+	if refusal.code != budgetUnpricedCode && !refusal.inFlight {
 		switch ctx.SourceFormat {
 		case llmprotocol.OpenAIResponsesV1:
 			response = r.codexUsageLimit(ctx, response, refusal)
@@ -501,7 +543,11 @@ func (r *OpenAIRouter) budgetRefusalResponse(ctx *RequestContext, refusal *budge
 			appendImmediateResponseHeader(response, headers.AnthropicOverageDisabledReason, budgetExceededCode)
 		}
 	}
-	logging.ComponentWarnEvent("extproc", "spend_budget_refused", map[string]interface{}{
+	event := "spend_budget_refused"
+	if refusal.code == sessionBudgetExceededCode {
+		event = "session_token_budget_refused"
+	}
+	logging.ComponentWarnEvent("extproc", event, map[string]interface{}{
 		"request_id": ctx.RequestID, "code": refusal.code, "scope": refusal.status.Scope, "in_flight": refusal.inFlight,
 		"limit": refusal.status.Limit, "remaining": refusal.status.Remaining, "estimate": refusal.estimate,
 		"spent": refusal.status.Spent, "reserved": refusal.status.Reserved,

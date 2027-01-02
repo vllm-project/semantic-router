@@ -122,9 +122,11 @@ the limits of its device's memory class:
 On a GPU the runtime then calibrates the token budget once the model passed its
 readiness check, in a few seconds:
 
-- It times merged forwards of 4,096 tokens up to the class's budget and keeps
-  the largest budget whose cost per token is within 2% of the cheapest it timed
-  (the efficiency knee).
+- It times merged forwards from an eighth of the class's budget (at least 1,024
+  tokens) up to all of it and keeps the largest budget whose cost per token is
+  within 2% of the cheapest it timed (the efficiency knee). On a GPU that shares
+  the host's memory it always starts at 1,024 tokens, because that memory says
+  nothing about the GPU's speed.
 - It never keeps more than one forward does in about 0.3 s, nor than what fits
   the device's free memory with 15% to spare. On an MI325X that is 32,768
   tokens for d3-edge, about 19,000 for d3-mini (its 0.3 s cap) and 3,328 for

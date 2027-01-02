@@ -248,6 +248,81 @@ error names the collection, stored dimension, and expected dimension. Use a
 new collection for the new dimension, or migrate and re-embed the existing
 data. The check does not modify the collection.
 
+### Rebuild a vector store index with cosine
+
+The general vector store scores matches by cosine similarity. Collections
+created by earlier releases have an inner product (`IP`) index. The Router keeps
+searching them with inner product and logs a warning that names the collection.
+If your embeddings are not unit length, their scores do not match the configured
+similarity threshold and results can be ranked incorrectly.
+
+Rebuilding the index fixes this without re-embedding or re-inserting data.
+Searches of the collection fail from `release_collection` until
+`load_collection` finishes, so run it in a maintenance window:
+
+```python
+from pymilvus import MilvusClient
+
+client = MilvusClient(uri="http://localhost:19530")
+name = "vsr_vs_<vector-store-id>"
+
+client.release_collection(name)
+for index_name in client.list_indexes(name, field_name="embedding"):
+    client.drop_index(name, index_name)
+
+index_params = client.prepare_index_params()
+index_params.add_index(
+    field_name="embedding",
+    index_type="HNSW",
+    metric_type="COSINE",
+    params={"M": 16, "efConstruction": 200},
+)
+client.create_index(name, index_params)
+client.load_collection(name)
+```
+
+Router replicas pick up the new index on their next search, without a restart.
+
+### Upgrade or roll back with cosine vector stores
+
+Releases that create `IP` indexes search every collection with inner product, so
+they cannot search a `COSINE` collection. Milvus rejects the search with
+`metric type not match`. Both versions can search `IP` collections.
+
+To upgrade without failed searches:
+
+1. Upgrade every Router replica. Existing `IP` collections stay searchable
+   throughout.
+2. Until the last old replica is gone, do not create vector stores or rebuild
+   indexes with cosine.
+3. Rebuild existing indexes with cosine if you need to.
+
+To roll back:
+
+1. Stop creating vector stores, and keep the upgraded Router running.
+2. List the metric of each vector store collection. Replace `vsr_vs_` if you
+   configured another `collection_prefix`:
+
+   ```python
+   from pymilvus import MilvusClient
+
+   client = MilvusClient(uri="http://localhost:19530")
+   for name in client.list_collections():
+       if name.startswith("vsr_vs_"):
+           for index_name in client.list_indexes(name, field_name="embedding"):
+               index = client.describe_index(name, index_name)
+               print(name, index["metric_type"])
+   ```
+
+3. For each `COSINE` collection, run the rebuild script above with
+   `metric_type="IP"`. Its searches fail until the script finishes. The upgraded
+   Router then searches it with inner product.
+4. Roll back the Router replicas.
+
+If you have already rolled back, run steps 2 and 3 anyway. Searches of `COSINE`
+collections fail until then. With `IP` indexes, embeddings that are not unit
+length are scored incorrectly again.
+
 ### Connection timeout
 
 Check the Service and endpoints, DNS from the Router namespace, NetworkPolicy,
