@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { configFile, decisionModelFor, eligibleDecisionModels, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
-import { exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
+import { engineSteps, exampleRequest, kubernetesConfig, portForwardCommand, requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, fitReplicas, routerSelection } from "../../src/lib/selection.js";
@@ -157,11 +157,38 @@ test("a page opens on the link's keys, else the recipe's defaults on verified ha
 });
 
 test("Engine mode serves with the platform's flags, replicas and target", () => {
-  const dm = { id: "vllm-sr/d3-lite", serving: { amd: { args: ["--platform", "rocm"], replicasFlag: "-dp" }, cpu: { args: ["--platform", "cpu"] } } };
+  const dm = { id: "vllm-sr/d3-lite", title: "d3-lite", serving: { amd: { args: ["--platform", "rocm"], replicasFlag: "-dp" }, cpu: { args: ["--platform", "cpu"] } } };
   assert.equal(serveCommand(dm, "amd"), "vllm-sr serve vllm-sr/d3-lite -e --platform rocm --device-ids 0");
   assert.equal(serveCommand(dm, "amd", { replicas: 2 }), "vllm-sr serve vllm-sr/d3-lite -e --platform rocm -dp 2 --device-ids 0,1");
   assert.equal(serveCommand(dm, "cpu"), "vllm-sr serve vllm-sr/d3-lite -e --platform cpu");
-  assert.equal(serveCommand(dm, "amd", { target: "kubernetes", replicas: 2 }), "vllm-sr serve vllm-sr/d3-lite -e --platform rocm --target kubernetes --namespace vllm-sr -dp 2");
+  assert.equal(
+    serveCommand(dm, "amd", { target: "kubernetes", replicas: 2 }),
+    "vllm-sr serve vllm-sr/d3-lite -e --platform rocm --target kubernetes --config config.yaml --namespace vllm-sr -dp 2",
+  );
+  assert.equal(
+    serveCommand(dm, "amd", { target: "kubernetes", replicas: 1 }),
+    "vllm-sr serve vllm-sr/d3-lite -e --platform rocm --target kubernetes --config config.yaml --namespace vllm-sr",
+  );
+
+  // Docker keeps the config-free start; Kubernetes adds config creation and Service port-forwarding before readiness.
+  const dockerSteps = engineSteps(dm, "amd", { target: "docker", replicas: 1 });
+  assert.deepEqual(dockerSteps.map((s) => s.id), ["serve", "ready"]);
+  assert.doesNotMatch(dockerSteps[0].code, /--config/);
+
+  const k8sSteps = engineSteps(dm, "amd", { target: "kubernetes", replicas: 2 });
+  assert.deepEqual(k8sSteps.map((s) => s.id), ["config", "serve", "access", "ready"]);
+  const [configStep, serveStep, accessStep, readyStep] = k8sSteps;
+  assert.equal(configStep.code, kubernetesConfig(dm));
+  assert.match(configStep.code, /^cat <<'EOF' > config\.yaml\n/);
+  assert.match(configStep.code, /version: v0\.5/);
+  assert.match(configStep.code, /port: 8899/);
+  assert.match(configStep.code, /systemone:\n\s+models:\n\s+- vllm-sr\/d3-lite/);
+  assert.match(configStep.code, /router:\n\s+enabled: false/);
+  assert.doesNotMatch(configStep.code, /\bsetup:/);
+  assert.equal(serveStep.code, "vllm-sr serve vllm-sr/d3-lite -e --platform rocm --target kubernetes --config config.yaml --namespace vllm-sr -dp 2");
+  assert.equal(accessStep.code, portForwardCommand());
+  assert.equal(accessStep.code, "kubectl port-forward -n vllm-sr svc/semantic-router 8899:8899");
+  assert.equal(readyStep.code, "curl -s http://localhost:8899/v1/systemone/models");
 });
 
 test("the request examples carry the same body", () => {
@@ -196,6 +223,11 @@ test("a format changes the model id, its memory, its state and every command", (
   const fp8 = withFormat(formatted, "fp8");
   assert.deepEqual([fp8.id, fp8.memoryGib, fp8.revision], ["vllm-sr/mobius-1-flash-FP8", 16, "bbb"]);
   assert.equal(serveCommand(fp8, "amd"), "vllm-sr serve vllm-sr/mobius-1-flash-FP8 -e --platform rocm --device-ids 0");
+  assert.equal(
+    serveCommand(fp8, "amd", { target: "kubernetes" }),
+    "vllm-sr serve vllm-sr/mobius-1-flash-FP8 -e --platform rocm --target kubernetes --config config.yaml --namespace vllm-sr",
+  );
+  assert.match(kubernetesConfig(fp8), /- vllm-sr\/mobius-1-flash-FP8/);
   assert.match(requestExamples(fp8).curl, /"model": "vllm-sr\/mobius-1-flash-FP8"/);
   // No record of a run there lists FP8; the other formats have one.
   assert.equal(hardwareState(fp8, hw.mi325x, hw).state, "unverified");
