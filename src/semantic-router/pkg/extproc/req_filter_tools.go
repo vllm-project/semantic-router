@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"fmt"
+	"slices"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
@@ -20,12 +21,17 @@ func (r *OpenAIRouter) applyToolsPlugin(request *llmprotocol.Request, response *
 		return
 	}
 	plugin := resolveDecisionToolsConfig(r.Config, ctx)
-	if plugin != nil && plugin.Enabled && !r.applyTrustedFactsGate(request, ctx, plugin, trustedFactsRequestStage) {
-		if failure := r.applyToolsPolicyAndSelection(request, plugin, ctx); failure != nil {
-			response.Response = r.routingFailureResponse(ctx, *failure).Response
-			return
+	var before []llmprotocol.Tool
+	if plugin != nil && plugin.Enabled {
+		before = slices.Clone(request.Tools)
+		if !r.applyTrustedFactsGate(request, ctx, plugin, trustedFactsRequestStage) {
+			if failure := r.applyToolsPolicyAndSelection(request, plugin, ctx); failure != nil {
+				response.Response = r.routingFailureResponse(ctx, *failure).Response
+				return
+			}
 		}
 	}
+	keepCalledTools(request, before)
 	clearSemanticToolChoiceWhenNoTools(request)
 	if err := commitToolSelection(request, ctx); err != nil {
 		logging.Errorf("Error applying the tools plugin: %v", err)
@@ -42,11 +48,13 @@ func (r *OpenAIRouter) applyLooperToolsPlugin(request *llmprotocol.Request, ctx 
 	if plugin == nil || !plugin.Enabled {
 		return nil
 	}
+	before := slices.Clone(request.Tools)
 	if plugin.TrustedFactsEnabled() && plugin.Select != nil && plugin.Select.Mode == config.ToolsSelectModeAdd {
 		applyToolsPolicy(request, plugin.Policy)
 	} else if failure := r.applyToolsPolicyAndSelection(request, plugin, ctx); failure != nil {
 		return r.routingFailureResponse(ctx, *failure)
 	}
+	keepCalledTools(request, before)
 	clearSemanticToolChoiceWhenNoTools(request)
 	return nil
 }
