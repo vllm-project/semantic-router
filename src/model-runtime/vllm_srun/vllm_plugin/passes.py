@@ -1,4 +1,4 @@
-"""A stack of vLLM decoder layers with looped blocks, without importing vLLM."""
+"""A stack of vLLM decoder layers with looped blocks, and its readout, without importing vLLM."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import torch
+from safetensors.torch import load_file
 from torch import nn
 
 from ..engines.native.models.recurrence import damped
@@ -62,3 +63,14 @@ def share_weights(layer: nn.Module, source: nn.Module) -> None:
             setattr(layer.get_submodule(parent), leaf, held)
         else:
             layer.get_submodule(name)._parameters.update(held._parameters)
+
+
+def fill_readout(readout: torch.Tensor, path: str) -> None:
+    """Copy the package's readout in. ``copy_`` alone would repeat a single row or column over all of it."""
+    stored = load_file(path)["readout"]
+    if stored.shape != readout.shape:
+        raise ValueError(
+            f"the readout is {tuple(stored.shape)}, not {tuple(readout.shape)}"
+        )
+    with torch.no_grad():
+        readout.copy_(stored)
