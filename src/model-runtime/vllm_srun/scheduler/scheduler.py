@@ -66,7 +66,12 @@ from typing import Any, TypeVar, cast
 from ..errors import RuntimeServiceError
 from ..execution.local import LocalExecutor
 from ..plugins.base import DEADLINE, Batch, Job, LoadedModel, Results
-from ..plugins.execution import BatchExecutor, BatchInput, BatchPolicy
+from ..plugins.execution import (
+    BatchExecutor,
+    BatchInput,
+    BatchPolicy,
+    BatchRejectedError,
+)
 from ..timing import RunTiming
 from . import yielding
 from .batching import Batcher, _turn, reference
@@ -224,13 +229,15 @@ class Scheduler:
         self.on_failure = on_failure or (lambda error: None)
         self._queue: deque[_Pending] = deque()
         # Admitted jobs not yet answered, queued or planned, and their tokens.
-        self._futures: set[Future[Results[Any]]] = set()
+        self._futures: dict[Future[Results[Any]], _Pending] = {}
         self._pending_jobs = 0
         self._pending_tokens = 0
         self._lock = threading.Condition()
         self._stopped = False
         self._groups = 0
         self._failure: BaseException | None = None
+        self._fatal: Exception | None = None
+        self._finished = False
         self._ready: list[_Planned] = []
         self._sequence = itertools.count()
         self._token_cost: dict[str, float] = {}
@@ -281,9 +288,22 @@ class Scheduler:
             self._thread.join(timeout=timeout)
         return not self._thread.is_alive()
 
+    def notify_fatal(self, error: Exception) -> None:
+        """Close admission from an executor monitor, even when the worker is idle.
+
+        The monitor also unblocks its executor. Only the scheduler worker reports
+        the failure and settles jobs, including any it has taken out of the queue.
+        """
+        with self._lock:
+            if self._finished or self._fatal is not None:
+                return
+            self._fatal = error
+            self._stopped = True
+            self._lock.notify_all()
+
     @property
     def failure(self) -> BaseException | None:
-        return self._failure
+        return self._fatal if self._fatal is not None else self._failure
 
     @property
     def forward(self) -> Forward | None:
@@ -291,9 +311,13 @@ class Scheduler:
         return self._forward
 
     def depth(self) -> int:
-        """Queued jobs plus planned batches still waiting for the device."""
+        """Admitted jobs still waiting for their first forward."""
         with self._lock:
-            return len(self._queue) + len(self._ready)
+            # Planning can split one job or pack several into the same batch.
+            return sum(
+                not entry.started and not future.done()
+                for future, entry in self._futures.items()
+            )
 
     # -- submission ----------------------------------------------------------
 
@@ -329,7 +353,7 @@ class Scheduler:
             if self._stopped:
                 reason = (
                     "the model worker failed"
-                    if self._failure is not None
+                    if self.failure is not None
                     else "the runtime is shutting down"
                 )
                 raise RuntimeServiceError("not_ready", reason)
@@ -368,9 +392,11 @@ class Scheduler:
             if self._stopped or self._owned or self._queue or self._ready:
                 return None
             self._owned = True
+        admitting = False
         try:
             futures, pending = self._jobs(item_lists, deadlines, timing)
             with self._lock:
+                admitting = True
                 self._admit(pending)
             self._plan(pending)
             while self._ready:
@@ -381,6 +407,12 @@ class Scheduler:
                 with self._lock:
                     if self._queue:
                         break
+        except BaseException as exc:
+            # Errors building jobs belong to the caller. Once admission starts,
+            # this thread owns the same queues and futures as the worker loop.
+            if admitting:
+                self._fail_worker(exc)
+            raise
         finally:
             self._release()
         return futures
@@ -429,7 +461,7 @@ class Scheduler:
     def _admit(self, pending: list[_Pending]) -> None:
         """Count jobs as pending until they are answered (the caller holds the lock)."""
         for entry in pending:
-            self._futures.add(entry.future)
+            self._futures[entry.future] = entry
             self._pending_jobs += 1
             self._pending_tokens += entry.tokens
             entry.future.add_done_callback(partial(self._settle, entry))
@@ -437,7 +469,7 @@ class Scheduler:
     def _settle(self, entry: _Pending, future: Future[Results[Any]]) -> None:
         """Release an answered job's admission; a cancelled one also leaves the queue."""
         with self._lock:
-            self._futures.discard(future)
+            self._futures.pop(future, None)
             self._pending_jobs -= 1
             self._pending_tokens -= entry.tokens
             if future.cancelled():
@@ -458,6 +490,8 @@ class Scheduler:
                 if taken is None:
                     self._abandon()
                     return
+                if self._fatal is not None:
+                    raise self._fatal
                 # Jobs a pause planned but did not run are planned again with new arrivals.
                 replan, self._replan = self._replan, False
                 self._plan(self._unstarted() + taken if taken or replan else taken)
@@ -472,6 +506,11 @@ class Scheduler:
     def _fail_worker(self, error: BaseException) -> None:
         """Close admission and settle all jobs, including work between queue and ready."""
         with self._lock:
+            if self._finished:
+                return
+            self._finished = True
+            if self._fatal is not None:
+                error = self._fatal
             self._failure = error
             self._stopped = True
             futures = tuple(self._futures)
@@ -607,6 +646,8 @@ class Scheduler:
                     else self.batcher.plan(jobs, budget)
                 )
             except Exception as exc:
+                if self._fatal is not None:
+                    return
                 for pending in group:
                     _fail(pending.future, exc)
                 continue
@@ -801,6 +842,8 @@ class Scheduler:
                 members, nested, self._yielding if paused is not None else None
             )
             expected_count = len(items)
+            if self._fatal is not None:
+                return
             self._forward = Forward(started, expected_count, tokens, len(members))
             if not nested:
                 self._paused = paused
@@ -836,11 +879,20 @@ class Scheduler:
         except Exception as exc:
             ended = time.monotonic()
             _timed(members, sequence, _own(started, ended, paused), ended)
+            if self._fatal is not None:
+                return
             if self.device_fault(exc):
                 self._failure = exc
-            error = _out_of_memory(exc, len(members), nested) or exc
-            if nested and error is not exc:
-                self._nested_oom = True
+            if isinstance(exc, BatchRejectedError):
+                alone = len(members) == 1 and not nested
+                code = (
+                    "request_too_large" if alone and exc.exceeds_limit else "overloaded"
+                )
+                error: Exception = RuntimeServiceError(code, str(exc))
+            else:
+                error = _out_of_memory(exc, len(members), nested) or exc
+                if nested and error is not exc:
+                    self._nested_oom = True
             for pending in members:
                 _fail(pending.future, error)
             return
@@ -860,6 +912,9 @@ class Scheduler:
             self._token_cost[lane] = (
                 sample if known is None else known + COST_SMOOTHING * (sample - known)
             )
+        # Decide once for the complete batch, before any completion callback runs.
+        if self._fatal is not None:
+            return
         owners = {id(pending.job): pending for pending in members}
         cursor = 0
         for job, indices in batch.parts:
@@ -885,6 +940,9 @@ class Scheduler:
         with self._lock:
             while self._owned:
                 self._lock.wait()
+            if self._fatal is not None:
+                raise self._fatal
+            self._finished = True
             queued = list(self._queue)
             self._queue.clear()
         planned = [pending for entry in self._ready for pending in entry.owners]

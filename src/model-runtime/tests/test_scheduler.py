@@ -279,6 +279,52 @@ def test_a_reference_runs_each_job_in_its_released_forwards():
     assert all(batch.exact for batch in batches)
 
 
+@pytest.mark.parametrize("golden", [True, False], ids=["reference", "shared"])
+@pytest.mark.parametrize(
+    "split",
+    [[[0, 0]], [[0], [0]], [[0]], [[], [0, 1]], [[0, 2]], [[0, -1]], [[0, True]]],
+)
+def test_bad_family_split_fails_before_dispatch_and_keeps_serving(golden, split):
+    model = FakeModel()
+    model.exact_batches = lambda items: split
+    model.shared_context = lambda items, budget: 1
+    model.context_split = lambda items, budget: [(indices, 8) for indices in split]
+    model.run_shared = lambda items, prefix: model.run(items)
+    shared = SharedContext(SharePolicy(min_shared_tokens=0))
+    scheduler = Scheduler(model, batcher(model, shared=shared))
+    rows = [item("a", 4), item("b", 6)]
+    scheduler.start()
+    try:
+        bad = scheduler.submit(rows, deadline=None, reference=golden)
+        with pytest.raises(ValueError, match="custom split"):
+            bad.result(timeout=5)
+        assert model.calls == [] and scheduler.failure is None
+
+        split = [[1, 0]]
+        good = scheduler.submit(rows, deadline=None, reference=golden)
+        assert good.result(timeout=5) == [[0.0, 4.0], [0.0, 6.0]]
+        assert model.calls == [["b", "a"]]
+    finally:
+        assert scheduler.stop()
+
+
+def test_context_split_owns_indices_and_counts_nonnegative_tokens():
+    model = FakeModel()
+    model.shared_context = lambda items, budget: 1
+    indices = [0]
+    model.context_split = lambda items, budget: [(indices, 0), ([1], 9)]
+    shared = SharedContext(SharePolicy(min_shared_tokens=0))
+    planner = batcher(model, shared=shared)
+    request = job([item("a", 4), item("b", 6)])
+    batches = planner.plan([request], None)
+    indices.clear()
+    assert [batch.tokens for batch in batches] == [0, 9]
+    assert [batch.parts[0][1] for batch in batches] == [[0], [1]]
+    model.context_split = lambda items, budget: [([0, 1], -1)]
+    with pytest.raises(ValueError, match="invalid token count"):
+        planner.plan([request], None)
+
+
 def test_merged_forwards_cover_every_item_once_within_the_budget():
     jobs = [job([item(f"{j}{i}", 8 * (i + j + 1)) for i in range(5)]) for j in range(4)]
     planner = batcher(FakeModel(), EngineArgs(max_num_batched_tokens=256))
@@ -803,6 +849,61 @@ def test_an_idle_scheduler_runs_the_group_on_the_calling_thread():
         assert expired[0].result() is DEADLINE
     finally:
         scheduler.stop()
+
+
+@pytest.mark.parametrize("boundary", ["budget", "queue", "forward"])
+def test_inline_scheduler_failure_settles_admitted_and_waiting_jobs(boundary):
+    model = WorkerModel()
+    error = RuntimeError(f"injected {boundary} failure")
+    reported, queued = [], []
+
+    def fail():
+        # The caller owns the model, so the worker cannot take this job yet.
+        # Fail only once. A second fault on the worker thread would settle
+        # the leaked inline futures and hide the original admission leak.
+        if queued:
+            return None
+        queued.append(scheduler.submit([item("waiting", 8)], deadline=None))
+        raise error
+
+    if boundary == "budget":
+        model.forward_token_budget = fail
+    scheduler = Scheduler(
+        model,
+        batcher(model),
+        observe=lambda event, values: fail() if event == boundary else None,
+        on_failure=reported.append,
+    )
+    scheduler.start()
+    try:
+        with pytest.raises(RuntimeError) as caught:
+            scheduler.run_now([[item("a", 8)], [item("b", 8)]], deadlines=[None, None])
+        assert caught.value is error
+        assert queued[0].exception(timeout=5) is error
+        scheduler._thread.join(timeout=5)
+        assert not scheduler._thread.is_alive()
+        assert scheduler.failure is error and reported == [error]
+        assert scheduler.depth() == 0
+        assert scheduler._pending_jobs == scheduler._pending_tokens == 0
+        assert not scheduler._futures
+        with pytest.raises(RuntimeServiceError, match="worker failed"):
+            scheduler.submit([item("later", 8)], deadline=None)
+    finally:
+        assert scheduler.stop()
+
+
+def test_bad_inline_input_releases_ownership_without_failing_the_worker():
+    model = WorkerModel()
+    scheduler = Scheduler(model, batcher(model))
+    scheduler.start()
+    try:
+        with pytest.raises(ValueError):
+            scheduler.run_now([[item("bad", 8)]], deadlines=[])
+        assert scheduler.failure is None
+        futures = scheduler.run_now([[item("later", 8)]], deadlines=[None])
+        assert futures is not None and futures[0].result(timeout=5) == [[0.0, 8.0]]
+    finally:
+        assert scheduler.stop()
 
 
 def test_run_now_declines_device_thread_models_and_a_busy_scheduler():
@@ -1753,3 +1854,50 @@ def test_a_caller_records_its_group_timing_and_a_failed_forward_counts():
         assert timing.done > 0
     finally:
         failing.stop()
+
+
+def test_depth_counts_waiting_jobs_in_a_shared_batch():
+    gate = threading.Event()
+    names = [str(i) for i in range(8)]
+    model = GatedModel(gates=dict.fromkeys(names, gate))
+    args = EngineArgs(max_num_seqs=4, max_num_batched_tokens=512)
+    scheduler = Scheduler(model, batcher(model, args))
+    futures = scheduler.submit_group(
+        [[item(name, 8)] for name in names], deadlines=[None] * len(names)
+    )
+    assert scheduler.depth() == 8
+    scheduler.start()
+    try:
+        assert model.entered.wait(5)
+        assert len(model.calls[0]) == 4
+        assert scheduler.depth() == 4
+        waiting = next(i for i, name in enumerate(names) if name not in model.calls[0])
+        assert futures[waiting].cancel()
+        assert scheduler.depth() == 3
+        gate.set()
+        for future in futures:
+            if not future.cancelled():
+                future.result(timeout=5)
+        assert scheduler.depth() == 0
+    finally:
+        gate.set()
+        scheduler.stop()
+
+
+def test_depth_excludes_remaining_batches_of_a_started_job():
+    gate = threading.Event()
+    model = GatedModel(gates={"a": gate, "b": gate, "c": gate})
+    scheduler = Scheduler(model, batcher(model, ALONE))
+    future = scheduler.submit([item(name, 8) for name in "abc"], deadline=None)
+    scheduler.start()
+    try:
+        assert model.entered.wait(5)
+        assert len(model.calls[0]) == 1
+        assert scheduler.depth() == 0
+        gate.set()
+        future.result(timeout=5)
+        assert len(model.calls) == 3
+        assert scheduler.depth() == 0
+    finally:
+        gate.set()
+        scheduler.stop()

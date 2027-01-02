@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/configsnapshot"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/k8s/configwriter"
@@ -455,8 +453,8 @@ func (s *ClassificationAPIServer) handleConfigGet(w http.ResponseWriter, r *http
 	w.Header().Set("ETag", configDocumentETag(data))
 	s.setActiveConfigHeaders(w)
 
-	var cfgMap interface{}
-	if err := yaml.Unmarshal(data, &cfgMap); err != nil {
+	cfgMap, err := decodeYAMLDocument(data)
+	if err != nil {
 		s.writeErrorResponse(w, http.StatusInternalServerError, "PARSE_ERROR", fmt.Sprintf("Failed to parse config: %v", err))
 		return
 	}

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from vllm_srun.accel import gpu
+from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.accel.kernels import Kernel, causal_conv1d_ref
 from vllm_srun.config import EngineArgs
 from vllm_srun.engines.native import engine
@@ -292,6 +293,47 @@ def test_the_branched_convolution_matches_the_gapped_layout():
         assert len(source) == len(blocks) * (window - 1) + sum(blocks)
         assert len(real) == sum(blocks)
         assert int(source.max()) < total and int(real.max()) < len(source)
+
+
+def test_a_long_state_run_convolves_in_chunks_with_the_whole_run_result(monkeypatch):
+    """A state run that splits in two chunks keeps the whole run's values, leads included."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    torch.manual_seed(4)
+    states, blocks, owners = [7], [3], [0]
+    total = sum(states) + sum(blocks)
+    channels, window = 5, 4
+    x = torch.randn(1, total, channels)
+    weight, bias = torch.randn(channels, window), torch.randn(channels)
+
+    def conv(value):
+        return causal_conv1d_ref(value, weight, bias)
+
+    for layout in LAYOUTS:
+        branches = Branches(states, blocks, owners, layout, torch.device("cpu"))
+        gapped = branches.gapped(x, window)
+        want = branches.ungapped(conv(gapped.transpose(1, 2)).transpose(1, 2), window)
+        got = branches.convolved(x, window, conv)
+        assert got.shape == want.shape == (1, total, channels)
+        assert torch.allclose(got, want, atol=1e-6)
+
+
+def test_a_run_longer_than_two_chunks_convolves_whole(monkeypatch):
+    """Runs past two chunks keep the whole-run call (the vendor tiling is fast there)."""
+    from vllm_srun.engines.native.models import branch as branch_module
+
+    monkeypatch.setattr(branch_module, "CONV_CHUNK_ROWS", 4)
+    calls = []
+
+    def counting_conv(value):
+        calls.append(value.shape[-1])
+        return value
+
+    run = torch.randn(1, 11, 3)
+    out = branch_module._convolve_run(counting_conv, run, 4)
+    assert out.shape == run.shape
+    assert calls == [11]
 
 
 def test_a_state_shorter_than_the_window_keeps_its_zero_leads():
@@ -1343,6 +1385,33 @@ def test_default_engine_arguments_calibrate_the_token_budget(
         assert all("error" not in body["answers"][key] for key in QUESTIONS)
     finally:
         runtime.stop()
+
+
+@pytest.mark.parametrize("integrated, smallest", [(True, 1024), (False, 2048)])
+def test_the_runtime_calibrates_an_integrated_gpu_from_the_smallest_budget(
+    packages, integrated, smallest, monkeypatch
+):
+    """The CPU, which never calibrates, poses here as a GPU of the 64 to 160 GB class."""
+    devices, calibrate = CPUAccelerator.devices, calibration.calibrate_bound
+    monkeypatch.setattr(
+        CPUAccelerator,
+        "devices",
+        lambda self: [
+            replace(device, integrated=integrated) for device in devices(self)
+        ],
+    )
+    entry = calibration.DeviceClass("large", 0, 16_384, 128)
+    monkeypatch.setattr(calibration, "device_class", lambda device: entry)
+    results = []
+
+    def record(*args, **kwargs):
+        results.append(calibrate(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(calibration, "calibrate_bound", record)
+    start_runtime(packages[LAYOUTS[0]]).stop()
+    (chosen,) = results
+    assert chosen.forwards[0].tokens == smallest
 
 
 def _branch_inputs(model, questions):

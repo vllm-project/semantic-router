@@ -173,12 +173,32 @@ func (l *Ledger) Reserve(limits []Limit, estimate float64) (*Hold, *Refusal) {
 	if refusal := l.admit(limits, estimate); refusal != nil {
 		return nil, refusal
 	}
+	return l.hold(limits, estimate), nil
+}
+
+// ReserveBeyond is Reserve for a call of estimate made in place of held's, of
+// which only one is paid for: it takes what the call may cost beyond held. A
+// call that held covers takes nothing, and needs nothing left of a budget.
+func (l *Ledger) ReserveBeyond(held *Hold, estimate float64) (*Hold, *Refusal) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	more := Round(max(estimate-held.estimate, 0))
+	if more > 0 {
+		if refusal := l.admit(held.limits, more); refusal != nil {
+			refusal.Estimate = estimate
+			return nil, refusal
+		}
+	}
+	return l.hold(held.limits, more), nil
+}
+
+func (l *Ledger) hold(limits []Limit, estimate float64) *Hold {
 	for _, limit := range limits {
 		acct := l.account(limit)
 		acct.reserved += estimate
 		acct.holds++
 	}
-	return &Hold{ledger: l, limits: limits, estimate: estimate}, nil
+	return &Hold{ledger: l, limits: limits, estimate: estimate}
 }
 
 // Check refuses when a budget in limits has nothing left, reserving nothing.

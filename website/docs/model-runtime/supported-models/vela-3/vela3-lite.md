@@ -57,11 +57,10 @@ This model has no calibrated thresholds: a built-in question without a
 Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
+- CPU (`cpu`)
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
+- NVIDIA Hopper (sm_90) (`cuda:sm_90`)
 - AMD GPU (ROCm) (`rocm`)
-
-On a CPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -133,4 +132,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/vela3-lite) on Hugging Face
 - [vela3-d3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/vela3-d3-parity.md) record
+- [cuda-vela3-d3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-vela3-d3-parity.md) record
 - [Vela 3.0](model-runtime/supported-models/vela-3/overview.md): the family's sizes and how they differ

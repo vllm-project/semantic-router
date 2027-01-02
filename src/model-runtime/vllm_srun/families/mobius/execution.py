@@ -1,13 +1,15 @@
-"""Opt-in in-process step execution for MOBIUS comparisons."""
+"""Opt-in in-process step execution for a loaded MOBIUS model."""
 
 from __future__ import annotations
 
 from collections.abc import Generator
 from functools import partial
+from typing import Any
 
 from ...execution.local import LocalExecutor
-from ...execution.planned import PlannedExecutor
+from ...execution.planned import LocalSteps, PlannedExecutor
 from ...execution.steps import Step, StepResult, execute_steps
+from ...plugins.base import LoadedModel
 from ...plugins.execution import BatchInput
 from .family import MobiusItem, MobiusModel
 from .planning import Branches, Segments
@@ -41,11 +43,10 @@ def run_planned(model: MobiusModel, items: list[MobiusItem]) -> list[Read]:
     )
 
 
-def planned_executor(
-    local: LocalExecutor[MobiusItem, Read],
-) -> PlannedExecutor[MobiusItem, Read, Forward, None]:
-    """Inject into a test scheduler without taking ownership of the loaded model."""
-    model = local.model
+def local_steps(
+    model: LoadedModel[Any, Any],
+) -> LocalSteps[MobiusItem, Read, Forward, None]:
+    """Bind planning and readout to this load without taking ownership."""
     if not isinstance(model, MobiusModel):
         raise TypeError("MOBIUS steps require a MOBIUS model")
 
@@ -55,4 +56,12 @@ def planned_executor(
         # MOBIUS run_shared and run_approximate both delegate to run.
         return _plan(model, batch.items)
 
-    return PlannedExecutor(local, plan, partial(_run_step, model.runner))
+    return LocalSteps(model, plan, partial(_run_step, model.runner))
+
+
+def planned_executor(
+    local: LocalExecutor[MobiusItem, Read],
+) -> PlannedExecutor[MobiusItem, Read, Forward, None]:
+    """Borrow a local executor for direct comparisons."""
+    steps = local_steps(local.model)
+    return PlannedExecutor(local, steps.plan, steps.run_step)
