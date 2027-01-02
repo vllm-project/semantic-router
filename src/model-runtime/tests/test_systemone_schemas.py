@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 
 import pytest
+from vllm_srun import assets as assetlib
 from vllm_srun.api import schemas
-from vllm_srun.errors import QuestionError
+from vllm_srun.errors import QuestionError, RequestError
 from vllm_srun.families.vela2.request import read_state
 from vllm_srun.families.vela3_d3 import spans
 from vllm_srun.systemone import (
@@ -17,6 +18,8 @@ from vllm_srun.systemone import (
     normalize_presets,
     read_roles,
 )
+
+from .conftest import start_runtime
 
 FIVE, FOUR = schemas.SCHEMA_50, schemas.SCHEMA_40
 NOUL = {"q": {"type": "noul", "instructions": "Supported?"}}
@@ -34,6 +37,14 @@ NO_VALID_QUESTION = json.loads(
     (
         Path(__file__).resolve().parents[3]
         / "config/schemas/systemone/no-valid-question.json"
+    ).read_text(encoding="utf-8")
+)["cases"]
+# The requests with media in front of the state the Router's Go tests share
+# (config/schemas/systemone/placed-media.json).
+PLACED_MEDIA = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "config/schemas/systemone/placed-media.json"
     ).read_text(encoding="utf-8")
 )["cases"]
 
@@ -115,6 +126,115 @@ def test_media_leading_a_five_state_is_read_in_front_of_it() -> None:
         "assets": {"img": body["assets"]["img"]},
     }
     assert read(FIVE, schemas.PATH_SYSTEMONE, inline).body["assets"] == inline["assets"]
+
+
+@pytest.mark.parametrize("case", PLACED_MEDIA, ids=lambda case: case["name"])
+def test_a_placed_image_used_again_stays_where_its_placeholder_is(case) -> None:
+    assert read(FIVE, schemas.PATH_SYSTEMONE, case["request"]).body == case["internal"]
+
+
+@pytest.mark.parametrize(
+    "names,limit,message",
+    [
+        (["<a>", "k" * 65534], 1024, "are 1 to 1,024 bytes and not blank"),
+        ([" "], 1024, "are 1 to 1,024 bytes and not blank"),
+        (
+            [f"{index:04d}" + "r" * 1016 for index in range(65)],
+            65536,
+            "take 66,300 bytes together, over 65,536",
+        ),
+    ],
+    ids=["long", "blank", "long together"],
+)
+def test_placed_media_keep_to_the_rules_for_references(names, limit, message) -> None:
+    image = {"type": "image", "format": "png", "data_base64": "AAAA"}
+    request = {
+        "state": [*names, f"Look at {names[0]}."],
+        "questions": NOUL,
+        "assets": dict.fromkeys(names, image),
+    }
+    batch = {"model": "d3", "requests": {"a": request}}
+    for path, body, at in (
+        (schemas.PATH_SYSTEMONE, request, ""),
+        (schemas.PATH_BATCH, batch, "requests.a."),
+    ):
+        with pytest.raises(RequestError) as caught:
+            read(FIVE, path, body)
+        assert str(caught.value) == f"{at}assets: asset references {message}"
+        assert (caught.value.reason, caught.value.limit) == ("asset_reference", limit)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        lambda name: (f"Look at {name}.", {"type": "noul", "instructions": "Red?"}),
+        lambda name: ("A page.", {"type": "noul", "instructions": f"Is {name} red?"}),
+        lambda name: (
+            "A page.",
+            {
+                "type": "choice",
+                "instructions": "Which?",
+                "criteria": {"x": name, "y": "b"},
+            },
+        ),
+    ],
+    ids=["state", "instructions", "criteria"],
+)
+@pytest.mark.parametrize("package", ["d3_package", "d3_turbo_package"])
+def test_a_placed_image_used_again_answers_as_an_asset_of_its_own(
+    request, png_url, package: str, where
+) -> None:
+    from starlette.testclient import TestClient
+    from vllm_srun.api.app import create_app
+
+    image = {"type": "image", "data_base64": png_url(64, 48, 3).split(",", 1)[1]}
+
+    def ask(client, name: str, assets: dict):
+        text, question = where(name)
+        response = client.post(
+            "/v1/systemone",
+            json={
+                "state": ["<p>", text],
+                "questions": {"q": question},
+                "assets": assets,
+            },
+        )
+        return response.status_code, response.json()
+
+    runtime = start_runtime(request.getfixturevalue(package))
+    try:
+        with TestClient(create_app(runtime, systemone_schema=FIVE)) as client:
+            again = ask(client, "<p>", {"<p>": image})
+            own = ask(client, "<q>", {"<p>": image, "<q>": image})
+    finally:
+        runtime.stop()
+    assert again == own
+
+
+def test_an_image_is_not_read_inside_a_videos_placeholder(png_url) -> None:
+    image = png_url(64, 48, 3).split(",", 1)[1]
+    body = read(
+        FIVE,
+        schemas.PATH_SYSTEMONE,
+        {
+            "state": ["<photo>", "<photo>-clip", "Read <photo> and then <photo>-clip."],
+            "questions": NOUL,
+            "assets": {
+                "<photo>": {"type": "image", "data_base64": image},
+                "<photo>-clip": {
+                    "type": "video",
+                    "format": "mp4",
+                    "data_base64": "AAAA",
+                },
+            },
+        },
+    ).body
+    body = assetlib.prepare(body, 1 << 20)
+    resolved = assetlib.resolve(body["state"], body["questions"], body["assets"])
+    before, photo, after = resolved.state.parts
+    assert (before, after) == ("Read ", " and then <photo>-clip.")
+    assert photo.asset.text == image
+    assert resolved.uses == [photo]
 
 
 @pytest.mark.parametrize(

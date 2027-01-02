@@ -45,7 +45,12 @@ def clear_runtime_image_env(monkeypatch):
     ],
 )
 def test_official_image_tag_follows_stable_cli_version(cli_version, image_tag):
-    assert image_tag_for_cli_version(cli_version) == image_tag
+    released = {"v0.4"}.__contains__
+    assert image_tag_for_cli_version(cli_version, released=released) == image_tag
+
+
+def test_a_source_install_of_main_runs_the_main_channel_images():
+    assert image_tag_for_cli_version("0.6.0") == "latest"
 
 
 def test_a_release_build_runs_its_release_images():

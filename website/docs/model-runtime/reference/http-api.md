@@ -190,12 +190,31 @@ Span offsets count Unicode code points, end exclusive.
 model declares them. With `return_meta`, `meta.representation` identifies the
 vector space, so you can keep vectors of different settings apart.
 
+Images are base64 PNG, JPEG or WebP data URLs; animated images are refused. A
+URL without `;base64` fails the request with 400; undecodable content gets
+`invalid_input` in its own `data` entry.
+
 ## Rerank
+
+Start a worker with the reranker under the name used by the request:
+
+```bash
+vllm-srun serve vllm-sr/Vela-1.0-Encoder-307M-Reranker \
+  --device cpu --served-model-name vela-reranker
+```
+
+Send the following request to the worker's `http://127.0.0.1:8100`.
 
 ```json title="POST /v1/rerank"
 {"model": "vela-reranker", "query": "How do I reset my password?",
  "documents": ["Open Settings, then Security.", "Our offices are closed on Sunday."], "top_n": 1}
 ```
+
+A query-document pair longer than `options.max_tokens` (default: the model's
+`max_input_tokens`; see [Long inputs](#long-inputs)) is not scored, and the
+request still succeeds: the pair comes back after the ranked results as
+`{"index": <i>, "error": "max_length_exceeded"}`, so `results` can hold more
+than `top_n` entries. `options.overflow` accepts only `reject`, the default.
 
 ## Bundle
 
@@ -417,7 +436,7 @@ state once: its images, videos and text form one state block, and every
 question branches from it. Asking more questions about one state then costs
 only their own tokens, and `usage.input_tokens` counts the state once and each
 question's block. Its answers are those of each question asked alone, up to
-rounding. `vllm-sr/d3-turbo` is such a package.
+rounding. `vllm-sr/d3-turbo`, `d3-ultra` and `d3.1-nano` qualify.
 
 Two more `decision_config.json` fields change how a package reads a request,
 and its identity covers both. With `prompt_layout` `header-v1`, a text-only

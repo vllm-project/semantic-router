@@ -56,6 +56,9 @@ func TestStreamStartedWaitsForTheAnswer(t *testing.T) {
 		{"messages thinking", llmprotocol.AnthropicMessagesV1, messageStart +
 			sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`) +
 			sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Checking."}}`), true},
+		{"messages thinking with its text left out", llmprotocol.AnthropicMessagesV1, messageStart +
+			sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`), true},
+		{"chat empty reasoning", llmprotocol.OpenAIChatV1, chatStartChunk(`{"role":"assistant","content":"","reasoning_content":""}`, "null"), false},
 		{"messages tool use", llmprotocol.AnthropicMessagesV1, messageStart +
 			sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read","input":{}}}`), true},
 		{"messages error", llmprotocol.AnthropicMessagesV1, messageStart +

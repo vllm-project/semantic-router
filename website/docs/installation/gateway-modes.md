@@ -46,6 +46,11 @@ See the [release note](../release-notes/standalone-mode).
 
 ## What a standalone Router does
 
+- **Root URL** — In Router mode, the default listener answers `GET /` and
+  `HEAD /` locally with `404 not_found` after any required authentication.
+  Neither request reaches a model backend. If you configure `apis`, the
+  listener keeps its own 404 for paths it does not serve. Use `GET /v1/models`
+  to list models or `POST /v1/chat/completions` for chat.
 - **Listeners:** a standalone Router needs at least one, and a config without
   any fails `vllm-sr config validate` as it fails the start. Each entry of
   `listeners` is served with HTTP/1.1 and prior-knowledge HTTP/2 (`h2c` in
@@ -400,7 +405,7 @@ management, Dashboard and the explicitly published System One API.
 
 | Group | Applies to | Options |
 | --- | --- | --- |
-| Instance and models | docker, kubernetes | `MODEL`, `--engine`, `--revision`, `--data-parallel-size`, `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--platform`, `--image`, `--log-level` |
+| Instance and models | docker, kubernetes | `MODEL`, `--engine`, `--revision`, `--data-parallel-size`, `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--batch-invariant`, `--platform`, `--image`, `--log-level` |
 | Instance configuration | docker, kubernetes | `--config`, `--target`, `--gateway`, `--minimal`, `--readonly`, `--algorithm` |
 | Container options | docker | `--image-pull-policy`, `--container-runtime` |
 | Docker target | docker | `--router-image`, `--envoy-image` (with `--gateway extproc`), `--dashboard-image`, `--startup-timeout`, `--replace-active-config`, `--recipe-env`, `--device-ids` |

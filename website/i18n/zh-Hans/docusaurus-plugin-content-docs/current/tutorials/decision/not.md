@@ -1,4 +1,6 @@
 ---
+title: NOT 决策
+description: NOT 决策仅在其子条件不匹配时才匹配。
 is_mtpe: false
 translation:
   source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"

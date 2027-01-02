@@ -15,6 +15,7 @@ from .workload_import import review_upload
 from .workload_schema import MIGRATIONS
 
 MAX_RETENTION_DAYS = 365
+MAX_PROJECT_NAME_LENGTH = 120
 WORKLOAD_RETRY_SECONDS = 5
 MAX_INGEST_TOKEN_LENGTH = 128
 MAX_TRACE_PAGE_SIZE = 100
@@ -22,8 +23,42 @@ MAX_TRACE_SEARCH_LENGTH = 128
 MAX_REFERENCE_LENGTH = 4096
 
 
+def browse_dataset(row, cases):
+    """Show development cases while keeping holdout content out of browsing."""
+    public = WorkloadStore._public(row)
+    curation = public.get("curation")
+    if not isinstance(curation, dict) or curation.get("split") == "exploratory":
+        return {**public, "cases": cases}
+    membership = curation.get("membership") or {}
+    dev_ids = {identity for identity, split in membership.items() if split == "dev"}
+    public["split_counts"] = {
+        "dev": len(dev_ids),
+        "holdout": row["case_count"] - len(dev_ids),
+    }
+    public["curation"] = {
+        **curation,
+        "membership": {k: v for k, v in membership.items() if k in dev_ids},
+        "references": {
+            k: v for k, v in (curation.get("references") or {}).items() if k in dev_ids
+        },
+    }
+    return {
+        **public,
+        "cases": [case for case in cases if case["event_id"] in dev_ids],
+    }
+
+
 class EventConflictError(ValueError):
     """An event ID is already bound to different captured content."""
+
+
+def _project_name(value):
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value.strip()) <= MAX_PROJECT_NAME_LENGTH
+    ):
+        raise ValueError(f"name must have 1 to {MAX_PROJECT_NAME_LENGTH} characters")
+    return value.strip()
 
 
 class WorkloadSetupError(Exception):
@@ -146,7 +181,7 @@ class WorkloadStore:
                 (
                     "proj-" + uuid.uuid4().hex,
                     owner,
-                    contract.name(name),
+                    _project_name(name),
                     hashlib.sha256(token.encode()).hexdigest(),
                 ),
             ).fetchone()
@@ -440,8 +475,7 @@ class WorkloadStore:
                 (dataset_id, offset),
             ).fetchall()
         return {
-            **self._public(row),
-            "cases": [item["payload"] for item in cases],
+            **browse_dataset(row, [item["payload"] for item in cases]),
             "next_offset": offset + 20 if offset + 20 < row["case_count"] else None,
         }
 

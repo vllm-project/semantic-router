@@ -114,6 +114,14 @@ func (r *OpenAIRouter) respondLooperBudgetRefused(
 }
 
 func looperFailureEvidenceFromError(err error) (looperFailureEvidence, bool) {
+	if evidence, ok := looper.ReMoMEvidenceFromError(err); ok {
+		return looperFailureEvidence{
+			algorithm:  config.DecisionAlgorithmReMoM,
+			modelsUsed: append([]string(nil), evidence.ModelsUsed...),
+			iterations: evidence.Iterations,
+			usage:      evidence.Usage,
+		}, true
+	}
 	if evidence, ok := looper.EscalateEvidenceFromError(err); ok {
 		return looperFailureEvidence{
 			algorithm:      config.DecisionAlgorithmEscalate,
@@ -286,13 +294,20 @@ func recordLooperIntermediateRejectedUsage(
 	decisionName string,
 	ev looperFailureEvidence,
 ) {
-	if ev.usage.PromptTokens <= 0 && ev.usage.CompletionTokens <= 0 {
+	reported := ev.usage.PromptTokens > 0 || ev.usage.CompletionTokens > 0
+	if !reported || (ev.usage.Unreported && ctx.sessionTokens != nil) {
+		// When a call that answered left its usage out, the hold stands in for
+		// all of them.
+		endSessionHold(ctx, ev.usage.Unreported)
+	} else {
+		recordSessionTurn(ctx, responseUsageMetrics{
+			promptTokens:     int(ev.usage.PromptTokens),
+			completionTokens: int(ev.usage.CompletionTokens),
+		}, sessiontelemetry.TurnPricing{})
+	}
+	if !reported {
 		return
 	}
-	recordSessionTurn(ctx, responseUsageMetrics{
-		promptTokens:     int(ev.usage.PromptTokens),
-		completionTokens: int(ev.usage.CompletionTokens),
-	}, sessiontelemetry.TurnPricing{})
 	logging.LogEvent("llm_usage", map[string]interface{}{
 		"request_id":                     ctx.RequestID,
 		"model":                          originalModel,
@@ -312,8 +327,10 @@ func recordLooperIntermediateRejectedUsage(
 
 func applyLooperFailureEvidence(ctx *RequestContext, evidence looperFailureEvidence) {
 	switch evidence.algorithm {
-	case config.DecisionAlgorithmEscalate:
-		ctx.VSRLooperDiagnostics = looperReplayDiagnostics(evidence.executionTrace)
+	case config.DecisionAlgorithmEscalate, config.DecisionAlgorithmReMoM:
+		if evidence.algorithm == config.DecisionAlgorithmEscalate {
+			ctx.VSRLooperDiagnostics = looperReplayDiagnostics(evidence.executionTrace)
+		}
 		if evidence.iterations <= 0 {
 			return
 		}

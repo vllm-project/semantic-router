@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,74 @@ func TestRuntimeMetricsNeverResurrectsUnavailableCandidates(t *testing.T) {
 		if !errors.Is(err, ErrNoEligibleCandidates) {
 			t.Fatalf("%s restored unhealthy model: %v", policy, err)
 		}
+	}
+}
+
+func TestRuntimeMetricsKeepsHealthyPDPoolWithoutRegularLoad(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":      {HealthyPool: true},
+		"regular": {HealthyReplicas: 1, Load: 10},
+	})
+	input := &SelectionContext{CandidateModels: candidates("pd", "regular")}
+	result, err := s.Select(t.Context(), input)
+	if err != nil || result.SelectedModel != "pd" || !strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("healthy PD pool was not retained without regular load ranking: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsPDPoolDisablesLexicographicLoadPriority(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":      {HealthyPool: true},
+		"regular": {HealthyReplicas: 1, Load: 5},
+	})
+	s.config.Objective = MultiFactorObjective{
+		Strategy: config.MultiFactorObjectiveLexicographic,
+		Priorities: []MultiFactorPriority{
+			{Factor: config.MultiFactorFactorLoad},
+			{Factor: config.MultiFactorFactorQuality},
+		},
+	}
+	s.InitializeFromConfig(map[string]config.ModelParams{
+		"pd":      modelParamsWithTestQuality(.2),
+		"regular": modelParamsWithTestQuality(.9),
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("pd", "regular")})
+	if err != nil || result.SelectedModel != "regular" {
+		t.Fatalf("unknown PD load overrode available quality: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsIgnoresLoadUnknownForRejectedPDPool(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":   {HealthyPool: true, Pressure: runtimemetrics.Pressure{KVUsage: f64Ptr(0.99)}},
+		"busy": {HealthyReplicas: 1, Load: 10},
+		"idle": {HealthyReplicas: 1, Load: 0},
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{
+		CandidateModels: candidates("pd", "busy", "idle"),
+		InputTokens:     512,
+	})
+	if err != nil || result.SelectedModel != "idle" || strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("rejected PD load disabled regular load ranking: %+v %v", result, err)
+	}
+}
+
+func TestRuntimeMetricsIgnoresLoadUnknownAfterQualityExclusion(t *testing.T) {
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"pd":   {HealthyPool: true},
+		"busy": {HealthyReplicas: 1, Load: 10},
+		"idle": {HealthyReplicas: 1, Load: 0},
+	})
+	s.config.Weights = MultiFactorWeights{Quality: 1, Load: 1}
+	s.config.QualityIndex = testIntelligenceIndex
+	s.config.QualityOnMissing = config.QualityEvidenceOnMissingExclude
+	s.InitializeFromConfig(map[string]config.ModelParams{
+		"busy": modelParamsWithTestQuality(.9),
+		"idle": modelParamsWithTestQuality(.9),
+	})
+	result, err := s.Select(t.Context(), &SelectionContext{CandidateModels: candidates("pd", "busy", "idle")})
+	if err != nil || result.SelectedModel != "idle" || strings.Contains(result.Reasoning, "load=unknown_pd") {
+		t.Fatalf("quality-excluded PD load disabled regular load ranking: %+v %v", result, err)
 	}
 }
 
@@ -284,6 +353,57 @@ func TestAdmitQueueHotspotIsRelative(t *testing.T) {
 	})
 	if err != nil || result.SelectedModel != "cool" {
 		t.Fatalf("relative queue hotspot was not excluded: %+v %v", result, err)
+	}
+}
+
+func TestAdmitQueueOncePerServedPool(t *testing.T) {
+	pool := func(queue *uint64, load int) runtimemetrics.Model {
+		return runtimemetrics.Model{
+			HealthyReplicas: 1, Inflight: load, Load: float64(load),
+			Pressure: runtimemetrics.Pressure{QueuedRequests: queue},
+		}
+	}
+	s := runtimeSelector(map[string]runtimemetrics.Model{
+		"A": pool(u64Ptr(12), 16), "B": pool(u64Ptr(7), 17),
+		"C": pool(u64Ptr(3), 18), "D": pool(u64Ptr(1), 19),
+		"missing": pool(nil, 20), "equal": pool(u64Ptr(12), 21),
+		"idle": pool(u64Ptr(0), 22),
+	})
+	s.config.RuntimeModelIDs = map[string]string{"aliasA": "A", "aliasD": "D"}
+	a, b, c, d := effortRef("A", "low"), effortRef("B", "low"), effortRef("C", "low"), effortRef("D", "low")
+	highA, highD := effortRef("A", "high"), effortRef("D", "high")
+	aliasA, aliasD := effortRef("aliasA", "high"), effortRef("aliasD", "high")
+	missing, equal, idle := effortRef("missing", ""), effortRef("equal", ""), effortRef("idle", "")
+
+	// The four pools have median queue 5. Counting A twice would admit A,
+	// while counting D twice would exclude B. Load favors the first survivor.
+	for _, tc := range []struct {
+		name string
+		refs []config.ModelRef
+		want []config.ModelRef
+	}{
+		{"baseline", []config.ModelRef{a, b, c, d}, []config.ModelRef{b, c, d}},
+		{"hot effort", []config.ModelRef{a, b, c, d, highA}, []config.ModelRef{b, c, d}},
+		{"cool effort", []config.ModelRef{a, b, c, d, highD}, []config.ModelRef{b, c, d, highD}},
+		{"cool alias", []config.ModelRef{a, b, c, aliasD, d}, []config.ModelRef{b, c, aliasD, d}},
+		{"hot alias and no peer queue", []config.ModelRef{aliasA, missing, a}, []config.ModelRef{missing}},
+		{"equal depths in distinct pools", []config.ModelRef{a, equal}, []config.ModelRef{a, equal}},
+		// B's depth of 7 is below the absolute threshold, but hot against an idle peer.
+		{"missing peer queue", []config.ModelRef{b, missing}, []config.ModelRef{b, missing}},
+		{"observed zero", []config.ModelRef{b, idle}, []config.ModelRef{idle}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.Select(t.Context(), &SelectionContext{CandidateModels: tc.refs, InputTokens: 1024})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.EligibleModels, tc.want) {
+				t.Errorf("eligible %v, want %v", got.EligibleModels, tc.want)
+			}
+			if got.SelectedModel != tc.want[0].Model {
+				t.Errorf("selected %s, want %s", got.SelectedModel, tc.want[0].Model)
+			}
+		})
 	}
 }
 

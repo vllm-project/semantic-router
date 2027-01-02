@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
+	"github.com/vllm-project/semantic-router/dashboard/backend/recipesetup"
 	"github.com/vllm-project/semantic-router/dashboard/backend/safefetch"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 	routerconfig "github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -38,6 +39,9 @@ type SetupStateResponse struct {
 	// PublicRequiresKey reports VLLM_SR_PUBLIC_REQUIRES_KEY: clients of the
 	// public address send an API key.
 	PublicRequiresKey bool `json:"publicRequiresKey,omitempty"`
+	// Recipe is the recipe `vllm-sr serve --recipe` started, while its models
+	// are being set up; the Router already runs it then.
+	Recipe *recipesetup.Selection `json:"recipe,omitempty"`
 }
 
 // unreadableConfigReason is used when this handler cannot decode the router
@@ -124,6 +128,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 				ListenerPort:      listenerPortFromListenersBlock(configPath),
 				PublicBaseURL:     public.baseURL,
 				PublicRequiresKey: public.requiresKey,
+				Recipe:            resolution.Recipe,
 			})
 			return
 		}
@@ -139,6 +144,7 @@ func SetupStateHandler(configPath string, setupResolver *setupmode.Resolver) htt
 			CanActivate:       facts.Models > 0 && facts.Decisions > 0,
 			PublicBaseURL:     public.baseURL,
 			PublicRequiresKey: public.requiresKey,
+			Recipe:            resolution.Recipe,
 		}
 
 		writeSetupStateResponse(w, resp)

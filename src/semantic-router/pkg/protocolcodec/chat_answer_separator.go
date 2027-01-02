@@ -18,9 +18,19 @@ var chatAnswerKey = streamContentKey{}
 // trimReplayAnswerSeparator drops the separator from each choice's message and
 // reports false when nothing changed or the body is not a Chat reply.
 func (OpenAIChatCodec) trimReplayAnswerSeparator(replay []byte) ([]byte, bool) {
+	return editChatReplyMessages(replay, func(_, message map[string]json.RawMessage) bool {
+		var separator answerSeparator
+		return separator.trimChatObject(message)
+	})
+}
+
+// editChatReplyMessages applies edit to each choice's message and keeps every
+// other member. It reports false when edit changed nothing or the body is not a
+// Chat reply.
+func editChatReplyMessages(body []byte, edit func(choice, message map[string]json.RawMessage) bool) ([]byte, bool) {
 	var reply map[string]json.RawMessage
 	var choices []json.RawMessage
-	if json.Unmarshal(replay, &reply) != nil || json.Unmarshal(reply["choices"], &choices) != nil {
+	if json.Unmarshal(body, &reply) != nil || json.Unmarshal(reply["choices"], &choices) != nil {
 		return nil, false
 	}
 	changed := false
@@ -29,8 +39,7 @@ func (OpenAIChatCodec) trimReplayAnswerSeparator(replay []byte) ([]byte, bool) {
 		if json.Unmarshal(raw, &choice) != nil || json.Unmarshal(choice["message"], &message) != nil || message == nil {
 			continue
 		}
-		var separator answerSeparator
-		if !separator.trimChatObject(message) {
+		if !edit(choice, message) {
 			continue
 		}
 		var err error

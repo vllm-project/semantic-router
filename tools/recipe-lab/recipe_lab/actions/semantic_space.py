@@ -14,13 +14,14 @@ from pathlib import Path
 from recipe_lab.actions.semantic_depth import _static, references
 from recipe_lab.actions.window_action import space_mapping
 from recipe_lab.core.loop_evidence import check, is_number, require_isolated, sha
+from recipe_lab.evidence.signal_evidence import request_key
 
 SCHEMA = "recipe-lab-semantic-space-v1"
 ACTION = "semantic_cutoff"
 SIGNAL_PREFIX = "systemone:"
 
 
-def read_scores(path):
+def read_scores(path, *, scope=None):
     """Return signal name -> sorted unique observed scores in [0, 1]."""
     packet = json.loads(Path(path).read_bytes())
     check(
@@ -29,7 +30,9 @@ def read_scores(path):
     )
     scores = {}
     for row in packet.get("requests") or []:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or (
+            scope is not None and request_key(row) not in scope
+        ):
             continue
         values = row.get("signal_values") or {}
         if not isinstance(values, dict):

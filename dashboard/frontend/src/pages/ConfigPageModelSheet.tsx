@@ -38,10 +38,10 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import type { ModelHealth } from '../utils/modelHealthApi'
+import { toCanonicalLayout } from './configPageCanonicalLayout'
 import ConfigPageEvaluationDetails from './ConfigPageEvaluationDetails'
 import { ModelHealthSummary } from './ConfigPageModelHealth'
 import { MODEL_HEALTH_META, modelHealthStatus } from './configPageModelHealthPresentation'
@@ -117,16 +117,9 @@ interface ConfigPageModelSheetProps {
 }
 
 /** The configuration entry of a model as config.yaml states it: binding and facts together. */
-function canonicalModelEntry(config: ConfigData | null, model: NormalizedModel) {
-  const entry = config?.providers?.models?.find((candidate) => candidate.name === model.name)
-  const card = config?.routing?.modelCards?.find(
-    (candidate) => candidate.name === (model.catalog || model.name),
-  )
-  const merged: Record<string, unknown> = { ...(entry ?? { name: model.name }) }
-  for (const [key, value] of Object.entries(card ?? {})) {
-    if (key !== 'name' && merged[key] === undefined) merged[key] = value
-  }
-  return merged
+function canonicalModelEntry(config: ConfigData | null, { name }: NormalizedModel) {
+  const models = config && toCanonicalLayout(config).providers?.models
+  return models?.find((candidate) => candidate.name === name) ?? { name }
 }
 
 const healthBadgeTone = {
@@ -544,8 +537,7 @@ export default function ConfigPageModelSheet(props: ConfigPageModelSheetProps) {
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem
                   onSelect={() => {
-                    copy(model.name)
-                    toast.success('Model name copied')
+                    void copy(model.name, { success: 'Model name copied' })
                   }}
                 >
                   <Copy />

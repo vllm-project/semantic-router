@@ -168,7 +168,8 @@ def freeze(body, dataset, registry):
     ):
         raise ValueError("max_cost_usd must be positive or null for quality-only runs")
     if budget is not None and any(
-        not t.get("prices") or (t["kind"] == "single" and t["model"] not in t["prices"])
+        not t.get("prices")
+        or (t["kind"] == "single" and t["expected_response_model"] not in t["prices"])
         for t in targets.values()
     ):
         raise ValueError(
@@ -245,6 +246,22 @@ def preflight(plan):
             )
             if aggregate_reservation is not None:
                 aggregate_reservation += reservation
+    if "judge" in plan["targets"]:
+        # The worker sends this request after both subjects. Validate its
+        # frozen target overrides before either paid subject call starts.
+        prepare_call(
+            plan["targets"]["judge"],
+            {
+                "messages": [
+                    {"role": "system", "content": "Evaluate two answers."},
+                    {"role": "user", "content": "Compare A and B."},
+                ],
+                "temperature": 0,
+                "max_tokens": 512,
+                "response_format": {"type": "json_object"},
+            },
+            plan["limits"],
+        )
     for role, target in plan["targets"].items():
         url = urlparse(target["base_url"])
         try:

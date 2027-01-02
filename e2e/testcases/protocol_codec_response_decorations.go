@@ -131,14 +131,15 @@ func assertAnthropicResponseDiagnostics(client protocolCodecE2EClient, streamed 
 	} else if _, leaked := body["diagnostics"]; leaked {
 		return fmt.Errorf("%s response leaked Anthropic-only diagnostics: %s", client.name, truncateString(string(result.Body), 600))
 	}
-	if warnings := result.Headers.Get(warningsHeader); !hasProtocolFieldDiagnostic(warnings, "dropped", "diagnostics") {
-		return fmt.Errorf("anthropic cache diagnostics omitted without a warning: %q", warnings)
+	lost := client.path != "/v1/messages"
+	if warnings := result.Headers.Get(warningsHeader); hasProtocolFieldDiagnostic(warnings, "dropped", "diagnostics") != lost {
+		return fmt.Errorf("%s: a warning of lost cache diagnostics must be %t: %q", client.name, lost, warnings)
 	}
 	return nil
 }
 
 func assertResponsesProviderDecorations(_ protocolCodecE2EClient, streamed bool, result protocolMatrixHTTPResult) error {
-	fields := []string{"access_programs", "billing", "frequency_penalty", "presence_penalty", "tool_usage"}
+	fields := []string{"access_programs", "billing", "frequency_penalty", "image", "presence_penalty", "tool_usage"}
 	if streamed {
 		return rejectDecoratedStreamFields(result.Body, fields...)
 	}
@@ -153,14 +154,12 @@ func assertResponsesProviderDecorations(_ protocolCodecE2EClient, streamed bool,
 			return fmt.Errorf("response leaked provider-only %s: %s", field, truncateString(string(result.Body), 600))
 		}
 	}
+	// They describe the reply and its account, so no client misses them.
 	warnings := result.Headers.Get(warningsHeader)
-	for _, field := range []string{"billing", "frequency_penalty", "presence_penalty", "tool_usage"} {
-		if !hasProtocolFieldDiagnostic(warnings, "dropped", field) {
-			return fmt.Errorf("responses provider field %s omitted without a warning: %q", field, warnings)
+	for _, field := range fields {
+		if hasProtocolFieldDiagnostic(warnings, "dropped", field) {
+			return fmt.Errorf("responses provider field %s reported as a loss: %q", field, warnings)
 		}
-	}
-	if hasProtocolFieldDiagnostic(warnings, "dropped", "access_programs") {
-		return fmt.Errorf("null access_programs incorrectly reported as a loss: %q", warnings)
 	}
 	return nil
 }

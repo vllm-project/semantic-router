@@ -98,6 +98,12 @@ export default function WorkloadSavedDatasets({
               ? `${page.curation.sources.captured_count} captured · ${page.curation.sources.uploaded_count} uploaded`
               : 'Saved before source breakdown was available'}
           </p>
+          {page.split_counts && (
+            <p>
+              {page.split_counts.dev} development cases · {page.split_counts.holdout} holdout cases
+              hidden
+            </p>
+          )}
           <p>
             Snapshot <code className={workload.digest}>{page.sha256}</code>
           </p>

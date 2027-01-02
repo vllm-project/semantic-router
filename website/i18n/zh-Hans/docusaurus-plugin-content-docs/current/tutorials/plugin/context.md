@@ -1,4 +1,6 @@
 ---
+title: Context
+description: context 从检索来源和记忆组装请求的上下文，并按预算压缩。
 is_mtpe: false
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
@@ -137,6 +139,7 @@ External API 的文档带有服务返回的分数（Pinecone `score`、Weaviate 
 - **估算方式。**预算使用保守的 UTF-8 字节估算，不是精确的 tokenizer 计数。
 - **从不截断：**系统和开发者指令、安全文本、工具调用、schema、媒体、引用和 JSON 用户载荷。工具调用和结果的 ID 保持成对。
 - **最新的用户消息。**使用 `current_user: {mode: truncate}` 时，最新的纯文本用户消息保留开头和结尾，中间用 `[... context omitted by route compression ...]` 分隔。中间部分是被省略，不是被总结。
+- **提供方的提示缓存**只有在每条消息于之后的每个请求中都以相同形式发送时才有效，压缩后的工具输出就是如此。启用 `history` 时，用户消息在自己的轮次中完整发送，从下一轮起压缩发送。`recoverable` 把可以取回的内容列在其工具的 schema 中，位于对话之前。两者都会使提供方从该处起重新读取提示，当前的 Claude 模型还会拒绝变更之后的 thinking。
 
 JSON 字符串只通过其字符串叶子压缩，OpenAI 数组内容压缩文本块并保留图片，Anthropic `tool_result` 内容保留 `tool_use_id`、`is_error`、图片和 cache-control 元数据。`recoverable` 目标把原始内容存进共享的 Redis 或 Valkey 存储，注入保留的 `vsr_context_retrieve` 工具，并在进程内完成非流式的后续调用。恢复限定在请求和可信用户范围内，受 TTL、字节数和检索次数约束。
 

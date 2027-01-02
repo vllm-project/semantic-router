@@ -65,19 +65,28 @@ def router_scalar_text(scalar: str) -> str | None:
     ``None`` means yaml.v2 resolved the scalar to null, which the typed
     decoder turns into an empty string.
     """
+    return router_scalar(scalar)[1]
+
+
+def router_scalar(scalar: str) -> tuple[str, str | None]:
+    """Return the resolved YAML scalar kind and its rendered text."""
     first = scalar[:1]
     if scalar == "" or first in _MAP_ONLY or first in _SIGN_OR_DIGIT or first == ".":
         if scalar in _RESOLVE_MAP:
-            return _RESOLVE_MAP[scalar]
+            text = _RESOLVE_MAP[scalar]
+            if text is None:
+                return "null", None
+            return ("bool" if text in {"true", "false"} else "float"), text
         if first == ".":
             number = _finite_go_float(scalar)
-            return scalar if number is None else format_go_float(number)
+            if number is not None:
+                return "float", format_go_float(number)
         if first in _SIGN_OR_DIGIT:
             return _resolve_number(scalar)
-    return scalar
+    return "str", scalar
 
 
-def _resolve_number(scalar: str) -> str:
+def _resolve_number(scalar: str) -> tuple[str, str]:
     """The 'D'/'S' branch of resolve.go: int, uint, float, else string.
 
     A timestamp-looking value (four digits and a dash) is kept as a string by
@@ -90,12 +99,12 @@ def _resolve_number(scalar: str) -> str:
         _INT64_MIN <= integer <= _INT64_MAX
         or (not plain.startswith(("+", "-")) and 0 <= integer <= _UINT64_MAX)
     ):
-        return str(integer)
+        return "int", str(integer)
     if _YAML_STYLE_FLOAT.match(plain):
         number = _finite_go_float(plain)
         if number is not None:
-            return format_go_float(number)
-    return scalar
+            return "float", format_go_float(number)
+    return "str", scalar
 
 
 def _go_base0_int(text: str) -> int | None:

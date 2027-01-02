@@ -99,7 +99,7 @@ func TestUpstreamTransportFallbackPreservesOnlySafeStatusSemantics(t *testing.T)
 		{status: 599, category: llmprotocol.ErrorUpstreamUnavailable, code: "invalid_upstream_error"},
 	}
 	for _, test := range tests {
-		protocolError := upstreamTransportFallback(test.status, nil, nil)
+		protocolError := upstreamTransportFallback(test.status, nil, "", nil)
 		if protocolError.Category != test.category || protocolError.Code != test.code ||
 			protocolError.Message != fmt.Sprintf("the model service answered HTTP %d with an empty body", test.status) {
 			t.Fatalf("status %d fallback = %+v, want category=%q code=%q", test.status, protocolError, test.category, test.code)
@@ -114,9 +114,9 @@ func TestAnUndecodableUpstreamErrorPassesItsStatus(t *testing.T) {
 		{"", "the model service answered HTTP 500 with an empty body"},
 		{"  \n", "the model service answered HTTP 500 with an empty body"},
 		{"<html>oops</html>", "the model service answered HTTP 500 with a reply that is not a readable error (17 bytes)"},
-		{`{"detail":"prompt"}`, "the model service answered HTTP 500 with a reply that is not a readable error (19 bytes)"},
+		{`{"detail":"prompt"}`, "the model service answered HTTP 500 with a reply that is not a readable error (19 bytes with keys detail)"},
 	} {
-		if got := upstreamTransportFallback(500, []byte(tc.body), nil).Message; got != tc.want {
+		if got := upstreamTransportFallback(500, []byte(tc.body), "", nil).Message; got != tc.want {
 			t.Errorf("body %q: message = %q, want %q", tc.body, got, tc.want)
 		}
 	}
