@@ -69,7 +69,8 @@ func closestField(unknown string, known map[string]fieldEntry) string {
 	best := ""
 	bestDist := 4
 	for k := range known {
-		if d := levenshtein(unknown, k); d < bestDist {
+		d := levenshtein(unknown, k)
+		if d < bestDist || (best != "" && d == bestDist && k < best) {
 			bestDist = d
 			best = k
 		}
