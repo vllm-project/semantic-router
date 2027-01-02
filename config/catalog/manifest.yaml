@@ -117,6 +117,8 @@ inventory:
           - minimax/minimax-m2.7
       - publisher: Mistral AI
         representative_models:
+          - mistral/mistral-5-flash
+          - mistral/mistral-5-nano
           - mistral/mistral-large-4
           - mistral/mistral-small-4
           - mistral/mistral-medium-3.5

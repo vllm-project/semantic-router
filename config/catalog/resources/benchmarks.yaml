@@ -552,6 +552,20 @@
       unit: proportion
       direction: higher_is_better
       range: [0, 1]
+- id: artificial-analysis/gdp-pdf@1.1.0
+  display_name: GDP.pdf v1.1
+  domain: document_reasoning
+  source: https://artificialanalysis.ai/evaluations/gdp-pdf
+  default_profile: independent-agent
+  profiles:
+    - id: independent-agent
+      display_name: Independent agent run
+      description: Artificial Analysis all-pass rate over 100 tasks, with the model working as an agent on the original PDF. Version 1.1 rewrites 40 criteria across 11 tasks and changes the run and judge setup; scores are not directly comparable with v1.0.
+  metrics:
+    - id: all_pass
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
 - id: artificial-analysis/briefcase@1.0.0
   display_name: Briefcase
   domain: knowledge_work

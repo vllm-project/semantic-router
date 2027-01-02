@@ -1,3 +1,94 @@
+- id: mistral/mistral-5-flash
+  display_name: Mistral 5 Flash
+  description: Open-weight multimodal MoE model with always-on configurable reasoning for agentic and coding work.
+  kind: physical
+  publisher: Mistral AI
+  presentation:
+    logo: package:mistral
+    monogram: M
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview
+    license: Mistral 5 Ecosystem Open-Weight License
+  family: mistral-5
+  parameter_size: 422B (24B active)
+  revision: 5941d164b2d55751022d52304750b9878eafac29
+  lifecycle: experimental
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  reasoning_family: mistral-5
+  verification:
+    authority: Mistral AI
+    status: claimed
+    verified_at: 2026-12-23
+    source: https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview/blob/5941d164b2d55751022d52304750b9878eafac29/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - preview
+  released_at: '2026-12-17'
+- id: mistral/mistral-5-nano
+  display_name: Mistral 5 Nano
+  description: Compact open-weight multimodal MoE model with always-on configurable reasoning for high-volume and agentic work.
+  kind: physical
+  publisher: Mistral AI
+  presentation:
+    logo: package:mistral
+    monogram: M
+    monochrome: false
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview
+    license: Mistral 5 Ecosystem Open-Weight License
+  family: mistral-5
+  parameter_size: 95B (7B active)
+  revision: 001e8a39c5a0559a4da5683056bcc5547f0a2a18
+  lifecycle: experimental
+  limits:
+    context_window_size: 1048576
+    max_output_tokens: 262144
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - text
+  reasoning_family: mistral-5
+  verification:
+    authority: Mistral AI
+    status: claimed
+    verified_at: 2026-12-23
+    source: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/001e8a39c5a0559a4da5683056bcc5547f0a2a18/README.md
+  tags:
+  - open_weights
+  - multimodal
+  - moe
+  - preview
+  - efficient
+  released_at: '2026-12-17'
 - id: mistral/mistral-large-4
   display_name: Mistral Large 4
   description: Open-weight 1T multimodal MoE model with always-on configurable reasoning for coding, agents, and long-context workflows.

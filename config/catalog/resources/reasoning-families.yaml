@@ -246,6 +246,13 @@
   disabled: none
   modes: [enabled, disabled]
   default_mode: disabled
+- id: mistral-5
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, high, max]
+  default: high
+  modes: [enabled]
+  default_mode: enabled
 - id: mistral-large-4
   type: reasoning_effort
   parameter: reasoning_effort
