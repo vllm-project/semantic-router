@@ -126,6 +126,7 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 		"run before the second edit": {testHandoff, []step{edit(), bash("go test ./... && sed -i s/a/b/ a.go"), bash("cat a.go"), bash("cat b.go")}, "strong strong strong strong strong"},
 		"scratch tests":              {testHandoff, []step{bash(scratchTest), bash(scratchTest), bash(scratchTest), bash("npm test")}, "strong strong strong strong strong"},
 		"scratch scripts":            {testHandoff, []step{bash(scratchScript), bash(scratchScript), bash(scratchScript), bash("npm test")}, "strong strong strong strong strong"},
+		"install before tests":       {testHandoff, []step{edit(), edit(), bash("python -m pip install pytest"), bash("python -m pytest")}, "strong strong strong strong fast(handoff)"},
 		"nothing run since":          {testHandoff, []step{edit(), bash("go test ./..."), edit(), bash("cat a.go")}, "strong strong strong strong strong"},
 		"an edit is no check":        {testHandoff, []step{bash(editScript), bash(editScript), bash(editScript), bash("npm test")}, "strong strong strong strong fast(handoff)"},
 		"a failure now":              {testHandoff, []step{edit(), edit(), failing(bash("go vet ./...")), bash("go vet ./...")}, "strong strong strong strong fast(handoff)"},

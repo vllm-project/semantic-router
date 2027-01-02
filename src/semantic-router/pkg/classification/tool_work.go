@@ -170,7 +170,8 @@ var (
 	// movers set the work up or tidy it, and write none of it.
 	movers = toolNames("git", "mv", "cp", "rm", "mkdir", "rmdir", "touch", "chmod", "chown", "ln", "tar", "unzip", "gunzip", "gzip", "zip", "dd", "truncate", "rsync", "install")
 	// installers bring packages, which is neither the work nor a check of it.
-	installers = toolNames("pip", "pip3", "pipx", "apt", "apt-get", "apk", "yum", "dnf", "brew", "conda", "mamba", "gem", "corepack", "nvm", "rustup", "tlmgr", "dpkg")
+	installers        = toolNames("pip", "pip3", "pipx", "apt", "apt-get", "apk", "yum", "dnf", "brew", "conda", "mamba", "gem", "corepack", "nvm", "rustup", "tlmgr", "dpkg")
+	pythonInterpreter = regexp.MustCompile(`^python([0-9]+(\.[0-9]+)?)?$`)
 	// managers install with some subcommands and run with the others.
 	managers        = toolNames("npm", "yarn", "pnpm", "bun", "cargo", "go", "uv", "poetry", "bundle", "composer")
 	installCommands = toolNames("install", "i", "ci", "add", "remove", "update", "upgrade", "get", "mod", "sync", "lock", "fetch", "download", "pip", "init", "create", "venv")
@@ -234,7 +235,7 @@ func (s shellStep) work() (edits []string, runs bool) {
 		changes = isWork(strings.TrimPrefix(last, "$"))
 	case lookers[program]:
 		return s.writes, false
-	case movers[program], installers[program], managers[program] && installCommands[sub]:
+	case movers[program], installers[program], managers[program] && installCommands[sub], runsPipModule(program, words[1:]):
 	default:
 		files := scriptWrites(script)
 		changes, runs = slices.ContainsFunc(files, isWork), len(files) == 0
@@ -243,6 +244,32 @@ func (s shellStep) work() (edits []string, runs bool) {
 		edits = []string{""}
 	}
 	return edits, runs
+}
+
+// runsPipModule checks the interpreter options only. A script or another
+// module can take "-m pip" as its own arguments.
+func runsPipModule(program string, args []string) bool {
+	if !pythonInterpreter.MatchString(program) {
+		return false
+	}
+	for len(args) > 0 {
+		switch args[0] {
+		case "-m":
+			return len(args) > 1 && args[1] == "pip"
+		case "-mpip":
+			return true
+		case "-W", "-X", "--check-hash-based-pycs":
+			if len(args) < 2 {
+				return false
+			}
+			args = args[2:]
+		case "-B", "-E", "-I", "-O", "-OO", "-P", "-q", "-s", "-S", "-u", "-v":
+			args = args[1:]
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // previewsPatch checks the original words because arguments omits options.
