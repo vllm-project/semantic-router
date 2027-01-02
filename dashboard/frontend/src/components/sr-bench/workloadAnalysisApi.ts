@@ -76,6 +76,7 @@ export interface WorkloadIteration {
   quality_delta_ci95: [number, number] | null
   price_changed: boolean
   quality_regressions: Array<{ event_id: string; quality_delta: number }>
+  router_match_losses: string[]
   notes: string[]
 }
 
