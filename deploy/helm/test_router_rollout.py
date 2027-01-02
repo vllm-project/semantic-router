@@ -738,6 +738,20 @@ class DataClaimRolloutTest(unittest.TestCase):
         self.assertEqual(self.mounted_data_claim(spec), EXTERNAL_CLAIM)
         self.assertEqual(spec.get("strategy"), RECREATE)
 
+    def test_managed_readwriteonce_data_claim_recreates_a_single_replica(self) -> None:
+        # Used by one Pod at a time, the claim can only be mounted where the old
+        # Pod still holds it, so the new Pod of a rolling update never starts.
+        values = self.data_values("ReadWriteOnce")
+        claim = render_spec(values, template="data-pvc.yaml")
+        self.assertEqual(claim["accessModes"], ["ReadWriteOnce"])
+        self.assertEqual(self.mounted_data_claim(render_spec(values)), self.DATA_CLAIM)
+        self.assertEqual(render_spec(values).get("strategy"), RECREATE)
+
+    def test_readwriteonce_data_claim_keeps_rolling_with_several_replicas(self) -> None:
+        values = self.data_values("ReadWriteOnce")
+        values["replicaCount"] = 3
+        self.assertNotIn("strategy", render_spec(values))
+
     def test_other_data_storage_keeps_default_rollout(self) -> None:
         custom_mount = {
             "extraVolumes": [{"name": "other-data", "emptyDir": {}}],
