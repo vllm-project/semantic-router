@@ -28,7 +28,7 @@ vllm-sr serve vllm-sr/d3-edge -e
 | `--platform` | `auto` | Execution backend: `auto`, `cpu`, `cuda` or `rocm`. Automatic detection inspects the container host or the selected Kubernetes cluster. |
 | `--data-parallel-size`, `-dp` | existing placement, or one worker | Number of independent managed replicas of the default deployment. Writes the canonical `replicas` list. |
 | `--device-ids` | existing placement, or available GPUs | Docker host GPU indices. With `-dp N`, supply one ID to share that GPU or N IDs to use one per replica. This does not change GPU visibility. |
-| `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context` | configured value, or the runtime default | The default deployment's [engine arguments](../deploy/engine-args.md), independent of replica count and placement. |
+| `--max-num-seqs`, `--max-num-batched-tokens`, `--batch-window-ms`, `--dtype`, `--enable-shared-context`, `--batch-invariant` | configured value, or the runtime default | The default deployment's [engine arguments](../deploy/engine-args.md), independent of replica count and placement. |
 | `--revision` | configured pin, built-in release pin, or repository default | Optional advanced branch, tag or full commit. Resolved once before startup into the immutable commit stored in the active deployment and shared by all replicas. |
 | `--image` | platform image | Use a specific local or published frontend image. |
 | `--image-pull-policy` | `always` | `always`, `ifnotpresent` or `never`. |
@@ -86,12 +86,13 @@ a frontend attaches to, or for direct runtime development:
 | `--batch-window-ms` | `2.0` | How long the scheduler waits after the first request to collect more, when `--max-num-seqs` is above 1. |
 | `--dtype` | `auto` | `auto` (the precision the model was published in), `float32`, `bfloat16` or `float16` (GPUs only). |
 | `--enable-shared-context`, `--no-enable-shared-context` | the family's | Compute the shared state of a multi-question decision request once. On by default for Decision 2.0 only. |
+| `--batch-invariant`, `--no-batch-invariant` | off | Answer every row the same alone or in any batch: the kernels' invariant variants where the device has them, else each row alone. Needs `--dtype auto` and no shared context. |
 | `--max-model-len` | the package's limit | Most input tokens one question of a Decision model may have, at most the package's limit; a longer question fails with `max_length_exceeded`. Decision models only. See [Engine arguments](../deploy/engine-args.md#input-limit). |
 | `--layer-yield-tokens` | `0` (off) | A batch of more tokens than this pauses between its layers, so waiting requests expected to finish first run before it continues. See [Engine arguments](../deploy/engine-args.md#layer-yields). |
 | `--max-request-bytes` | `33554432` | Largest request body. |
 | `--systemone-schema` | `vllm-sr/5.0` | The System One schema `/v1/systemone` and `/v1/systemone/batch` speak; `vllm-sr/4.0` also accepts the earlier contract's request forms. |
 | `--max-bundle-tasks` | `64` | Most tasks in one `/v1/bundle` request. |
-| `--load-attempts` | `5` | Loads of a model before it stays `failed`; a damaged package, a failed self-check or a `--max-model-len` above the package's limit is not retried. |
+| `--load-attempts` | `5` | Loads of a model before it stays `failed`; a damaged package, a failed self-check, a wrong `--device` name, an index its accelerator does not have, CUDA that is not available or a `--max-model-len` above the package's limit is not retried. |
 | `--load-retry-seconds` | `5` | Wait before the first reload of a model that failed to load, doubling up to 300 s. |
 | `--forward-timeout-seconds` | `300` | A forward running longer makes its model `degraded` and `GET /health/live` answer 503 until it returns, so a liveness probe restarts a hung worker. `0` turns this watchdog off. |
 | `--shutdown-grace-seconds` | `8` | On SIGTERM, how long the server waits for requests and forwards in flight. It then exits even while a forward runs, with status 4, and logs the forwards it abandoned. |
@@ -140,5 +141,5 @@ Each entry takes `model` (required), `revision`, `name`, `device`, `engine`,
 takes `max_scan_tokens`, its [scan budget](./http-api.md#long-inputs)) and the
 [engine arguments](../deploy/engine-args.md) `max_num_seqs`,
 `max_num_batched_tokens`, `batch_window_ms`, `dtype`,
-`enable_shared_context`, `max_model_len` and `layer_yield_tokens`; an entry that leaves one out takes the process's
+`enable_shared_context`, `max_model_len`, `layer_yield_tokens` and `batch_invariant`; an entry that leaves one out takes the process's
 command-line value. The Router writes this file for the processes it manages.

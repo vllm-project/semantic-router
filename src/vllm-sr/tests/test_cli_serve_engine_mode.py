@@ -308,6 +308,8 @@ def test_attached_deployment_is_not_silently_replaced():
         ["--max-num-batched-tokens", "4"],
         ["--batch-window-ms", "-1"],
         ["--dtype", "fp16"],
+        ["--batch-invariant", "--dtype", "bfloat16"],
+        ["--batch-invariant", "--enable-shared-context"],
     ],
 )
 def test_removed_or_invalid_options_never_reach_startup(monkeypatch, args):
@@ -337,6 +339,7 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
             "--dtype",
             "bfloat16",
             "--no-enable-shared-context",
+            "--no-batch-invariant",
         ],
     )
     assert result.exit_code == 0, result.output
@@ -347,6 +350,7 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "batch_window_ms": 0.0,
         "dtype": "bfloat16",
         "enable_shared_context": False,
+        "batch_invariant": False,
     }
     document = {"version": "v0.5"}
     apply_instance_options(document, model_options=calls[0]["model_options"])
@@ -357,6 +361,7 @@ def test_engine_flags_set_the_default_deployments_engine_args(monkeypatch):
         "batch_window_ms": 0.0,
         "dtype": "bfloat16",
         "enable_shared_context": False,
+        "batch_invariant": False,
     }
     assert "profile" not in primary
 

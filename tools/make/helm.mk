@@ -149,6 +149,7 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 			exit 1; \
 		fi; \
 	done
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_download_endpoint.py -v
 	@helm template backend-target-release $(HELM_CHART_PATH) \
 		-f "$(HELM_BACKEND_TARGET_VALUES)" \
 		--namespace $(HELM_NAMESPACE) > "$(HELM_BACKEND_TARGET_OUTPUT)"
@@ -172,20 +173,28 @@ helm-ci-validate: helm-ci-setup $(HARNESS_VENV_DEPS)
 		> "$(dir $(HELM_TEMPLATE_OUTPUT))model-runtime-template.yaml"
 	@"$(AGENT_PYTHON)" deploy/helm/check-model-runtime.py "$(dir $(HELM_TEMPLATE_OUTPUT))model-runtime-template.yaml"
 	@echo "Model deployment and recipe binding rendering verified"
+	@helm template extra-containers-release $(HELM_CHART_PATH) \
+		-f deploy/helm/testdata/extra-containers-values.yaml \
+		-s templates/deployment.yaml > "$(dir $(HELM_TEMPLATE_OUTPUT))extra-containers-template.yaml"
+	@"$(AGENT_PYTHON)" deploy/helm/check-extra-containers.py "$(dir $(HELM_TEMPLATE_OUTPUT))extra-containers-template.yaml"
+	@echo "Router extraContainers rendering verified"
 	@"$(AGENT_PYTHON)" deploy/helm/check-gateway-mode.py $(HELM_CHART_PATH)
 	@echo "Standalone and extproc gateway modes verified"
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_service_ports.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_service_names.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_port.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_data_volume.py -v
-	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_claim_rollout.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_router_rollout.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_shutdown_grace.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_router_hpa_selector.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_model_ready_timeout.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_key_secret.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_management.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_semantic_cache_dimension.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_config_live_reload.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_dashboard_httproute.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_grafana_live.py -v
+	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_observability_ports.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_fetch_dependencies.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_production_images.py -v
 	@"$(AGENT_PYTHON)" -m unittest discover -s deploy/helm -p test_cluster_rbac.py -v

@@ -1,3 +1,8 @@
+---
+title: Translation Guide
+description: How to translate a docs page into Chinese, keep it in step with its English source, and check it.
+---
+
 # Translation Guide
 
 Translate the meaning of a page, not its English sentence structure. Commands,

@@ -47,7 +47,7 @@ func routeCodexTurn(t *testing.T, router *OpenAIRouter, input []map[string]any, 
 		TraceContext: context.Background(), SourceFormat: llmprotocol.OpenAIResponsesV1, SemanticRequest: &request,
 		Headers: map[string]string{"session-id": codexThread, "thread-id": codexThread, "originator": "codex_exec"},
 	}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	require.NoError(t, err)
 	require.NoError(t, commitAgenticSessionDecision(ctx))
 	return agentTurn{decision: decision, model: model, ctx: ctx}
@@ -151,7 +151,7 @@ func routeClaudeCodeTurn(t *testing.T, router *OpenAIRouter, class string, messa
 		headerValues["x-claude-code-request-class"] = class
 	}
 	ctx := &RequestContext{TraceContext: context.Background(), SourceFormat: llmprotocol.AnthropicMessagesV1, Headers: headerValues, SemanticRequest: &request}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	require.NoError(t, err)
 	require.NoError(t, commitAgenticSessionDecision(ctx))
 	return agentTurn{decision: decision, model: model, ctx: ctx}
@@ -190,6 +190,13 @@ func TestAClaudeCodeTurnAfterItsCompactionKeepsTheInstructionsStep(t *testing.T)
 			agentToolCall("toolu_2", "Read"), agentToolResult("toolu_2", "package cache"),
 		}},
 		{name: "with nothing after the summary", messages: []map[string]any{agentUserText(claudeCodeSummary)}},
+		{name: "with system reminders before the summary, as 2.1.353 sends it", messages: []map[string]any{
+			{"role": "user", "content": []map[string]any{
+				{"type": "text", "text": "<system-reminder>\nAttribution for git commits you create from here on.\n</system-reminder>\n"},
+				{"type": "text", "text": claudeCodeSummary},
+			}},
+			agentToolCall("toolu_2", "Read"), agentToolResult("toolu_2", "package cache"),
+		}},
 	} {
 		t.Run(sent.name, func(t *testing.T) {
 			router, decider := compactionRouter(t, "start", "up", "elsewhere")

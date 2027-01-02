@@ -1,0 +1,297 @@
+/* Adapted from vllm-project/recipes src/app/globals.css (Apache-2.0); changed: the look of the
+   vLLM Semantic Router's own sites. Two typefaces: Manrope for words, Fragment Mono for what the
+   machines say (model ids, commands, sizes). White or near-black ground, hairlines, one accent. The
+   five levels a recipe climbs keep one color each, from the light blue of the smallest model to the
+   violet of the strongest. Three sizes of heading, two of text. */
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *, .dark));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-manrope), "Manrope Variable", Manrope, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --font-mono: var(--font-fragment), "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* The vLLM-SR mark's two colors (website/static/img/vllm-sr-mark.svg). */
+  --color-vsr-yellow: #fdb515;
+  --color-vsr-blue: #30a2ff;
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-wash: var(--wash);
+  --color-ring: var(--accent);
+  --color-input: var(--border-strong);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-verified: var(--verified);
+  --color-warn: var(--warn);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 20px;
+
+  --text-display: 5rem;
+  --text-display--line-height: 0.98;
+  --text-display--letter-spacing: -0.045em;
+  --text-title: 3rem;
+  --text-title--line-height: 1.06;
+  --text-title--letter-spacing: -0.036em;
+  --text-head: 1.375rem;
+  --text-head--line-height: 1.3;
+  --text-head--letter-spacing: -0.02em;
+  --text-lead: 1.25rem;
+  --text-lead--line-height: 1.5;
+  --text-lead--letter-spacing: -0.012em;
+  --text-body: 1rem;
+  --text-body--line-height: 1.55;
+  --text-small: 0.875rem;
+  --text-small--line-height: 1.5;
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: #1b1f27;
+  --card: #ffffff;
+  --muted: #f5f6f8;
+  --muted-foreground: #4b5363;
+  --border: #e3e6eb;
+  --border-strong: #c9ced6;
+  --accent: #2462e8;
+  --accent-hover: #1d55d0;
+  --on-accent: #ffffff;
+  --accent-text: #1747b8;
+  --wash: #eef3ff;
+  --verified: #1f7a5e;
+  --warn: #8f5a0c;
+
+  /* The levels, smallest model first; -ink for text. */
+  --lv-free: #39a7ff;
+  --lv-fast: #2f86f6;
+  --lv-general: #2462e8;
+  --lv-strong: #4a48df;
+  --lv-max: #6b3bd8;
+  --lv-vision: #fdb515;
+  --lv-fold: #141a63;
+  --lv-free-ink: #0b66b8;
+  --lv-fast-ink: #1c5ec6;
+  --lv-general-ink: #1747b8;
+  --lv-strong-ink: #3f3dcb;
+  --lv-max-ink: #5b2fc4;
+  --band-shade: 0.3;
+
+  /* What a machine says or takes: dark in both themes. */
+  --command-bg: #0f1218;
+  --command-fg: #e6eaf1;
+  --command-dim: #9aa3b4;
+  --command-line: #232934;
+  --code-bg: #eff1f5;
+  --code-fg: #1b1f27;
+  --sh-flag: #aeb9cd;
+  --sh-string: #8fd3b9;
+  --sh-var: #e8c88b;
+  --sh-accent: #8fb3ff;
+  --sh-image: #c3b3ff;
+}
+
+.dark {
+  --background: #0a0c10;
+  --foreground: #eef1f6;
+  --card: #0e1116;
+  --muted: #13161d;
+  --muted-foreground: #b0b8c6;
+  --border: #1f242d;
+  --border-strong: #353c49;
+  --accent: #5b8cff;
+  --accent-hover: #7aa3ff;
+  --on-accent: #0a0c10;
+  --accent-text: #a9c3ff;
+  --wash: #101a33;
+  --verified: #58c7a6;
+  --warn: #e0a84a;
+
+  --lv-free: #6cc3ff;
+  --lv-fast: #5b9dff;
+  --lv-general: #4f7dff;
+  --lv-strong: #7a70ff;
+  --lv-max: #9c6bff;
+  --lv-vision: #fdb515;
+  --lv-fold: #1a1f6e;
+  --lv-free-ink: #8fd0ff;
+  --lv-fast-ink: #8fbaff;
+  --lv-general-ink: #9cb6ff;
+  --lv-strong-ink: #b2abff;
+  --lv-max-ink: #c4a8ff;
+  --band-shade: 0.55;
+
+  --command-bg: #12151c;
+  --command-line: #262c38;
+  --code-bg: #1b1f28;
+  --code-fg: #e6eaf1;
+  color-scheme: dark;
+}
+
+/* The page's width and its margins. */
+@utility wrap {
+  width: min(100% - 5rem, 77.5rem);
+  margin-inline: auto;
+  @media (width < 64rem) {
+    width: min(100% - 4rem, 77.5rem);
+  }
+  @media (width < 40rem) {
+    width: calc(100% - 2.5rem);
+  }
+}
+
+@layer base {
+  body {
+    font-weight: 500;
+    font-size: 1rem;
+    line-height: 1.55;
+    /* Manrope joins two hyphens into a dash; a flag such as --check keeps both. */
+    font-variant-ligatures: no-common-ligatures;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+  code, pre, kbd, .font-mono {
+    font-weight: 400;
+    font-variant-ligatures: none;
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+/* A link with an arrow, and the two buttons. */
+@utility go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  color: var(--accent-text);
+  & svg {
+    transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  &:hover svg {
+    transform: translateX(3px);
+  }
+}
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  height: 3.25rem;
+  padding-inline: 1.5rem;
+  border-radius: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.15s, box-shadow 0.15s;
+  & svg {
+    transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  &:hover svg {
+    transform: translateX(3px);
+  }
+}
+@utility btn-solid {
+  background: var(--accent);
+  color: var(--on-accent);
+  &:hover {
+    background: var(--accent-hover);
+  }
+}
+@utility btn-line {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  &:hover {
+    background: var(--muted);
+  }
+}
+
+html {
+  scroll-padding-top: 5rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Restrained shell highlighting (src/lib/shell-highlight.js). */
+.sh-flag { color: var(--sh-flag); }
+.sh-string { color: var(--sh-string); }
+.sh-var { color: var(--sh-var); }
+.sh-comment, .sh-punct { opacity: 0.55; }
+.sh-command { font-weight: 600; }
+.sh-model { color: var(--sh-accent); font-weight: 600; }
+.sh-image { color: var(--sh-image); font-weight: 600; }
+
+/* Model cards and changelog entries rendered from Markdown. */
+.md { font-size: 0.9375rem; line-height: 1.75; }
+.md :is(h1, h2, h3, h4) { scroll-margin-top: 6rem; }
+.md h1 { display: none; }
+.md h2 { font-size: 1.2rem; font-weight: 700; margin: 1.75rem 0 0.6rem; letter-spacing: -0.01em; }
+.md h3 { font-size: 1.02rem; font-weight: 600; margin: 1.25rem 0 0.4rem; }
+.md p { margin-bottom: 0.75rem; }
+.md ul, .md ol { margin-bottom: 0.75rem; padding-left: 1.4rem; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li { margin-bottom: 0.2rem; }
+.md li::marker { color: var(--muted-foreground); }
+.md a { color: var(--accent-text); overflow-wrap: anywhere; }
+.md a:hover { text-decoration: underline; }
+.md strong { font-weight: 600; }
+.md code { font-family: var(--font-mono); font-size: 0.85em; background: var(--code-bg); color: var(--code-fg); padding: 0.12em 0.38em; border-radius: 4px; overflow-wrap: anywhere; }
+.md pre { background: var(--command-bg); color: var(--command-fg); border-radius: var(--radius-lg); padding: 0.9rem 1.1rem; overflow-x: auto; margin-bottom: 1rem; font-size: 0.8125rem; line-height: 1.7; }
+.md pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.md blockquote { border-left: 3px solid var(--border); padding-left: 1rem; color: var(--muted-foreground); margin-bottom: 0.75rem; }
+.md .md-table { overflow-x: auto; margin-bottom: 1rem; }
+.md table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.md th { text-align: left; font-weight: 600; padding: 0.45rem 0.7rem; border-bottom: 2px solid var(--border); color: var(--muted-foreground); }
+.md td { padding: 0.45rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+.md-compact { font-size: 0.875rem; line-height: 1.65; }
+.md-compact ul { margin-bottom: 0; }
+
+/* ---- The session's band (src/components/SessionStage.jsx) ----
+   Light runs along it once every nine seconds; each turn's words and each model's name light up as
+   it passes. Everything is there without motion. */
+.band-shade { opacity: var(--band-shade); }
+.band-line { fill: none; stroke: #fff; }
+.band-run { fill: none; stroke: #fff; stroke-linecap: round; opacity: 0; }
+
+/* The map's strands (src/components/RecipeMap.jsx): the same light, one after the other. */
+.strands { filter: drop-shadow(0 10px 14px rgb(20 26 99 / 0.16)); }
+.dark .strands { filter: drop-shadow(0 0 16px rgb(91 140 255 / 0.35)); }
+.strand { transition: opacity 0.2s; }
+.strand[data-off] { opacity: 0.16; }
+.strand-run { fill: none; stroke: #fff; stroke-linecap: round; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .strand-run { animation: strand-run 13s linear infinite both; animation-delay: calc(0.6s + var(--i) * 0.9s); }
+  .band-draw { animation: band-draw 1.5s cubic-bezier(0.45, 0, 0.2, 1) both; }
+  .band-run { opacity: 1; animation: band-run 9s linear 1.2s infinite both; }
+  .turn-on { animation: turn-on 9s linear infinite both; animation-delay: calc(1.2s + var(--at) * 9s); }
+}
+@keyframes band-draw { from { clip-path: inset(-80px 100% -80px 0); } to { clip-path: inset(-80px -1200px -80px 0); } }
+.band-down.band-draw { animation-name: band-draw-down; }
+@keyframes band-draw-down { from { clip-path: inset(0 -40px 100% -40px); } to { clip-path: inset(0 -40px -40px -40px); } }
+@keyframes band-run { from { stroke-dashoffset: 40; } to { stroke-dashoffset: -1000; } }
+@keyframes strand-run {
+  0% { stroke-dashoffset: 60; opacity: 1; }
+  11% { stroke-dashoffset: -1000; opacity: 1; }
+  11.1%, 100% { stroke-dashoffset: -1000; opacity: 0; }
+}
+@keyframes turn-on {
+  0% { color: var(--foreground); }
+  10% { color: var(--foreground); }
+  18%, 94% { color: var(--muted-foreground); }
+  100% { color: var(--foreground); }
+}

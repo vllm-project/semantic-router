@@ -2016,6 +2016,12 @@ func TestFallbackCircuitBreakerPrimarySuccessResetsConsecutiveFailures(t *testin
 	if err != nil {
 		t.Fatalf("unexpected error on ctx2: %v", err)
 	}
+	_, err = router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{ResponseBody: &ext_proc.HttpBody{
+		Body: []byte(`{"id":"chatcmpl-2","choices":[{"message":{"role":"assistant","content":"primary"}}]}`), EndOfStream: true,
+	}}, ctx2)
+	if err != nil {
+		t.Fatalf("unexpected error on ctx2's body: %v", err)
+	}
 
 	// 3. Second primary failure (503) -> 1 consecutive failure recorded because previous 200 reset count
 	ctx3 := testFallbackRequestContext("model-primary", []string{"model-primary", "model-fallback-1"})
@@ -2035,6 +2041,36 @@ func TestFallbackCircuitBreakerPrimarySuccessResetsConsecutiveFailures(t *testin
 	}
 	if router.FallbackOrchestrator.CircuitBreaker().Allow(backend) {
 		t.Fatalf("expected %s to be OPEN (disallowed) after 2 consecutive failures", backend)
+	}
+}
+
+// Neither the body of an error nor the answer to a call of the Looper's own is a
+// success of its backend: the failures around it are failures in a row.
+func TestWhatIsNoSuccessOfABackend(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		looper bool
+		body   string
+	}{
+		"an error's body":                    {http.StatusServiceUnavailable, false, `{"error":{"message":"overloaded"}}`},
+		"the answer to a call of the Looper": {http.StatusOK, true, `{"id":"1","choices":[{"message":{"role":"assistant","content":"ok"}}]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy := fallback.DefaultEnabledPolicy()
+			policy.CircuitBreaker.ConsecutiveFailures = 3
+			router, _ := setupFallbackTestRouter(t, policy)
+			breaker := router.FallbackOrchestrator.CircuitBreaker()
+			breaker.RecordFailure("backend-primary")
+			breaker.RecordFailure("backend-primary")
+			ctx := testFallbackRequestContext("model-primary", []string{"model-primary"})
+			ctx.UpstreamStatusCode, ctx.LooperRequest = tc.status, tc.looper
+			_, err := router.handleResponseBody(&ext_proc.ProcessingRequest_ResponseBody{ResponseBody: &ext_proc.HttpBody{
+				Body: []byte(tc.body), EndOfStream: true,
+			}}, ctx)
+			require.NoError(t, err)
+			breaker.RecordFailure("backend-primary")
+			require.Equal(t, fallback.StateOpen, breaker.GetState("backend-primary"))
+		})
 	}
 }
 
@@ -3121,6 +3157,8 @@ func TestFallbackPreservesInflightModelOwnershipDuringSettlement(t *testing.T) {
 
 	router.fallbackCaller = func(callCtx context.Context, model string, body []byte, headers map[string]string) ([]byte, int, error) {
 		if model == candidateModel {
+			require.Zero(t, inflight.Get(primaryModel))
+			require.Equal(t, 2, inflight.Get(candidateModel))
 			return candidateRespJSON, http.StatusOK, nil
 		}
 		return nil, http.StatusInternalServerError, errors.New("unexpected model")

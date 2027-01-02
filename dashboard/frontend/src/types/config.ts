@@ -244,3 +244,7 @@ export interface Listener {
   tls?: ListenerTLS
   identity?: ListenerIdentity
 }
+export interface EntrypointClientAuth {
+  type: string
+  api_key_envs: string[]
+}

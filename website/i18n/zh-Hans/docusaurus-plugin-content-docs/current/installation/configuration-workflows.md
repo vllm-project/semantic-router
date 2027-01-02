@@ -36,7 +36,7 @@ vllm-sr serve --config config.yaml
 激活后，从 **Models → Backend models** 连接物理 Chat 后端。**Routing → Recipes** 有三个 tab：
 
 - **Public models** 发布和管理公开模型入口；
-- **Recipes** 管理入口选择的策略，并列出随 vLLM-SR 安装的内置配方；在内置配方上选择 **Create model** 会把你的模型分配给它的决策并发布它；
+- **Recipes** 管理入口选择的策略，并列出随 vLLM-SR 安装的路由配方；路由配方上的 **Set up this recipe** 给出启动其设置的 `vllm-sr serve --recipe` 命令；
 - **Probes** 检查配方场景，并支持生成或仅路由校验。
 
 **Models → Decision models** 单独提供 **Deploy**、**Playground** 和 **Monitoring** tab，用于管理判断模型部署、测试类型化问题及查看运行时观测。

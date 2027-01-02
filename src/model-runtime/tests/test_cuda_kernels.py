@@ -25,6 +25,14 @@ def fused_module(monkeypatch):
     norm = types.ModuleType("vllm_srun.accel.triton_rms_norm")
     norm.rms_norm = lambda *args: "rms_norm"
     monkeypatch.setitem(sys.modules, "vllm_srun.accel.triton_rms_norm", norm)
+    invariant = types.ModuleType("vllm_srun.accel.triton_invariant_attention")
+    invariant.sdpa = invariant.varlen_attention = lambda *args: None
+    monkeypatch.setitem(
+        sys.modules, "vllm_srun.accel.triton_invariant_attention", invariant
+    )
+    monkeypatch.setattr(
+        "vllm_srun.accel.triton_invariant_attention", invariant, raising=False
+    )
     monkeypatch.setattr(
         cuda,
         "_optional",
@@ -79,9 +87,11 @@ def test_the_receipt_lists_only_the_kernels_the_model_may_select(fused_module):
 def test_the_invariant_rms_norm_runs_only_where_a_model_names_it(fused_module):
     kernels = cuda.CUDAAccelerator().kernels(device("sm_90"))
     assert kernels.select("rms_norm").source == "torch-reference"
+    assert kernels.preferred_source("rms_norm") == "torch-reference"
     kernels.use_variants({"rms_norm": INVARIANT})
     assert kernels.select("rms_norm").source == "triton"
     assert kernels.select("rms_norm").exact
+    assert kernels.preferred_source("rms_norm") == "triton"
 
 
 def test_gpus_before_ampere_have_no_invariant_rms_norm(fused_module):
@@ -134,10 +144,11 @@ def test_varlen_attn_comes_before_the_aten_flash_kernel(fused_module, monkeypatc
     flash_built(monkeypatch, available=True, varlen_attn=varlen_attn)
     kernels = cuda.CUDAAccelerator().kernels(device("sm_89"))
     assert kernels.preferred_source("varlen_attention") == "torch-varlen-attention"
-    assert [kernel.source for kernel in kernels.available["varlen_attention"]] == [
-        "torch-varlen-attention",
-        "torch-reference",
-    ]
+    assert [
+        kernel.source
+        for kernel in kernels.available["varlen_attention"]
+        if kernel.variant is None
+    ] == ["torch-varlen-attention", "torch-reference"]
 
 
 @pytest.fixture(params=[False, True], ids=["without-FLA", "with-FLA"])
@@ -244,3 +255,20 @@ def test_approximate_kernels_need_the_familys_consent(tmp_path, gpu, cpu, consen
         EngineOptions(exact_kernels_only=False),
     )
     assert model.kernels.allow_approximate is consents
+
+
+@pytest.mark.parametrize("arch", ["sm_80", "sm_90"])
+def test_invariant_attention_runs_only_for_models_that_name_it(fused_module, arch):
+    kernels = cuda.CUDAAccelerator().kernels(device(arch))
+    assert kernels.select("sdpa").source == "torch-reference"
+    assert kernels.preferred_source("varlen_attention") == "torch-reference"
+    kernels.use_variants({"sdpa": INVARIANT, "varlen_attention": INVARIANT})
+    assert kernels.select("sdpa").source == "triton-invariant"
+    assert kernels.preferred_source("varlen_attention") == "triton-invariant"
+
+
+def test_invariant_attention_needs_ampere(fused_module):
+    kernels = cuda.CUDAAccelerator().kernels(device("sm_75"))
+    kernels.use_variants({"sdpa": INVARIANT, "varlen_attention": INVARIANT})
+    assert kernels.select("sdpa").source == "torch-reference"
+    assert kernels.preferred_source("varlen_attention") == "torch-reference"

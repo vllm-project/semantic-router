@@ -11,6 +11,7 @@
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/fable-5-2/overview
   family: claude-fable
+  reasoning_family: claude-effort-always-on
   lifecycle: active
   limits:
     context_window_size: 1000000
@@ -21,6 +22,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -50,6 +52,7 @@
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
   family: claude-sonnet
+  reasoning_family: claude-effort-always-on
   lifecycle: active
   limits:
     context_window_size: 1000000
@@ -60,6 +63,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -89,6 +93,7 @@
     type: proprietary_api
     source: https://platform.claude.com/docs/en/models/opus-5-5/overview
   family: claude-opus
+  reasoning_family: claude-effort-always-on-medium
   lifecycle: active
   limits:
     context_window_size: 1000000
@@ -99,6 +104,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -139,6 +145,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -179,6 +186,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text
@@ -219,6 +227,7 @@
   - tools
   - vision
   - long_context
+  - mid_conversation_effort
   modalities:
     input:
     - text

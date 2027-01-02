@@ -305,6 +305,8 @@ def iterations(store, owner, project, previous_id, current_id):
             "Use the same dataset version, split, scorer, fixed model, and run limits"
         )
     old_target, new_target = (p["targets"]["router"] for p in (old_plan, new_plan))
+    if old_target.get("request_params", {}) != new_target.get("request_params", {}):
+        raise ValueError("Use the same Router generation settings for both runs")
     old_prices, new_prices = (t.get("prices", {}) for t in (old_target, new_target))
     price_changed = any(
         old_prices[k] != new_prices[k] for k in old_prices.keys() & new_prices.keys()

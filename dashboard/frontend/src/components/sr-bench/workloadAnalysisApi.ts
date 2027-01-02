@@ -57,6 +57,16 @@ export interface WorkloadOverview {
   spend: { known_cost_usd: number; unknown_calls: number; judge_cost_usd: number }
 }
 
+export type WorkloadDetailedReport = Pick<
+  WorkloadOverview,
+  'verdict' | 'limitations' | 'gates' | 'human_review'
+> & {
+  cases: Array<{
+    event_id: string
+    arms: Record<string, { final?: string; decision?: string; selected_model?: string }>
+  }>
+}
+
 export interface WorkloadIteration {
   previous: { id: string; plan: ComparisonPlan; summary: WorkloadMetrics }
   current: { id: string; plan: ComparisonPlan; summary: WorkloadMetrics }
@@ -75,6 +85,8 @@ const runPath = (project: string, run: string) =>
 export const workloadAnalysisApi = {
   overview: (project: string, run: string, signal: AbortSignal) =>
     request<WorkloadOverview>(`${runPath(project, run)}/overview`, { signal }),
+  report: (project: string, run: string, signal: AbortSignal) =>
+    request<WorkloadDetailedReport>(`${runPath(project, run)}/report`, { signal }),
   iterations: (project: string, previous: string, current: string, signal: AbortSignal) =>
     request<WorkloadIteration>(
       `${projectPath(project)}/iterations?${new URLSearchParams({ previous, current })}`,

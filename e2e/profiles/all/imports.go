@@ -2,6 +2,7 @@ package all
 
 import (
 	"github.com/vllm-project/semantic-router/e2e/pkg/framework"
+	agentharnesses "github.com/vllm-project/semantic-router/e2e/profiles/agent-harnesses"
 	aigateway "github.com/vllm-project/semantic-router/e2e/profiles/ai-gateway"
 	authzrbac "github.com/vllm-project/semantic-router/e2e/profiles/authz-rbac"
 	dashboard "github.com/vllm-project/semantic-router/e2e/profiles/dashboard"
@@ -29,6 +30,7 @@ import (
 	routeaction "github.com/vllm-project/semantic-router/e2e/profiles/route-action"
 	routerreplay "github.com/vllm-project/semantic-router/e2e/profiles/router-replay"
 	routingstrategies "github.com/vllm-project/semantic-router/e2e/profiles/routing-strategies"
+	selectoralgorithms "github.com/vllm-project/semantic-router/e2e/profiles/selector-algorithms"
 	signalrouting "github.com/vllm-project/semantic-router/e2e/profiles/signal-routing"
 	standalone "github.com/vllm-project/semantic-router/e2e/profiles/standalone"
 	streaming "github.com/vllm-project/semantic-router/e2e/profiles/streaming"
@@ -121,6 +123,7 @@ func init() {
 		framework.ProfileCapabilities{LocalImages: providerMockerLocalImages},
 	)
 	register("masking", func() framework.Profile { return masking.NewProfile() }, framework.ProfileCapabilities{LocalImages: providerMockerLocalImages})
+	register("agent-harnesses", func() framework.Profile { return agentharnesses.NewProfile() }, framework.ProfileCapabilities{LocalImages: providerMockerLocalImages})
 	register(
 		"route-action",
 		func() framework.Profile { return routeaction.NewProfile() },
@@ -154,6 +157,11 @@ func init() {
 	register(
 		"router-replay",
 		func() framework.Profile { return routerreplay.NewProfile() },
+		framework.ProfileCapabilities{LocalImages: providerMockerLocalImages},
+	)
+	register(
+		"selector-algorithms",
+		func() framework.Profile { return selectoralgorithms.NewProfile() },
 		framework.ProfileCapabilities{LocalImages: providerMockerLocalImages},
 	)
 	register("routing-strategies", func() framework.Profile { return routingstrategies.NewProfile() }, framework.ProfileCapabilities{LocalImages: providerMockerLocalImages})

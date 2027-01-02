@@ -305,6 +305,33 @@ class WorkloadExecution:
                 (status, self.store._json(payload), payload.get("cost_usd"), identity),
             )
 
+    def release_undispatched(self, job):
+        """Requeue this lease only if no call was ever recorded for the job."""
+        with self.store.connection() as db:
+            run = db.execute(
+                "SELECT status FROM workload_runs WHERE id=%s FOR UPDATE",
+                (job["run_id"],),
+            ).fetchone()
+            if not run or run["status"] not in {"queued", "running"}:
+                return False
+            held = db.execute(
+                "SELECT id FROM workload_jobs WHERE id=%s AND lease_token=%s AND status='running' FOR UPDATE",
+                (job["id"], job["lease_token"]),
+            ).fetchone()
+            if not held:
+                return False
+            attempted = db.execute(
+                "SELECT id FROM workload_attempts WHERE job_id=%s LIMIT 1",
+                (job["id"],),
+            ).fetchone()
+            if attempted:
+                return False
+            db.execute(
+                "UPDATE workload_jobs SET status='queued',lease_token=NULL,lease_until=NULL WHERE id=%s",
+                (job["id"],),
+            )
+        return True
+
     def finish(self, job, status, result):
         with self.store.connection() as db:
             db.execute(

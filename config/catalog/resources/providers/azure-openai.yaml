@@ -7,6 +7,10 @@ protocols:
 - openai/chat-completions@1
 - openai/responses@1
 default_protocol: openai/chat-completions@1
+# no field of its messages, as in OpenAI's API
+reasoning_history: refused
+# as in OpenAI's API
+system_messages: anywhere
 supported_operations:
 - openai/chat-completions@1#create
 - openai/responses@1#create
@@ -28,9 +32,9 @@ auth:
   prefix: ''
   injected_header: x-user-azure-openai-key
 presentation:
-  logo: package:openai
+  logo: package:azure
   monogram: Az
-  monochrome: true
+  monochrome: false
   featured: true
 conformance:
   status: fixture_verified

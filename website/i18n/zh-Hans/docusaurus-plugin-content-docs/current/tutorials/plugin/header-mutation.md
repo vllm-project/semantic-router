@@ -1,4 +1,6 @@
 ---
+title: 请求头修改
+description: header_mutation 是一个路由局部插件，用于添加、更新或删除下游请求头。
 is_mtpe: false
 translation:
   source_commit: "7c874be2"

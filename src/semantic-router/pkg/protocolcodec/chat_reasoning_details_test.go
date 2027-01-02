@@ -398,3 +398,22 @@ func TestChatReasoningDetailsDroppedAliasIsNotReplayed(t *testing.T) {
 		})
 	}
 }
+
+// The Router's own block doesn't repeat the text beside it, as a provider's does. So the
+// text stays, and the request is still what the client sent.
+func TestTheTextBesideASealedBlockStays(t *testing.T) {
+	for format, stays := range map[string]bool{llmprotocol.ReasoningFormatSealed: true, "anthropic-claude-v1": false} {
+		request, envelope, _, err := NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIChatV1, []byte(`{"model":"m","messages":[{"role":"user","content":"hello"},`+
+			`{"role":"assistant","content":"answer","reasoning_content":"Think.","reasoning_details":[{"type":"reasoning.encrypted","format":"`+format+`","data":"d"}]},`+
+			`{"role":"user","content":"more"}]}`))
+		require.NoError(t, err)
+		texts := 0
+		for _, content := range request.Messages[1].Content {
+			if content.Kind == llmprotocol.ContentReasoning && content.Text == "Think." {
+				texts++
+			}
+		}
+		require.Equal(t, stays, texts == 1, format)
+		require.Equal(t, stays, envelope.Request != nil, format)
+	}
+}

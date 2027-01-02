@@ -7,7 +7,6 @@ import {
   MoreHorizontal,
   Plus,
   RefreshCw,
-  Save,
   Split,
   Trash2,
 } from 'lucide-react'
@@ -20,7 +19,6 @@ import {
   Button,
   DetailSheet,
   DetailSheetBody,
-  DetailSheetFooter,
   DetailSheetHeader,
   DropdownMenu,
   DropdownMenuContent,
@@ -37,11 +35,11 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  Tooltip,
   useCopy,
   toast,
 } from '../ui'
 import ConfirmDialog from '../components/ConfirmDialog'
+import ConfigPageEditorFooter from './ConfigPageEditorFooter'
 import ConfigPageSchemaFieldsEditor from './ConfigPageSchemaFieldsEditor'
 import { OptionSelect } from './ConfigPageSchemaFieldsEditorControls'
 import { EntityYamlPanel, TryPromptPanel } from './configPageRoutingScopeViews'
@@ -287,8 +285,7 @@ export default function ConfigPageSignalSheet({
                   )}
                   <DropdownMenuItem
                     onSelect={() => {
-                      copy(savedYaml ?? yaml)
-                      toast.success('Signal YAML copied')
+                      void copy(savedYaml ?? yaml, { success: 'Signal YAML copied' })
                     }}
                   >
                     <FileDown />
@@ -623,55 +620,23 @@ export default function ConfigPageSignalSheet({
             </TabsContent>
           </DetailSheetBody>
         </Tabs>
-        <DetailSheetFooter highlight={dirty}>
-          <span className="min-w-0 truncate text-xs text-muted-foreground">
-            {readOnly
-              ? 'View only'
-              : dirty
-                ? 'Unsaved changes'
-                : 'The Router validates every change when you save.'}
-          </span>
-          <div className="ml-auto flex items-center gap-2">
-            {readOnly ? (
-              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    dirty ? setDraft(JSON.parse(JSON.stringify(target.draft))) : onOpenChange(false)
-                  }
-                >
-                  {dirty ? 'Discard' : 'Close'}
-                </Button>
-                <Tooltip
-                  content={
-                    !availability.supported && tasks.data
-                      ? availability.reason
-                      : dirty || target.mode === 'create'
-                        ? 'Validate and save'
-                        : 'No changes'
-                  }
-                >
-                  <span>
-                    <Button
-                      size="sm"
-                      onClick={() => void save()}
-                      loading={saving}
-                      disabled={!dirty && target.mode !== 'create'}
-                    >
-                      {saving ? null : <Save />}
-                      {target.mode === 'create' ? 'Create signal' : 'Save and apply'}
-                    </Button>
-                  </span>
-                </Tooltip>
-              </>
-            )}
-          </div>
-        </DetailSheetFooter>
+        <ConfigPageEditorFooter
+          readOnly={readOnly}
+          dirty={dirty}
+          saving={saving}
+          creating={target.mode === 'create'}
+          createLabel="Create signal"
+          onClose={() => onOpenChange(false)}
+          onDiscard={() => setDraft(JSON.parse(JSON.stringify(target.draft)))}
+          onSave={() => void save()}
+          saveTooltip={
+            !availability.supported && tasks.data
+              ? availability.reason
+              : dirty || target.mode === 'create'
+                ? 'Validate and save'
+                : 'No changes'
+          }
+        />
       </DetailSheet>
       <ConfirmDialog
         isOpen={confirmDiscard}

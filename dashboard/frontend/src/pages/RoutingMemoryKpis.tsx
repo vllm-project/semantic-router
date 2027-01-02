@@ -14,7 +14,7 @@ import { Card, CopyButton, IconTile, cn, type Tone } from '../ui'
 import type { SessionView } from './routingMemoryTypes'
 import { deltaLabel, formatPercent, formatTokens, formatUsd, runsOf } from './routingMemoryLayout'
 import { harnessName } from '../components/marks/brandMarks'
-import { HarnessMark, LiveDot, ModelLabel } from '../components/marks/BrandMarks'
+import { HarnessMark, LiveDot, ModelLabel } from '../components/marks/BrandMarks.tsx'
 import { MotionNumber } from '../components/marks/MotionNumber'
 
 export function KpiCard({

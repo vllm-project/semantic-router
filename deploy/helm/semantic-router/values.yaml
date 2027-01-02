@@ -4,7 +4,8 @@
 
 # Global settings
 global:
-  # -- Namespace for all resources (if not specified, uses Release.Namespace)
+  # -- Namespace for Router and Dashboard resources (defaults to the release namespace).
+  # Bundled observability Services default to the release namespace; the datasource ConfigMap uses Grafana's namespace.
   namespace: ""
   # -- Optional registry prefix applied to all images (e.g., mirror in China such as registry.cn-hangzhou.aliyuncs.com)
   imageRegistry: ""
@@ -12,11 +13,11 @@ global:
 replicaCount: 1
 
 # -- Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a
-# ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing
-# claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single
-# replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes'
-# default rolling update. A Recreate strategy given here without rollingUpdate also clears
-# server-defaulted rolling parameters.
+# ReadWriteOncePod model or data claim, or a ReadWriteOnce model claim
+# (chart-created, or an existing claim detected with persistence.accessMode auto and not
+# also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses
+# Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy
+# given here without rollingUpdate also clears server-defaulted rolling parameters.
 strategy: {}
 # How client traffic reaches the Router
 gateway:
@@ -113,7 +114,8 @@ service:
     enabled: true
     # -- Metrics port number
     port: 9190
-    # -- Metrics target port
+    # -- Metrics target port. The chart passes it to the Router as
+    # `-metrics-port`, so the Router serves metrics where the Service sends scrapes.
     targetPort: 9190
     # -- Metrics protocol
     protocol: TCP
@@ -215,6 +217,14 @@ extraVolumeMounts: []
 #   - name: ml-models
 #     mountPath: /mnt/ml-models
 #     readOnly: true
+
+# Extra containers (e.g. sidecars) appended to the Router pod after the router container.
+extraContainers: []
+# Example:
+#   - name: classifier
+#     image: ghcr.io/example/classifier:latest
+#     ports:
+#       - containerPort: 8000
 
 # Knowledge base label manifests (labels.json) for routing.signals.kb / global.model_catalog.kbs
 # ConfigMap keys should mirror subpaths under the mount, e.g. privacy/labels.json, mmlu/labels.json
@@ -322,7 +332,9 @@ configOverride: null
 # -- Optional default judgment deployment reference, for example
 # {deployment: primary}. Artifact, device and revision belong in
 # config.global.model_catalog.deployments. Empty preserves the config's choice.
-# A changed deployment reference is applied to the live config on upgrade.
+# A changed deployment reference is applied to the live config on upgrade and
+# carries over its declared deployment while preserving unrelated live edits;
+# a target with no declared deployment fails the render.
 decisionModel: {}
 # Runtime management APIs may update the live Router ConfigMap after install.
 configMap:
@@ -585,6 +597,17 @@ env:
         key: token
         optional: true # Alternative env var name used by huggingface-cli
 
+# Model download endpoint. The Router resolves model references through this
+# endpoint at startup; on a cluster without a direct route to the model hub,
+# point it at an approved mirror.
+modelDownload:
+  # -- Endpoint the Router's startup model download uses, rendered as the single
+  # HF_ENDPOINT container variable. Empty, the Router keeps its own
+  # https://huggingface.co default and the chart renders no variable; an
+  # HF_ENDPOINT entry in `env` or `extraEnv` is rejected only when this value
+  # sets one, so the pod never carries a duplicate key.
+  hfEndpoint: ""
+
 # Additional container env entries merged after `env` (e.g. E2E-only toggles).
 extraEnv: []
 
@@ -724,6 +747,10 @@ dependencies:
         name: "semantic_cache_idx"
         prefix: "doc:"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Redis cache index. 0 takes the
+        # semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "COSINE"
         indexType: "HNSW"
         params:
@@ -750,6 +777,10 @@ dependencies:
         name: "semantic_cache"
         description: "Semantic cache for LLM request-response pairs"
         vectorFieldName: "embedding"
+        # -- Embedding width of the bundled Milvus cache collection. 0 takes
+        # the semantic embedding model's own width; exact-only caching has no
+        # embedding provider, so 0 renders 384 there.
+        dimension: 0
         metricType: "IP"
         index:
           type: "HNSW"
@@ -788,9 +819,8 @@ dependencies:
     prometheus:
       enabled: false
     grafana:
+      # -- Deploy the bundled Grafana. Set its login with `grafana.adminUser` and `grafana.adminPassword`, or `grafana.admin.existingSecret`.
       enabled: false
-      adminUser: "admin"
-      adminPassword: "admin"
 semantic-cache-redis:
   architecture: standalone
   auth:

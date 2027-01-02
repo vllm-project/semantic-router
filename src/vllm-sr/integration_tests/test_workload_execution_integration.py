@@ -177,13 +177,30 @@ def test_paired_run_report_and_restart_ledger(tmp_path):
         )
         assert await_run(judged["id"])["status"] == "completed"
         judged_report = api("GET", "/runs/" + judged["id"] + "/report")
-        assert "judge_not_human_calibrated" in judged_report["limitations"]
+        judged_overview = api("GET", "/runs/" + judged["id"] + "/overview")
+        assert judged_report["verdict"] == judged_overview["verdict"]
+        assert judged_report["verdict"] == "insufficient_evidence"
+        assert judged_report["gates"] == judged_overview["gates"]
+        assert judged_report["cases"][0]["arms"]["router"]["final"]
+        assert judged_report["human_review"] == judged_overview["human_review"]
         assert judged_report["spend"]["judge_known_usd"] > 0
         # Stop the worker, then simulate an expired in-flight lease. Recovery must
         # preserve the uncertain dispatched call, fail the exhausted job, and
         # allow untouched queued cases to be claimed on restart.
         service.workload_worker.close()
         queue = WorkloadExecution(database)
+        shutdown = queue.start(
+            owner, project["id"], plan["id"], "shutdown-before-dispatch"
+        )
+        untouched = queue.claim()
+        assert untouched["run_id"] == shutdown["id"]
+        service.workload_worker._execute(untouched)
+        assert queue.run(owner, project["id"], shutdown["id"])["attempts"] == []
+        retried = WorkloadExecution(database).claim()
+        assert retried["id"] == untouched["id"]
+        queue.cancel(owner, project["id"], shutdown["id"])
+        queue.finish(retried, "cancelled", {"error": "user_cancelled"})
+
         recovery = queue.start(owner, project["id"], plan["id"], "recovery")
         job = queue.claim()
         assert job["run_id"] == recovery["id"]

@@ -6,9 +6,11 @@ import {
   auditTimeLabel,
   buildAuditLogQuery,
   createLatestAuditRequest,
+  isAbortError,
   normalizeAuditLogPage,
   type AuditLog,
 } from './usersAuditLogSupport'
+import { createLatestUsersRequest } from './usersPageSupport'
 
 const auditLog: AuditLog = {
   id: 7,
@@ -81,6 +83,29 @@ describe('users audit log support', () => {
     requests.abort()
     expect(second.signal.aborted).toBe(true)
     expect(second.isCurrent()).toBe(false)
+  })
+
+  it('recognizes abort errors and keeps user-list and audit-log trackers isolated', () => {
+    expect(isAbortError(new DOMException('stale', 'AbortError'))).toBe(true)
+    expect(isAbortError(new Error('network failed'))).toBe(false)
+
+    const userRequests = createLatestUsersRequest()
+    const auditRequests = createLatestAuditRequest()
+    const userFirst = userRequests.start()
+    const auditFirst = auditRequests.start()
+
+    userRequests.start()
+    userRequests.abort()
+    expect(userFirst.signal.aborted).toBe(true)
+    expect(auditFirst.signal.aborted).toBe(false)
+    expect(auditFirst.isCurrent()).toBe(true)
+
+    const userSecond = userRequests.start()
+    auditRequests.start()
+    auditRequests.abort()
+    expect(auditFirst.signal.aborted).toBe(true)
+    expect(userSecond.signal.aborted).toBe(false)
+    expect(userSecond.isCurrent()).toBe(true)
   })
 
   it('keeps the facets the server adds and drops malformed ones', () => {
