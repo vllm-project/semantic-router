@@ -12,7 +12,7 @@ func TestInvitationLifecycleCreatesDashboardIdentityOnce(t *testing.T) {
 
 	invitation, token, err := svc.CreateInvitation(t.Context(), InvitationSpec{
 		Kind: InvitationPersonal, Email: " Builder@Example.com ", Name: " Ada Builder ", Role: RoleWrite,
-	}, admin.ID)
+	}, admin.ID, nil, AuditOrigin{})
 	if err != nil {
 		t.Fatalf("CreateInvitation() error = %v", err)
 	}
@@ -45,11 +45,11 @@ func TestInvitationRotationInvalidatesPreviousLink(t *testing.T) {
 
 	invitation, originalToken, err := svc.CreateInvitation(t.Context(), InvitationSpec{
 		Kind: InvitationPersonal, Email: "reader@example.com", Name: "Reader", Role: RoleRead,
-	}, admin.ID)
+	}, admin.ID, nil, AuditOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, replacementToken, err := svc.RotateInvitation(t.Context(), invitation.ID)
+	_, replacementToken, err := svc.RotateInvitation(t.Context(), invitation.ID, nil, AuditOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestInvitationRejectsExistingDashboardUser(t *testing.T) {
 
 	if _, _, err := svc.CreateInvitation(t.Context(), InvitationSpec{
 		Kind: InvitationPersonal, Email: "existing@example.com", Name: "Existing", Role: RoleRead,
-	}, admin.ID); !errors.Is(err, ErrInvitationUserExists) {
+	}, admin.ID, nil, AuditOrigin{}); !errors.Is(err, ErrInvitationUserExists) {
 		t.Fatalf("CreateInvitation() error = %v, want existing user", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestSharedInvitationAllocatesDistinctUsersUntilCapacity(t *testing.T) {
 
 	invitation, token, err := svc.CreateInvitation(t.Context(), InvitationSpec{
 		Kind: InvitationShared, Role: RoleRead, MaxUses: 2,
-	}, admin.ID)
+	}, admin.ID, nil, AuditOrigin{})
 	if err != nil {
 		t.Fatalf("CreateInvitation() error = %v", err)
 	}

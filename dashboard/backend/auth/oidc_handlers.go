@@ -336,17 +336,19 @@ func oidcCallbackHandler(svc *Service, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := svc.oidc.roleFor(identity.Claims)
-	user, outcome, err := svc.syncOIDCAccount(r, identity, role)
+	user, outcome, err := svc.syncOIDCAccount(r, identity, role, domain)
 	if err != nil {
 		var userID string
 		if user != nil {
 			userID = user.ID
 		}
+		status := http.StatusForbidden
 		if outcome == "" {
 			log.Printf("OIDC account sync failed: %v", err)
 			outcome = "error"
+			status = http.StatusInternalServerError
 		}
-		fail(userID, outcome, http.StatusForbidden, map[string]string{"domain": domain, "role": role})
+		fail(userID, outcome, status, map[string]string{"domain": domain, "role": role})
 		return
 	}
 	token, err := svc.issueTokenForContext(r.Context(), user)
@@ -360,7 +362,9 @@ func oidcCallbackHandler(svc *Service, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookies(w, r, svc, token)
-	svc.auditOIDC(r, user.ID, outcome, http.StatusOK, map[string]string{"role": user.Role, "domain": domain})
+	if outcome == "linked" {
+		svc.auditOIDC(r, user.ID, outcome, http.StatusOK, map[string]string{"role": user.Role, "domain": domain})
+	}
 	http.Redirect(w, r, flow.Next, http.StatusFound)
 }
 
@@ -395,48 +399,85 @@ func (p *oidcProvider) roleFor(claims map[string]any) string {
 }
 
 // syncOIDCAccount finds the account of a verified email or creates it, and
-// sets its role to the mapped one at every sign-in, a demotion included. It
-// returns the outcome to audit; on an error, a non-empty outcome is a refusal
-// the person should see.
-func (s *Service) syncOIDCAccount(r *http.Request, identity *oidcIdentity, role string) (*User, string, error) {
+// sets its role to the mapped one at every sign-in, a demotion included.
+// Account creation and role changes commit alongside their audit row in one
+// transaction; an unchanged account ("linked") is audited once its session opens.
+func (s *Service) syncOIDCAccount(r *http.Request, identity *oidcIdentity, role, domain string) (*User, string, error) {
 	ctx := r.Context()
-	id, _, _, currentRole, status, _, _, _, _, err := s.store.GetUserByEmail(ctx, identity.Email)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	email := strings.ToLower(strings.TrimSpace(identity.Email))
+	origin := auditOrigin(r)
+
+	var existing, user *User
+	var outcome, refusal string
+	err := s.store.withTx(ctx, func(tx *sql.Tx) error {
+		var id, currentRole, status string
+		lookupErr := tx.QueryRowContext(ctx, `SELECT id, role, status FROM users WHERE email = ?`, email).Scan(&id, &currentRole, &status)
+		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+			return lookupErr
+		}
+		if lookupErr == nil {
+			currentRole = canonicalRole(currentRole)
+			existing = &User{ID: id}
+			if status != defaultUserStatusActive {
+				refusal = "disabled"
+				return ErrUserNotActive
+			}
+		}
 		if role == "" {
-			return nil, "role", errors.New("no role for this account")
+			refusal = "role"
+			return errors.New("no role for this account")
 		}
-		name := identity.Name
-		if name == "" {
-			name, _, _ = strings.Cut(identity.Email, "@")
+		normalized, normalizeErr := normalizeRole(role)
+		if normalizeErr != nil {
+			return normalizeErr
 		}
-		user, createErr := s.store.CreateUser(ctx, identity.Email, name, "", role, defaultUserStatusActive)
-		if createErr != nil {
-			return nil, "", createErr
+
+		switch {
+		case existing == nil:
+			name := identity.Name
+			if name == "" {
+				name, _, _ = strings.Cut(identity.Email, "@")
+			}
+			created, createErr := createUser(ctx, tx, email, name, "", normalized, defaultUserStatusActive)
+			if createErr != nil {
+				return createErr
+			}
+			id = created.ID
+			outcome = "created"
+		case normalized != currentRole:
+			if updateErr := updateUserRoleOrStatusTx(ctx, tx, id, normalized, ""); updateErr != nil {
+				return updateErr
+			}
+			outcome = "role_synced"
+		default:
+			outcome = "linked"
 		}
-		return user, "created", s.store.UpdateLoginTime(ctx, user.ID)
-	case err != nil:
-		return nil, "", err
-	}
-	existing := &User{ID: id}
-	if status != defaultUserStatusActive {
-		return existing, "disabled", ErrUserNotActive
-	}
-	if role == "" {
-		return existing, "role", errors.New("no role for this account")
-	}
-	outcome := "linked"
-	if role != currentRole {
-		if _, updateErr := s.store.UpdateUserRoleOrStatus(ctx, id, role, ""); updateErr != nil {
-			return existing, "", updateErr
+
+		if loginErr := updateLoginTime(ctx, tx, id); loginErr != nil {
+			return loginErr
 		}
-		outcome = "role_synced"
+		current, readErr := getUserByID(ctx, tx, id)
+		if readErr != nil {
+			return readErr
+		}
+		user = current
+		if outcome == "linked" {
+			return nil
+		}
+		return auditTx(ctx, tx, origin, AuditLog{
+			UserID:   id,
+			Action:   "auth.oidc." + outcome,
+			Resource: oidcCallbackPath,
+		}, auditExtra{
+			Outcome: outcome,
+			Role:    current.Role,
+			Domain:  domain,
+		})
+	})
+	if err != nil {
+		return existing, refusal, err
 	}
-	if err = s.store.UpdateLoginTime(ctx, id); err != nil {
-		return existing, "", err
-	}
-	user, err := s.store.GetUserByID(ctx, id)
-	return user, outcome, err
+	return user, outcome, nil
 }
 
 // auditOIDC records one sign-in outcome. It never records a token, a code or

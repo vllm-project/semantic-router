@@ -90,7 +90,7 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 
 		// Atomic check-and-create: only one admin can be created via this path even
 		// under concurrent requests (see Service.BootstrapRegister).
-		user, err := svc.BootstrapRegister(r.Context(), req.Email, req.Name, hash)
+		user, err := svc.BootstrapRegister(r.Context(), req.Email, req.Name, hash, auditOrigin(r))
 		if errors.Is(err, ErrBootstrapClosed) {
 			http.Error(w, "bootstrap is disabled", http.StatusConflict)
 			return
@@ -116,7 +116,6 @@ func bootstrapRegisterHandler(svc *Service) http.HandlerFunc {
 		}
 
 		setSessionCookies(w, r, svc, token)
-		writeAudit(r, svc, "user.bootstrap", "/api/auth/bootstrap/register", "")
 		respondJSON(w, LoginResponse{Token: token, User: cloneSessionUser(user, perms)})
 	}
 }

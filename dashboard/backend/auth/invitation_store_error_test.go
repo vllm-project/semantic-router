@@ -18,7 +18,7 @@ func newLookupTestInvitation(t *testing.T) (*Service, *Invitation, string) {
 	}
 	item, token, err := svc.CreateInvitation(t.Context(), InvitationSpec{
 		Email: "invited@example.com", Name: "Invited User", Role: RoleRead,
-	}, admin.ID)
+	}, admin.ID, nil, AuditOrigin{})
 	if err != nil {
 		t.Fatal(err)
 	}

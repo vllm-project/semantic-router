@@ -64,10 +64,10 @@ func TestAdminMutationRevalidatesActorInsideWriteTransaction(t *testing.T) {
 			go func() {
 				switch test.operation {
 				case "role":
-					_, mutationErr := store.UpdateUserRoleOrStatusAuthorized(ctx, actor, target.ID, RoleWrite, "active")
+					_, mutationErr := store.UpdateUserRoleOrStatusAuthorized(ctx, actor, target.ID, RoleWrite, "active", AuditOrigin{})
 					finished <- mutationErr
 				case "delete":
-					finished <- store.DeleteUserAuthorized(ctx, actor, target.ID)
+					finished <- store.DeleteUserAuthorized(ctx, actor, target.ID, AuditOrigin{})
 				case "password":
 					finished <- store.UpdatePasswordAuthorized(ctx, actor, target.ID, "new-hash")
 				}
@@ -155,7 +155,7 @@ func TestAdminInvitationMutationRevalidatesActorInsideWriteTransaction(t *testin
 			var invitation *Invitation
 			var originalDigest string
 			if test.operation != "create" {
-				invitation, err = store.CreateInvitation(ctx, InvitationPersonal, "invitee@example.test", "Invitee", RoleAdmin, "original-digest", admin.ID, 1, time.Now().Add(time.Hour).Unix())
+				invitation, err = store.CreateInvitation(ctx, InvitationPersonal, "invitee@example.test", "Invitee", RoleAdmin, "original-digest", admin.ID, 1, time.Now().Add(time.Hour).Unix(), nil, AuditOrigin{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -174,13 +174,13 @@ func TestAdminInvitationMutationRevalidatesActorInsideWriteTransaction(t *testin
 			go func() {
 				switch test.operation {
 				case "create":
-					_, mutationErr := store.CreateInvitation(ctx, InvitationPersonal, "next@example.test", "Next", RoleAdmin, "next-digest", admin.ID, 1, time.Now().Add(time.Hour).Unix(), actor)
+					_, mutationErr := store.CreateInvitation(ctx, InvitationPersonal, "next@example.test", "Next", RoleAdmin, "next-digest", admin.ID, 1, time.Now().Add(time.Hour).Unix(), &actor, AuditOrigin{})
 					finished <- mutationErr
 				case "rotate":
-					_, mutationErr := store.RotateInvitation(ctx, invitation.ID, "rotated-digest", time.Now().Add(time.Hour).Unix(), actor)
+					_, mutationErr := store.RotateInvitation(ctx, invitation.ID, "rotated-digest", time.Now().Add(time.Hour).Unix(), &actor, AuditOrigin{})
 					finished <- mutationErr
 				case "revoke":
-					finished <- store.RevokeInvitation(ctx, invitation.ID, actor)
+					finished <- store.RevokeInvitation(ctx, invitation.ID, &actor, AuditOrigin{})
 				}
 			}()
 			deadline := time.Now().Add(5 * time.Second)
