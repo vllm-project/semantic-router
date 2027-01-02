@@ -167,6 +167,7 @@ def main() -> int:
                 lambda work: work(),
                 engine_args.max_num_batched_tokens,
                 calibration.gpu_memory(engine.device),
+                integrated=engine.device_info.integrated,
             )
         if chosen is not None:
             engine_args = dataclasses.replace(

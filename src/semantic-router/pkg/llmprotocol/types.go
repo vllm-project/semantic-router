@@ -201,6 +201,10 @@ type Message struct {
 	// ClearAt is when a turn-scoped Anthropic system message stops being read:
 	// next_user_message, or never.
 	ClearAt string `json:",omitempty"`
+	// ExtraContent is the Chat extra_content object of an assistant message a
+	// client sends back. Gemini puts the thought signature of a text answer
+	// there. Like ToolCall.ExtraContent, it is no part of the conversation.
+	ExtraContent json.RawMessage `json:"-"`
 }
 
 type InstructionBlock struct {

@@ -185,17 +185,19 @@ func (f *sessionFallback) refused(callCtx context.Context, outcome routing.Outco
 	model := f.model()
 	refusal := r.noteProviderRefusal(ctx, model, true, false)
 	orch := r.fallbackOrchestratorForContext(ctx)
-	candidate := r.otherVendorCandidate(ctx, refusal.vendor)
-	if f.current != nil || orch == nil || candidate == nil {
-		refusal.settle(ctx, refusalNoOtherVendor)
+	chainCtx, cancel := chainContext(callCtx, orch, ctx)
+	defer cancel()
+	candidate := r.nextOtherVendor(chainCtx, ctx, orch, refusal)
+	if candidate == nil {
 		return f.end()
 	}
-	record := ensureFallbackRecord(orch, ctx, model)
-	record.Attempts = append(record.Attempts, r.refusedAttempt(ctx, model, outcome.Duration))
+	ctx.FallbackRecord.Attempts = append(ctx.FallbackRecord.Attempts, r.refusedAttempt(ctx, model, outcome.Duration))
 	refusal.outcome = refusalRetried
+	ctx.spend.setRefusedAside()
 	step, _, err := f.prepare(callCtx, orch, candidate)
 	if err != nil {
 		refusal.settle(ctx, refusalRetryFailed)
+		ctx.spend.takeRefusedBack()
 		return f.end()
 	}
 	refusal.settle(ctx, refusalRetried)
@@ -263,12 +265,14 @@ func (f *sessionFallback) prepare(
 	candidate, prepared, err := s.router.prepareFallbackCandidate(callCtx, ref, ctx, false)
 	if err != nil {
 		f.restore()
+		orch.ReleaseUncalled(ctx.FallbackRecord)
 		logSkippedFallbackCandidate(ctx, ref, prepared, err)
 		return routing.FallbackStep{}, prepared, err
 	}
 	call, err := s.candidateCall(candidate)
 	if err != nil {
 		f.restore()
+		orch.ReleaseUncalled(ctx.FallbackRecord)
 		prepared = fallback.EvaluationResult{CanFallback: true}
 		logSkippedFallbackCandidate(ctx, ref, prepared, err)
 		return routing.FallbackStep{}, prepared, err
@@ -336,6 +340,15 @@ func nativeFallbackApplies(orch *fallback.Orchestrator, ctx *RequestContext) boo
 		ctx.hasOtherCandidates()
 }
 
+// chainContext bounds a call the Router makes for the native chain by what
+// the policy's total budget has left, as the response-phase fallback's are.
+func chainContext(parent context.Context, orch *fallback.Orchestrator, ctx *RequestContext) (context.Context, context.CancelFunc) {
+	if orch == nil || !orch.Policy().Enabled || orch.Policy().TotalTimeout <= 0 || ctx.ProcessingStartTime.IsZero() {
+		return context.WithCancel(parent)
+	}
+	return context.WithDeadline(parent, ctx.ProcessingStartTime.Add(orch.Policy().TotalTimeout))
+}
+
 // totalTimeoutSpent ends the chain once the policy's total budget is spent,
 // recording it as the response-phase fallback does.
 func totalTimeoutSpent(orch *fallback.Orchestrator, ctx *RequestContext, record *fallback.ExecutionRecord) bool {
@@ -393,6 +406,8 @@ type nativeFallbackResponse struct {
 	candidate *fallbackCandidate
 	status    int
 	duration  time.Duration
+	// successCounted is fallback.AttemptOutcome's.
+	successCounted bool
 }
 
 // beginResponse sets up decoding and accounting for the candidate's body.
@@ -431,10 +446,7 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 	ctx.nativeFallbackResponse = nil
 	record := ctx.FallbackRecord
 	candidate := pending.candidate
-	attempt := fallback.AttemptOutcome{
-		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
-		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
-	}
+	attempt := r.nativeFallbackAttempt(ctx, pending)
 	if failure != "" {
 		attempt.ErrorMessage, attempt.Discarded = failure, true
 		record.Attempts = append(record.Attempts, attempt)
@@ -449,6 +461,16 @@ func (r *OpenAIRouter) finishNativeFallbackResponse(ctx *RequestContext, failure
 		}
 	}
 	r.recordFallbackExecution(ctx)
+}
+
+// nativeFallbackAttempt describes the call of the candidate that answered.
+func (r *OpenAIRouter) nativeFallbackAttempt(ctx *RequestContext, pending *nativeFallbackResponse) fallback.AttemptOutcome {
+	candidate := pending.candidate
+	return fallback.AttemptOutcome{
+		Model: candidate.model, Backend: candidate.dispatch.backendName, Publisher: r.dispatchPublisher(candidate.dispatch),
+		StatusCode: pending.status, Duration: pending.duration, RetrySameModel: retriesRoutedModel(ctx, candidate.model),
+		SuccessCounted: pending.successCounted,
+	}
 }
 
 func (f *sessionFallback) model() string {

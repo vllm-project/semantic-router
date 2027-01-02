@@ -33,9 +33,9 @@ Decision 2.0 模型的解码器骨干网络。族的读出仍由运行时自己�
 | --- | --- |
 | [Kai-0.6B](../supported-models/decision-2/kai-0-6b) | Qwen3 |
 | [Eos-0.8B](../supported-models/decision-2/eos-0-8b)、[Sol-2B](../supported-models/decision-2/sol-2b)、[Nox-4B](../supported-models/decision-2/nox-4b)、[Lux-9B](../supported-models/decision-2/lux-9b) | Qwen3.5 |
+| [Vega-27B](../supported-models/decision-2/vega-27b) | Qwen3.5 加 LoRA |
 
-[Vega-27B](../supported-models/decision-2/vega-27b) 的骨干网络类型相同，但还没有记录。
-其他模型在加载时都会被引擎拒绝：编码器、图像塔、适配器、LoRA 和量化检查点。
+其他模型在加载时都会被引擎拒绝：编码器、图像塔、门控适配器和量化检查点。
 
 它在一块 CUDA GPU 或一块 ROCm gfx942 GPU（AMD Instinct MI300X、MI325X）上运行，并拒绝其他
 设备。在 ROCm 上，Kai-0.6B 和 Eos-0.8B 在一块 MI300X 上检查过，各自的三个参考答案都一致。
@@ -60,9 +60,30 @@ extra 会装上 vLLM 默认的 CUDA 构建。然后安装 extra，并用 `--devi
   （默认 `~/.cache/vllm`）下；之后的启动会复用它。
 - **共享上下文：** 关闭。引擎只运行填充后的行，`--enable-shared-context` 会在启动时失败。
 
+## 用 `vllm serve` 运行 MOBIUS-1 Flash {#mobius-1-flash-with-vllm-serve}
+
+`vllm serve` 也可以直接运行 [MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash)，
+不需要模型运行时的服务器。请把本软件包安装到 vLLM 0.36 或更高版本所在的环境中。vLLM 会找到其中的
+插件，并在自己的 `/v1/systemone` 上回答：
+
+```bash
+pip install ./src/model-runtime
+vllm serve vllm-sr/mobius-1-flash
+```
+
+FP8 和 INT4 软件包的启动方式相同。
+
+- **问题：** `choice`、`noul` 和 `score`，每个请求最多 64 个。它不支持图像、视频，也不支持 `box`、
+  `span` 等扩展类型；这些请交给模型运行时。
+- **GPU：** 一块。它的记录来自一块 MI300X。
+- **速度：** 在 AMD GPU 上，vLLM 不为这个模型保留前缀缓存，所以每个问题都会重新读取状态。模型运行时
+  每个请求只读取一次，在一块 MI300X 上更快。
+
 ## 记录 {#records}
 
 - [与 native 的答案对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-parity.md)：在一块 H200 上，
   400 个 MMLU-Pro 选择中有 1 到 5 个改变，重跑结果完全相同。
 - [与 native 的速度对比](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md)：在一块 H200 上，
   单个请求、每个请求多个问题，以及 1 到 64 个并发客户端。
+- [用 `vllm serve` 运行 MOBIUS-1 Flash](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-flash-vllm.md)：在一块 MI300X 上，
+  与模型运行时的答案和速度对比。

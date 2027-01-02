@@ -461,3 +461,22 @@ func TestRSIHandler_StopDoesNotCancelRollback(t *testing.T) {
 		t.Fatalf("rollback context was canceled by StopLoopHandler: %v", ctxErrDuringRollback)
 	}
 }
+
+func TestRSIHandler_LiveCanaryOffKeepsGraduation(t *testing.T) {
+	h := NewRSIHandler(RSIOptions{Workdir: t.TempDir()})
+	payload, _ := json.Marshal(RSIIntentDTO{Preset: "balanced", AutonomyMode: "auto", LiveCanary: false})
+	rec := httptest.NewRecorder()
+	h.SaveIntentHandler(rec, httptest.NewRequest(http.MethodPut, "/api/rsi/intent", bytes.NewReader(payload)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT intent: got %d body=%s", rec.Code, rec.Body.String())
+	}
+	raw, err := os.ReadFile(h.intentPath())
+	if err != nil {
+		t.Fatalf("read intent: %v", err)
+	}
+	// the control plane's defaults (three shadow days, three canary successes)
+	// stay in force when the intent names no graduation of its own
+	if strings.Contains(string(raw), "require_shadow_days") || strings.Contains(string(raw), "require_canary_successes") {
+		t.Fatalf("intent overrides graduation:\n%s", raw)
+	}
+}

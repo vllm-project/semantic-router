@@ -40,6 +40,7 @@ import {
   astAlgoToInput,
   astModelToInput,
   astPluginRefToInput,
+  namedModels,
   routeDslPreview,
   routeIssues,
   type RouteIssue,
@@ -256,8 +257,9 @@ export function EditorRouteForm({
   const routeName = creating ? normalizeEntityName(name) : route.name
   const issues = routeIssues(routeName, models, algorithm)
   const blocking = issues.filter((issue) => issue.level === 'error').length
+  const savedModels = namedModels(models)
   const dirty =
-    JSON.stringify({ description, priority, when, models, algorithm, plugins }) !==
+    JSON.stringify({ description, priority, when, models: savedModels, algorithm, plugins }) !==
     JSON.stringify({
       description: initial.description,
       priority: initial.priority,
@@ -274,7 +276,7 @@ export function EditorRouteForm({
     description: description.trim() || undefined,
     priority,
     when: when || undefined,
-    models: creating ? models.filter((model) => model.model.trim()) : models,
+    models: savedModels,
     algorithm: algorithm?.algoType ? algorithm : undefined,
     plugins,
   })

@@ -21,6 +21,7 @@ from cli import harness_agy as ha
 from cli import harness_check as hk
 from cli import harness_connect as hc
 from cli import harness_dsh as hd
+from cli import harness_envfile as he
 from cli import harness_openclaw as hw
 from cli import harness_opencode as ho
 from cli import harness_pi as hp
@@ -123,8 +124,8 @@ def _options(
                 type=click.IntRange(min=1),
                 default=None,
                 help="The smallest context window, in tokens, of the models the gateway"
-                " can pick; by default read from the configuration's model cards. Claude"
-                " Code, Codex and Pi then budget with it instead of a window of their own.",
+                " can pick; by default read from the configuration's model cards. The"
+                " harness then budgets with it instead of a window of its own.",
             ),
             theirs(
                 click.option(
@@ -395,6 +396,8 @@ def claude_code(
         plan,
         model,
         [shlex.join(argv) for _, _, argv in steps],
+        gateway=gateway,
+        token=key or token,
     ):
         if check:
             text = _checked_claude_settings("", values, env)
@@ -452,7 +455,6 @@ def claude_code(
             " (1,000,000 tokens in 2.1.323) and says so at start; --context-window sets"
             " the real window."
         )
-    _probe_or_say_why(gateway, "claude-code", model, key or token, doc)
     if check:
         # the settings connect wrote, with the check's own mark beside them
         text = _checked_claude_settings(path.read_text(encoding="utf-8"), {}, env)
@@ -703,7 +705,20 @@ def codex(
     secrets = [token] if from_env else [key] if key else []
     # only the catalog sends reviews to the review entrypoint
     reviewer = review_model if catalog else None
-    if not _run("codex", changes, home, "", doc, dry_run, yes, notes, plan, model):
+    if not _run(
+        "codex",
+        changes,
+        home,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        plan,
+        model,
+        gateway=gateway,
+        token=key or token,
+    ):
         if check:
             overrides = hc.codex_launch_args(
                 gateway,
@@ -762,7 +777,6 @@ def codex(
             f"Codex budgets {model} with a window of its own; --context-window gives"
             " it the gateway's."
         )
-    _probe_or_say_why(gateway, "codex", model, key or token, doc)
     selected = [] if app else ["--profile", profile]
     if check:
         _check(
@@ -804,8 +818,8 @@ def status(as_json):
 
     Read from the undo records beside Claude Code's settings (user and project),
     in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
-    configuration, each DeepSeek Harness profile and Antigravity's
-    configuration; the gateway gets one short request per connection.
+    configuration, each DeepSeek Harness profile, Antigravity's configuration
+    and Copilot CLI's home; the gateway gets one short request per connection.
     """
     env = dict(os.environ)
     cwd = Path.cwd()
@@ -822,6 +836,7 @@ def status(as_json):
         "deepseek-harness": sorted((hd.home(env) / "profiles").glob("*/"))
         or [hd.profile_dir(env, hd.DEFAULT_PROFILE)],
         "antigravity": [ha.config_path(env).parent],
+        "copilot-cli": [he.home(he.COPILOT, env)],
     }
     found = []
     for harness, listed in places.items():
@@ -902,6 +917,7 @@ def _connections(folder: Path, cwd: Path) -> list[dict]:
             + hw.connections(folder)
             + hd.connections(folder)
             + ha.connections(folder)
+            + he.connections(folder)
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise click.ClickException(
@@ -931,6 +947,7 @@ def _status_probe(entry: dict, env: dict[str, str]) -> dict[str, str]:
         "openclaw": hw.FILE,
         "deepseek-harness": hd.FILE,
         "antigravity": ha.FILE,
+        "copilot-cli": he.FILE,
     }.get(harness)
     moved = [
         item["path"]
@@ -1015,6 +1032,7 @@ def _show_status(entry: dict) -> None:
         "openclaw": f"provider {hc.PROVIDER}",
         "deepseek-harness": f"profile {entry.get('profile')}",
         "antigravity": "gateway mode",
+        "copilot-cli": f"shell file {he.FILE}",
     }[harness]
     heading(f"{harness} ({where})")
     window = entry["context_window"]
@@ -1128,8 +1146,12 @@ def _run(
     plan=(),
     model=None,
     delegation=(),
+    *,
+    gateway,
+    token,
 ):
-    """Show the changes, check the Router configuration, and write; False on a dry run."""
+    """Show the changes, check the Router configuration and the gateway, and write;
+    False on a dry run, which asks the gateway nothing."""
     heading(f"vllm-sr connect {harness}")
     # what the diffs are worked out from: a file that holds anything else by the
     # time it is written is refused, not merged
@@ -1165,6 +1187,7 @@ def _run(
     if dry_run:
         echo("Dry run: nothing was written.")
         return False
+    _probe_or_say_why(gateway, harness, model, token, doc)
     if all(change.old_text() == change.new_text() for change in changes):
         success("Nothing to change: the files already hold these settings.")
         return True
@@ -1434,7 +1457,7 @@ def _launch(
             raise click.exceptions.Exit(0)
         if settings is not None:
             hc.write_private(path, json.dumps(settings, indent=2))
-        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        _probe_or_say_why(gateway, harness, model, token, doc, starting=True)
         env = dict(os.environ) if env is None else env
         if session_id:
             env = {**env, hs.SESSION_ENV: session_id}
@@ -1488,7 +1511,7 @@ def _launch_with(
         if dry_run:
             echo("Dry run: nothing was started.")
             raise click.exceptions.Exit(0)
-        _probe_or_say_why(gateway, harness, model, token, doc, written=False)
+        _probe_or_say_why(gateway, harness, model, token, doc, starting=True)
         session_id = overlay.get(hs.SESSION_ENV) or hs.session_id()
         env = {**os.environ, **overlay, hs.SESSION_ENV: session_id}
         where = hs.Workspace(Path.cwd())
@@ -2061,31 +2084,26 @@ def _caller_login(harness: str, doc: dict | None, model: str, **called) -> bool:
     return login
 
 
-def _probe_or_say_why(gateway, harness, model, token, doc, written=True) -> None:
+def _probe_or_say_why(gateway, harness, model, token, doc, starting=False) -> None:
     if rc.caller_provider(doc, model) is not None:
         echo(
             f"Not probed: the gateway answers only on the login {_title(harness)}"
             " itself sends, which this command does not hold."
         )
         return
-    _probe(gateway, harness, model, token, written)
+    _probe(gateway, harness, model, token, starting)
 
 
 def _probe(
-    gateway: str, harness: str, model: str, token: str, written: bool = True
+    gateway: str, harness: str, model: str, token: str, starting: bool = False
 ) -> None:
     """A basic reply, then a streamed tool loop, each on its own line."""
     for result in rc.probe_gateway(gateway, harness, model, token):
         if not result.ok:
             raise click.ClickException(
                 f"{result.name}: failed. {result.detail}\n"
-                + (
-                    "The changes above stay written: fix what failed and run this"
-                    " command again, or take them back with --undo."
-                    if written
-                    else f"{harness} was not started: fix what failed and run this"
-                    " command again."
-                )
+                + (f"{harness} was not started" if starting else "Nothing was written")
+                + ": fix what failed and run this command again."
             )
         report = success if result.tested else warning
         report(
