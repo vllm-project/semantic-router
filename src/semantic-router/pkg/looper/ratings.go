@@ -86,12 +86,24 @@ func (l *RatingsLooper) Execute(ctx context.Context, req *Request) (*Response, e
 		go func(idx int, ref config.ModelRef) {
 			defer wg.Done()
 
-			sem <- struct{}{}        // Acquire semaphore
-			defer func() { <-sem }() // Release semaphore
-
 			modelName := ref.Model
 			if ref.LoRAName != "" {
 				modelName = ref.LoRAName
+			}
+
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				recordRatingsFailure(req.DecisionName, modelName, idx, ctx.Err(), &mu, errors)
+				return
+			}
+			defer func() { <-sem }()
+
+			// Re-check after acquiring the semaphore: when ctx.Done() is already
+			// closed, select may choose the semaphore send at random.
+			if err := ctx.Err(); err != nil {
+				recordRatingsFailure(req.DecisionName, modelName, idx, err, &mu, errors)
+				return
 			}
 
 			// Get access key from model params
@@ -122,23 +134,14 @@ func (l *RatingsLooper) Execute(ctx context.Context, req *Request) (*Response, e
 					Mode:         responseMode(req.IsStreaming),
 				},
 			)
-
-			mu.Lock()
-			defer mu.Unlock()
-
 			if err != nil {
-				logging.ComponentWarnEvent("looper", "model_dispatch_failed", map[string]interface{}{
-					"looper":    "ratings",
-					"decision":  req.DecisionName,
-					"model_ref": modelName,
-					"slot":      idx + 1,
-					"error":     err.Error(),
-				})
-				errors[idx] = err
-			} else {
-				responses[idx] = resp
-				modelsUsed[idx] = modelName
+				recordRatingsFailure(req.DecisionName, modelName, idx, err, &mu, errors)
+				return
 			}
+			mu.Lock()
+			responses[idx] = resp
+			modelsUsed[idx] = modelName
+			mu.Unlock()
 		}(i, modelRef)
 	}
 
@@ -165,6 +168,9 @@ func (l *RatingsLooper) Execute(ctx context.Context, req *Request) (*Response, e
 	}
 
 	if len(successResponses) == 0 {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("all models failed: %w", ctxErr)
+		}
 		return nil, fmt.Errorf("all models failed")
 	}
 
@@ -183,6 +189,19 @@ func (l *RatingsLooper) Execute(ctx context.Context, req *Request) (*Response, e
 		return l.formatRatingsStreamingResponse(successResponses, successModels, iterations)
 	}
 	return l.formatRatingsJSONResponse(successResponses, successModels, iterations)
+}
+
+func recordRatingsFailure(decisionName, modelName string, idx int, err error, mu *sync.Mutex, errs []error) {
+	mu.Lock()
+	defer mu.Unlock()
+	logging.ComponentWarnEvent("looper", "model_dispatch_failed", map[string]interface{}{
+		"looper":    "ratings",
+		"decision":  decisionName,
+		"model_ref": modelName,
+		"slot":      idx + 1,
+		"error":     err.Error(),
+	})
+	errs[idx] = err
 }
 
 // formatRatingsJSONResponse creates a response with multiple choices (one per model)
