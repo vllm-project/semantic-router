@@ -107,10 +107,10 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 // cost, spend, session telemetry and the token estimator.
 func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *llmprotocol.Response, completionLatency time.Duration) {
 	usage := r.takeNeutralResponseUsage(ctx)
-	observeUpstreamResponse(ctx, response.Model, usage)
+	observeUpstreamResponse(ctx, response.Model, upstreamSpanUsage(ctx, usage))
 	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
-	r.calibrateTokenEstimator(ctx, usage.promptTokens)
+	r.calibrateTokenEstimator(ctx, upstreamSpanUsage(ctx, usage).promptTokens)
 }
 
 // finalizeResponsePolicy runs the shared response-stage processing across normal and fallback paths:
