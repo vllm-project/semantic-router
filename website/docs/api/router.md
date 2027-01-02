@@ -932,6 +932,36 @@ makes to [keep a prompt cached while tools run](../tutorials/plugin/prompt-cache
 `llm_prompt_cache_warm_reads_total{model,result}` counts those, and each is an
 outcome of the request's record.
 
+Two more counters show how much of the cache the Router expects is no longer
+there. Until the cache TTL ends, the Router takes the prefix that a session's
+last answer read or wrote to be in the model's cache, or its whole prompt when
+the backend reports reads only. `llm_provider_cache_expected_tokens_total{model}`
+adds that prefix when the session's next turn reaches the same model, and
+`llm_provider_cache_missing_tokens_total{model}` adds the part of it the turn did
+not read. Their ratio is the missing share:
+
+```promql
+sum by (model) (increase(llm_provider_cache_missing_tokens_total[1h]))
+  / sum by (model) (increase(llm_provider_cache_expected_tokens_total[1h]))
+```
+
+A turn is left out when its reads say nothing about the cache:
+
+- the previous answer came from another model or was older than the cache TTL
+  when the turn came in, so nothing is expected;
+- the session got another answer while the turn ran, so the prefix that the turn
+  was routed by is no longer known;
+- the turn or the previous answer has no reported cache count;
+- the prompt did not grow, since an edited or compacted prompt no longer starts
+  with the prefix;
+- it is an agent's side call, or a Looper answer, whose usage sums several calls.
+
+The missing share is an observed gap. It does not prove that the prefix of a
+given session was evicted: an edited prompt that still grew counts as missing,
+and so does a turn that lands on another replica of a self-hosted model. An
+engine that caches whole blocks also leaves a small share missing on every turn,
+because the end of a prompt is not read back.
+
 With complete usage and configured prices:
 
 - `no_cache_cost` prices all input at the **selected model's standard input

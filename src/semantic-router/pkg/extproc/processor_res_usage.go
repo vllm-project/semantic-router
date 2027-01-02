@@ -102,6 +102,7 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	}
 
 	if totalTokens > 0 {
+		r.recordExpectedProviderCache(ctx, usage)
 		recordSessionTurn(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
 	} else if responseUsageHasPricableBreakdown(usage) {
 		endSessionHold(ctx, false) // the provider counted, and counted nothing

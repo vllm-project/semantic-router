@@ -9,9 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
 // providerCacheUsageResponses decodes one provider reply, once buffered and
@@ -103,4 +105,73 @@ func TestProviderCacheUsageMetricsKeepMissingUsageApartFromZero(t *testing.T) {
 	ctx.LooperStreamingActive = true
 	recordProviderCacheUsageMetrics(ctx, router.buildReplayUsageCost(ctx, router.takeNeutralResponseUsage(ctx)))
 	require.False(t, metrics.ProviderCacheReadTokens.DeleteLabelValues(model), "a streaming Looper's synthesis call was counted")
+}
+
+// The session's previous answer left 1000 tokens in the cache a minute ago, and
+// the next turn, of 1500, which came in 20 seconds ago, reads all or part of them.
+func TestExpectedProviderCacheCountsWhatTheNextTurnNoLongerReads(t *testing.T) {
+	const model = "provider-cache-expected"
+	router := providerCacheUsageRouter(model)
+	for _, tc := range []struct {
+		name              string
+		previous          func(*sessiontelemetry.SessionUsageParams)
+		turn              func(*RequestContext, *responseUsageMetrics)
+		expected, missing float64
+	}{
+		{name: "a warm prefix", expected: 1000},
+		{name: "an evicted prefix", expected: 1000, missing: 800, turn: func(_ *RequestContext, usage *responseUsageMetrics) {
+			usage.cachedPromptTokens = 200
+		}},
+		{name: "a backend that reports reads only leaves its whole prompt", expected: 1000, previous: func(p *sessiontelemetry.SessionUsageParams) {
+			p.CacheWriteTokens, p.CacheReadsOnly = 0, true
+		}},
+		{name: "an hour-long write", expected: 1000, previous: func(p *sessiontelemetry.SessionUsageParams) {
+			p.CacheWrite1hTokens, p.Timestamp = 400, p.Timestamp.Add(-10*time.Minute)
+		}},
+		{name: "an expired TTL", previous: func(p *sessiontelemetry.SessionUsageParams) { p.Timestamp = p.Timestamp.Add(-10 * time.Minute) }},
+		{name: "another model", previous: func(p *sessiontelemetry.SessionUsageParams) { p.Model = "other" }},
+		{name: "a previous answer without cache counts", previous: func(p *sessiontelemetry.SessionUsageParams) { p.CacheReported = false }},
+		{name: "a compacted prompt", turn: func(_ *RequestContext, usage *responseUsageMetrics) { usage.promptTokens = 900 }},
+		{name: "a turn without a read count", turn: func(_ *RequestContext, usage *responseUsageMetrics) {
+			usage.cachedPromptTokens, usage.cachedPromptTokensReported = 0, false
+		}},
+		{name: "a turn that ends after the TTL", expected: 1000, previous: func(p *sessiontelemetry.SessionUsageParams) {
+			p.Timestamp = p.Timestamp.Add(-250 * time.Second)
+		}},
+		{name: "a session that got another answer meanwhile", previous: func(p *sessiontelemetry.SessionUsageParams) { p.Timestamp = time.Now() }},
+		{name: "a side call without protection", turn: func(ctx *RequestContext, _ *responseUsageMetrics) {
+			ctx.Headers = map[string]string{headers.XClaudeCodeRequestClass: "compaction"}
+		}},
+		{name: "a streaming Looper", turn: func(ctx *RequestContext, _ *responseUsageMetrics) { ctx.LooperStreamingActive = true }},
+	} {
+		for path, report := range map[string]func(*RequestContext, time.Duration, responseUsageMetrics){
+			"buffered": router.reportNonStreamingUsage, "streamed": router.reportSemanticStreamingUsage,
+		} {
+			t.Run(tc.name+"/"+path, func(t *testing.T) {
+				sessiontelemetry.ResetRouterSessionMemoryForTesting()
+				t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
+				metrics.ProviderCacheExpectedTokens.DeleteLabelValues(model)
+				metrics.ProviderCacheMissingTokens.DeleteLabelValues(model)
+				ctx := &RequestContext{SessionID: t.Name(), RequestModel: model, StartTime: time.Now().Add(-20 * time.Second)}
+				previous := sessiontelemetry.SessionUsageParams{
+					SessionID: routingSessionStateKey(ctx), Model: model, PromptTokens: 1000, CachedPromptTokens: 600,
+					CacheWriteTokens: 400, CacheReported: true, Timestamp: time.Now().Add(-time.Minute),
+				}
+				usage := responseUsageMetrics{
+					promptTokens: 1500, promptTokensReported: true, cachedPromptTokens: 1000, cachedPromptTokensReported: true,
+					completionTokens: 10, completionTokensReported: true,
+				}
+				if tc.previous != nil {
+					tc.previous(&previous)
+				}
+				if tc.turn != nil {
+					tc.turn(ctx, &usage)
+				}
+				sessiontelemetry.RecordSessionUsage(previous)
+				report(ctx, time.Second, usage)
+				require.Equal(t, tc.expected, testutil.ToFloat64(metrics.ProviderCacheExpectedTokens.WithLabelValues(model)))
+				require.Equal(t, tc.missing, testutil.ToFloat64(metrics.ProviderCacheMissingTokens.WithLabelValues(model)))
+			})
+		}
+	}
 }

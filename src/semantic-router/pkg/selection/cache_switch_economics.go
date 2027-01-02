@@ -98,11 +98,10 @@ func EvaluateCacheSwitch(in CacheSwitchInput) CacheSwitchEconomics {
 	current, proposed := in.Rates[in.Current], in.Rates[in.Proposed]
 	usage := modelpricing.Normalize(in.Receipt.Usage)
 	writeRate := proposed.EffectiveCacheWritePer1M()
-	out.CacheTTLSeconds = float64(in.Config.CacheTTLSeconds)
 	if usage.CacheWrite1hTokens > 0 {
 		writeRate = proposed.EffectiveCacheWrite1hPer1M()
-		out.CacheTTLSeconds = math.Max(out.CacheTTLSeconds, oneHourCacheTTLSeconds)
 	}
+	out.CacheTTLSeconds = receiptCacheTTLSeconds(in.Receipt, in.Config)
 	out.Currency = current.Currency
 	warm := warmTurnUsage(in.Receipt)
 	out.CachedPrefixTokens = warm.CachedInputTokens
@@ -133,6 +132,25 @@ func warmTurnUsage(receipt *modelpricing.Receipt) modelpricing.Usage {
 		CachedInputTokens: cached,
 		CompletionTokens:  usage.CompletionTokens,
 	}
+}
+
+// receiptCacheTTLSeconds is how long the receipt's cache entries live after it.
+func receiptCacheTTLSeconds(receipt *modelpricing.Receipt, cfg config.CacheEconomicsConfig) float64 {
+	ttl := float64(cfg.CacheTTLSeconds)
+	if modelpricing.Normalize(receipt.Usage).CacheWrite1hTokens > 0 {
+		ttl = math.Max(ttl, oneHourCacheTTLSeconds)
+	}
+	return ttl
+}
+
+// WarmPrefixTokens is the prompt prefix EvaluateCacheSwitch takes to be in the
+// cache of the receipt's model at age: the prefix the receipt left there, and
+// none once its TTL ended.
+func WarmPrefixTokens(receipt *modelpricing.Receipt, age time.Duration, cfg config.CacheEconomicsConfig) int {
+	if age.Seconds() >= receiptCacheTTLSeconds(receipt, cfg) {
+		return 0
+	}
+	return warmTurnUsage(receipt).CachedInputTokens
 }
 
 func cacheSwitchVerdict(e CacheSwitchEconomics) (string, string) {
