@@ -124,6 +124,29 @@ func TestARefusedFallbackCandidateIsAskedOfAnUntriedVendor(t *testing.T) {
 	}
 }
 
+// A refused fallback candidate's call keeps the usage it reported, and no
+// cost, in the fallback record, as any refused call does.
+func TestARefusedFallbackCandidateKeepsItsUsage(t *testing.T) {
+	h := newServedModelHarness(t, withRefusedFallback("{model: fail-msg}, {model: refuse-msg}, {model: other-chat}", switchVendor))
+	call := h.send(t, "/v1/messages", messagesBody(t, false, agentUserText("REFUSEDFALLBACK explain the check")))
+	require.Equal(t, http.StatusOK, call.status)
+	outcomes := fallbackOutcomes(call.record)
+	require.Len(t, outcomes, 1)
+	var record fallback.ExecutionRecord
+	require.NoError(t, json.Unmarshal([]byte(outcomes[0].Metadata["execution_record"]), &record))
+	var refused *fallback.AttemptOutcome
+	for index := range record.Attempts {
+		if record.Attempts[index].Model == "refuse-msg" {
+			refused = &record.Attempts[index]
+		}
+	}
+	require.NotNil(t, refused)
+	require.True(t, refused.Discarded)
+	require.Equal(t, 200, refused.PromptTokens)
+	require.Equal(t, 3, refused.CompletionTokens)
+	require.Nil(t, refused.Cost)
+}
+
 // eachDeployment runs test with a Router in the standalone gateway and one
 // behind Envoy, whose config edits build.
 func eachDeployment(t *testing.T, test func(t *testing.T, h *servedModelHarness), edits ...func(string) string) {

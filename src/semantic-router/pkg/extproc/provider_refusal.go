@@ -284,6 +284,9 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 		chainCtx, cancel := chainContext(callCtx, orch, ctx)
 		defer cancel()
 		attempt := r.nativeFallbackAttempt(ctx, pending)
+		// A refused candidate's answer was a call too: it keeps its usage and
+		// charge and, refused, none of the request's cost.
+		noteAttemptUsage(&attempt, response.Usage)
 		answer, _ := r.retryRefusedCandidate(chainCtx, ctx, orch, response, &attempt, commit,
 			dispatchState{rateLimit: ctx.RateLimitCtx, diagnostics: ctx.ProtocolDiagnostics})
 		pending.successCounted = attempt.SuccessCounted
@@ -306,7 +309,12 @@ func (r *OpenAIRouter) retryRefusedAnswer(ctx *RequestContext, response *llmprot
 	if !ctx.ProcessingStartTime.IsZero() {
 		refusedFor = time.Since(ctx.ProcessingStartTime)
 	}
-	ctx.FallbackRecord.Attempts = append(ctx.FallbackRecord.Attempts, r.refusedAttempt(ctx, model, refusedFor))
+	refused := r.refusedAttempt(ctx, model, refusedFor)
+	// The refused answer was a call: it keeps the usage and charge it
+	// reported, while its cost stays out of the request's, as a failed
+	// attempt's does.
+	noteAttemptUsage(&refused, response.Usage)
+	ctx.FallbackRecord.Attempts = append(ctx.FallbackRecord.Attempts, refused)
 	defer r.recordFallbackExecution(ctx)
 	answer, _ := r.askOtherVendor(callCtx, ctx, orch, refusal, candidate, commit)
 	return answer

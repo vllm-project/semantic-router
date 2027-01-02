@@ -431,9 +431,22 @@ type AttemptOutcome struct {
 	PromptTokens      int           `json:"prompt_tokens"`
 	CompletionTokens  int           `json:"completion_tokens"`
 	TotalTokens       int           `json:"total_tokens"`
-	Cost              float64       `json:"cost,omitempty"`
-	Currency          string        `json:"currency,omitempty"`
-	Discarded         bool          `json:"discarded"`
+	// Cost is what the attempt's call cost in Currency, as Replay records a
+	// call's cost: what its gateway billed, or its usage at the model's
+	// rates, as CostSource says (billed or priced). A zero is kept; nil when
+	// neither is known. Only the attempt whose answer the Router settled has
+	// one, the request's own cost, even when a guard then refused that answer
+	// or its stream was cut short; the failed attempts before it keep their
+	// cost out of the request's.
+	Cost       *float64 `json:"cost,omitempty"`
+	Currency   string   `json:"currency,omitempty"`
+	CostSource string   `json:"cost_source,omitempty"`
+	// ReportedCharge is what the attempt's gateway reported it charged in a
+	// unit of its own, ReportedChargeUnit, such as OpenRouter's credits; nil
+	// when it reported none. It is never summed with Cost.
+	ReportedCharge     *float64 `json:"reported_charge,omitempty"`
+	ReportedChargeUnit string   `json:"reported_charge_unit,omitempty"`
+	Discarded          bool     `json:"discarded"`
 	// ContextLengthExceeded marks a backend's refusal of the prompt as longer
 	// than its window. Such a client error may still fall back, to a
 	// candidate with a wider window.

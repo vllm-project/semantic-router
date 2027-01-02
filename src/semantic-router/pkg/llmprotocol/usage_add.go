@@ -8,7 +8,8 @@ import (
 // AddUsage is the usage of two calls that answered one request: each count
 // is the sum of both, authoritative only when both are, and unknown when
 // either call did not report it. The billed cost follows the same rule: the
-// sum of both charges, or none when either call reported none.
+// sum of both charges, or none when either call reported none. So does a
+// gateway's charge in its own unit, which two units never sum.
 func AddUsage(left, right Usage) (Usage, error) {
 	if left.State != UsageAvailable || right.State != UsageAvailable {
 		return Usage{State: UsageUnavailable}, nil
@@ -37,6 +38,7 @@ func AddUsage(left, right Usage) (Usage, error) {
 		*pair.target = sum
 	}
 	result.BilledCost = addBilledCost(left.BilledCost, right.BilledCost)
+	result.ReportedCharge = addReportedCharge(left.ReportedCharge, right.ReportedCharge)
 	return result, nil
 }
 
@@ -49,6 +51,16 @@ func addBilledCost(left, right *float64) *float64 {
 	}
 	sum := *left + *right
 	return ProviderBilledCost(&sum)
+}
+
+// addReportedCharge sums two calls' gateway charges in their one unit, and
+// reports none when either call reported none or the units differ.
+func addReportedCharge(left, right *Charge) *Charge {
+	if left == nil || right == nil || left.Unit != right.Unit {
+		return nil
+	}
+	sum := left.Amount + right.Amount
+	return GatewayCharge(&sum, left.Unit)
 }
 
 func addTokenCount(left, right TokenCount) (TokenCount, error) {

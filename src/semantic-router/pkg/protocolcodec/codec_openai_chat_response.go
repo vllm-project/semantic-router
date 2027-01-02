@@ -41,7 +41,7 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
-	if err = decodeChatResponseUsage(wire.Usage, &response); err != nil {
+	if err = decodeChatResponseUsage(wire.Usage, &response, policy.ResponseVendor); err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	// A same-format encode may replay the response byte-for-byte. OpenRouter's
@@ -127,11 +127,12 @@ func (wire chatResponseWire) hasLiteLLMDecorations() bool {
 func decodeChatResponseUsage(
 	wire *chatUsageWire,
 	response *llmprotocol.Response,
+	vendor llmprotocol.ResponseVendor,
 ) error {
 	if wire == nil {
 		return nil
 	}
-	usage, err := decodeChatUsage(*wire)
+	usage, err := decodeChatUsage(*wire, vendor)
 	if err != nil {
 		return err
 	}
@@ -273,7 +274,7 @@ func decodeChatTokenLogprobs(wire *chatLogprobsWire) []llmprotocol.TokenLogprob 
 	return tokens
 }
 
-func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
+func decodeChatUsage(wire chatUsageWire, vendor llmprotocol.ResponseVendor) (llmprotocol.Usage, error) {
 	usage := llmprotocol.Usage{
 		State:           llmprotocol.UsageAvailable,
 		InputUncached:   unknownCount(),
@@ -313,6 +314,13 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 			wire.PromptTokens, wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, wire.TotalTokens, llmprotocol.UsageDerived)
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
+	if vendor == llmprotocol.ResponseVendorOpenRouter {
+		// OpenRouter's cost is its charge for the call, in credits. Its
+		// cost_details say what upstream providers charged OpenRouter, which
+		// is not the customer's charge, so nothing stands in for a missing
+		// cost. Another backend's cost has no unit the Router knows.
+		usage.ReportedCharge = llmprotocol.GatewayCharge(wire.Cost, llmprotocol.ChargeUnitCredits)
+	}
 	return usage, nil
 }
 

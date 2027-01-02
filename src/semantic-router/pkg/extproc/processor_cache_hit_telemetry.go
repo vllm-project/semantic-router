@@ -82,6 +82,8 @@ func (r *OpenAIRouter) buildCacheHitReplayUsage(
 	replayUsage.ActualCost = replayFloat64Ptr(0)
 	if replayUsage.CostAccounting != nil {
 		replayUsage.CostAccounting.CostSource = ""
+		// Nor did a gateway charge the hit for the call its cached reply reports.
+		replayUsage.CostAccounting.ReportedCharge, replayUsage.CostAccounting.ReportedChargeUnit = nil, ""
 	}
 	if replayUsage.BaselineCost != nil {
 		replayUsage.CostSavings = replayFloat64Ptr(*replayUsage.BaselineCost)

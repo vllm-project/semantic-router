@@ -55,12 +55,13 @@ func (a *replayCostAccumulator) add(record routerreplay.RoutingRecord) {
 	// calls, such as an escalation whose last attempt failed, paid for them.
 	modelPriced := a.addModelCost(record)
 	routerPriced, routerGap := a.addRouterCalls(record)
+	attemptGap := replayUnpricedAttemptsReason(record)
 	if record.LifecycleState != routerreplay.LifecycleCompleted {
 		// Its cost may still miss calls, unless the Router refused the answer
 		// of a priced call or a stream cut short is priced at the usage it
 		// reported, and only a completed request is compared with a baseline.
 		partial := record.CostAccounting != nil && record.CostAccounting.PartialUsage
-		complete := modelPriced && routerGap == "" && (replayRouterRefused(record) || partial)
+		complete := modelPriced && routerGap == "" && attemptGap == "" && (replayRouterRefused(record) || partial)
 		a.countRecord(modelPriced || routerPriced, complete, store.UnpricedNotCompleted)
 		return
 	}
@@ -72,7 +73,20 @@ func (a *replayCostAccumulator) add(record routerreplay.RoutingRecord) {
 	if gap == "" {
 		gap = routerGap
 	}
+	if gap == "" {
+		gap = attemptGap
+	}
 	a.countRecord(modelPriced || routerPriced, gap == "", gap)
+}
+
+// replayUnpricedAttemptsReason says why a record's cost leaves out the
+// failed calls of its fallback chain, whose cost is unknown; empty when it
+// leaves out none.
+func replayUnpricedAttemptsReason(record routerreplay.RoutingRecord) string {
+	if record.CostAccounting == nil || record.CostAccounting.UnpricedAttempts == 0 {
+		return ""
+	}
+	return store.UnpricedFallbackAttempt
 }
 
 // addModelCost totals the selected model's priced cost and reports whether
