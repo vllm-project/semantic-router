@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from cli.rsi.planes import plane_for_layer
+
 LAYERS = ("recipe", "system", "model")
 
 _MUTABLE = {
@@ -33,6 +35,7 @@ def declare_scope(layer: str, identity: dict[str, Any]) -> dict[str, Any]:
     }
     return {
         "layer": chosen,
+        "plane": plane_for_layer(chosen),
         "mutable": list(_MUTABLE[chosen]),
         "frozen": list(_FROZEN[chosen]),
         "frozen_digests": frozen,

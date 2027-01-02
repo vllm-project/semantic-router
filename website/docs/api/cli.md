@@ -109,18 +109,21 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr route`](#vllm-sr-route) | Preview routing decisions or probe the routed inference path. |
 | [`vllm-sr route preview`](#vllm-sr-route-preview) | Preview signals and model selection without generating an answer. |
 | [`vllm-sr route probe`](#vllm-sr-route-probe) | Probe a real route and assert complete assistant delivery for expected 2xx. |
-| [`vllm-sr rsi`](#vllm-sr-rsi) | Let an agent optimize this project with a frozen measure-accept loop. |
+| [`vllm-sr rsi`](#vllm-sr-rsi) | Judge an agent campaign for Routing, System, or Model RSI. |
 | [`vllm-sr rsi adapter`](#vllm-sr-rsi-adapter) | Train, load, and qualify a signal-model adapter. |
 | [`vllm-sr rsi adapter load`](#vllm-sr-rsi-adapter-load) | Bind a candidate signal-model adapter without rewriting config. |
 | [`vllm-sr rsi adapter qualify`](#vllm-sr-rsi-adapter-qualify) | Score the candidate adapter on a frozen labeled snapshot. |
 | [`vllm-sr rsi adapter train`](#vllm-sr-rsi-adapter-train) | Run an external GPU trainer; vllm-sr only checks the adapter package. |
 | [`vllm-sr rsi agent-config`](#vllm-sr-rsi-agent-config) | Publish the optimizer gateway entrypoint used by an RSI agent. |
 | [`vllm-sr rsi baseline`](#vllm-sr-rsi-baseline) | Measure the current incumbent. |
+| [`vllm-sr rsi ceiling`](#vllm-sr-rsi-ceiling) | Detect a Routing RSI plateau and recommend an inner plane. |
 | [`vllm-sr rsi data`](#vllm-sr-rsi-data) | Export frozen training snapshots for the model layer. |
 | [`vllm-sr rsi data export`](#vllm-sr-rsi-data-export) | Export a development snapshot. Holdout data is rejected. |
+| [`vllm-sr rsi diagnose`](#vllm-sr-rsi-diagnose) | Record an optional diagnosis before proposing a candidate. |
 | [`vllm-sr rsi final`](#vllm-sr-rsi-final) | Independently retest the retained incumbent. |
 | [`vllm-sr rsi init`](#vllm-sr-rsi-init) | Write an IntentSpec for this project. |
 | [`vllm-sr rsi ledger`](#vllm-sr-rsi-ledger) | Show recent RSI ledger events. |
+| [`vllm-sr rsi propose`](#vllm-sr-rsi-propose) | Ask the configured proposer adapter for one candidate. |
 | [`vllm-sr rsi rollback`](#vllm-sr-rsi-rollback) | Restore the last accepted incumbent snapshot. |
 | [`vllm-sr rsi round`](#vllm-sr-rsi-round) | Evaluate the current candidate and accept or reject it. |
 | [`vllm-sr rsi start`](#vllm-sr-rsi-start) | Freeze identity, scope, and the measurement contract. |
@@ -1776,10 +1779,12 @@ Probe a real route and assert complete assistant delivery for expected 2xx.
 Usage: vllm-sr rsi [OPTIONS] COMMAND [ARGS]...
 ```
 
-Let an agent optimize this project with a frozen measure-accept loop.
+Judge an agent campaign for Routing, System, or Model RSI.
 
 Commands print vllm-sr.rsi.v1 JSON receipts. Follow cli/rsi/AGENT.md.
-Recipe-lab recipe evolution stays on `python -m recipe_lab.rsi.cli`.
+The kernel freezes, measures, accepts, and restores. Codex, InferRSI, or a
+human proposes. Recipe-lab recipe evolution stays on
+`python -m recipe_lab.rsi.cli`.
 
 | Parameter | Description |
 | --- | --- |
@@ -1873,6 +1878,21 @@ Measure the current incumbent.
 | `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr rsi ceiling` {#vllm-sr-rsi-ceiling}
+
+```text
+Usage: vllm-sr rsi ceiling [OPTIONS]
+```
+
+Detect a Routing RSI plateau and recommend an inner plane.
+
+| Parameter | Description |
+| --- | --- |
+| `--ledger FILE` | Recipe-lab Routing RSI ledger.jsonl.  [required] |
+| `--window INTEGER` | [default: 3] |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr rsi data` {#vllm-sr-rsi-data}
 
 ```text
@@ -1898,6 +1918,21 @@ Export a development snapshot. Holdout data is rejected.
 | `--source CHOICE` | [required] Choices: labels, replay, bench. |
 | `--input PATH` | [required] |
 | `--out PATH` | [required] |
+| `--workdir PATH` | [default: .rsi] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi diagnose` {#vllm-sr-rsi-diagnose}
+
+```text
+Usage: vllm-sr rsi diagnose [OPTIONS]
+```
+
+Record an optional diagnosis before proposing a candidate.
+
+| Parameter | Description |
+| --- | --- |
+| `--file FILE` | — |
+| `--summary TEXT` | Short diagnosis when no file is given. |
 | `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
@@ -1937,6 +1972,9 @@ Write an IntentSpec for this project.
 | `--model-root PATH` | — |
 | `--router-bin FILE` | — |
 | `--rounds INTEGER` | [default: 8] |
+| `--min-accuracy FLOAT` | — |
+| `--max-error-rate FLOAT` | — |
+| `--proposer CHOICE` | workspace: the agent writes the candidate. command: invoke VLLM_SR_RSI_PROPOSER.  [default: workspace] Choices: workspace, command. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi ledger` {#vllm-sr-rsi-ledger}
@@ -1951,6 +1989,19 @@ Show recent RSI ledger events.
 | --- | --- |
 | `--workdir PATH` | [default: .rsi] |
 | `--limit INTEGER` | [default: 50] |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr rsi propose` {#vllm-sr-rsi-propose}
+
+```text
+Usage: vllm-sr rsi propose [OPTIONS]
+```
+
+Ask the configured proposer adapter for one candidate.
+
+| Parameter | Description |
+| --- | --- |
+| `--workdir PATH` | [default: .rsi] |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr rsi rollback` {#vllm-sr-rsi-rollback}

@@ -108,6 +108,9 @@ def test_cli_registers_unified_rsi():
         "adapter",
         "data",
         "agent-config",
+        "diagnose",
+        "propose",
+        "ceiling",
     ):
         assert command in result.output
     source = Path(inspect.getfile(rsi.callback)).read_text(encoding="utf-8")

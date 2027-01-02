@@ -24,10 +24,12 @@ def _session(workdir: Path) -> RsiSession:
 
 @click.group()
 def rsi() -> None:
-    """Let an agent optimize this project with a frozen measure-accept loop.
+    """Judge an agent campaign for Routing, System, or Model RSI.
 
     Commands print vllm-sr.rsi.v1 JSON receipts. Follow cli/rsi/AGENT.md.
-    Recipe-lab recipe evolution stays on `python -m recipe_lab.rsi.cli`.
+    The kernel freezes, measures, accepts, and restores. Codex, InferRSI, or a
+    human proposes. Recipe-lab recipe evolution stays on
+    `python -m recipe_lab.rsi.cli`.
     """
 
 
@@ -79,6 +81,15 @@ def rsi() -> None:
 @click.option("--model-root", type=click.Path(path_type=Path))
 @click.option("--router-bin", type=click.Path(path_type=Path, dir_okay=False))
 @click.option("--rounds", default=8, show_default=True, type=int)
+@click.option("--min-accuracy", type=float, default=None)
+@click.option("--max-error-rate", type=float, default=None)
+@click.option(
+    "--proposer",
+    type=click.Choice(["workspace", "command"]),
+    default="workspace",
+    show_default=True,
+    help="workspace: the agent writes the candidate. command: invoke VLLM_SR_RSI_PROPOSER.",
+)
 def rsi_init(
     output: Path,
     name: str,
@@ -93,6 +104,9 @@ def rsi_init(
     model_root: Path | None,
     router_bin: Path | None,
     rounds: int,
+    min_accuracy: float | None,
+    max_error_rate: float | None,
+    proposer: str,
 ) -> None:
     """Write an IntentSpec for this project."""
     _emit(
@@ -110,6 +124,9 @@ def rsi_init(
             model_root=model_root,
             router_bin=router_bin,
             rounds=rounds,
+            min_accuracy=min_accuracy,
+            max_error_rate=max_error_rate,
+            proposer=proposer,
         )
     )
 
@@ -144,6 +161,51 @@ def rsi_baseline(workdir: Path) -> None:
 def rsi_status(workdir: Path) -> None:
     """Show the frozen intent, incumbent, and round count."""
     _emit(_session(workdir).status())
+
+
+@rsi.command("diagnose")
+@click.option(
+    "--file",
+    "diagnosis_path",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+)
+@click.option("--summary", default=None, help="Short diagnosis when no file is given.")
+@click.option(
+    "--workdir", default=".rsi", show_default=True, type=click.Path(path_type=Path)
+)
+def rsi_diagnose(
+    diagnosis_path: Path | None, summary: str | None, workdir: Path
+) -> None:
+    """Record an optional diagnosis before proposing a candidate."""
+    if diagnosis_path is None and not (summary or "").strip():
+        raise click.ClickException("diagnose requires --file or --summary")
+    _emit(_session(workdir).diagnose(diagnosis_path=diagnosis_path, summary=summary))
+
+
+@rsi.command("propose")
+@click.option(
+    "--workdir", default=".rsi", show_default=True, type=click.Path(path_type=Path)
+)
+def rsi_propose(workdir: Path) -> None:
+    """Ask the configured proposer adapter for one candidate."""
+    _emit(_session(workdir).propose())
+
+
+@rsi.command("ceiling")
+@click.option(
+    "--ledger",
+    "ledger_path",
+    required=True,
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    help="Recipe-lab Routing RSI ledger.jsonl.",
+)
+@click.option("--window", default=3, show_default=True, type=int)
+@click.option(
+    "--workdir", default=".rsi", show_default=True, type=click.Path(path_type=Path)
+)
+def rsi_ceiling(ledger_path: Path, window: int, workdir: Path) -> None:
+    """Detect a Routing RSI plateau and recommend an inner plane."""
+    _emit(_session(workdir).ceiling(ledger_path, window=window))
 
 
 @rsi.command("round")

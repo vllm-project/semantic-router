@@ -13,7 +13,13 @@ RSI (Router Self-Improvement) is a control plane that closes the loop around Sem
 
 observe → diagnose → propose → evaluate (`vllm-sr benchmark` / recipe-lab) → promote/rollback.
 
-Humans provide IntentSpec (providers, redlines, autonomy). RSI writes versioned `recipes[]`. The request path stays recipe-driven with Router Learning as the short loop.
+Humans provide IntentSpec (providers, redlines, autonomy). Three planes share one campaign kernel:
+
+- **Routing RSI** continuously evolves `recipes[]` in recipe-lab.
+- **System RSI** runs episodic router-source campaigns.
+- **Model RSI** runs episodic signal-adapter campaigns.
+
+`vllm-sr rsi` freezes, measures, accepts, and restores. Codex, InferRSI, or a human proposes. The request path stays recipe-driven with Router Learning as the short loop. One campaign mutates one layer.
 
 ## Non-goals
 

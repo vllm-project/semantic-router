@@ -8,7 +8,12 @@ description: Automatically evolve Semantic Router recipes under quality, cost, a
 
 ## Overview
 
-Router Self-Improvement (RSI) is a closed-loop control plane that continuously evolves your Semantic Router `recipes[]` without hand-editing thresholds or per-domain rules:
+Router Self-Improvement (RSI) has three planes. Routing RSI continuously evolves
+`recipes[]`. System RSI and Model RSI run episodic campaigns against router
+source and the signal-model adapter. `vllm-sr rsi` is the campaign kernel:
+agents propose, the kernel measures and accepts or restores.
+
+Routing RSI is a closed-loop control plane that continuously evolves your Semantic Router `recipes[]` without hand-editing thresholds or per-domain rules:
 
 ```text
 observe (replay & feedback) -> diagnose -> propose (Decision Model + STAGE-BO) -> statistical gate -> promote / rollback
@@ -123,3 +128,18 @@ Open the **Self-Evolution** page (`/routing/self-evolution`, or `/self-evolution
 | `DASHBOARD_RSI_WORKDIR` | `<config_dir>/rsi` | Persistent directory storing `intent.yaml`, version snapshots, and `ledger.jsonl` |
 | `DASHBOARD_RSI_PYTHON` | `python3` | Python interpreter with `recipe_lab` installed |
 | `DASHBOARD_RSI_RECIPE_LAB_DIR` | auto-detected `tools/recipe-lab` | Optional path added to `PYTHONPATH` when invoking `recipe_lab.rsi.cli` |
+
+## Inner System and Model campaigns
+
+When recipe search plateaus, keep the same IntentSpec constraints and open an
+inner campaign. The kernel never imports recipe-lab:
+
+```bash
+vllm-sr rsi ceiling --ledger .vllm-sr/rsi/ledger.jsonl
+vllm-sr rsi init --output intent.yaml --layer system --backend native \
+  --profile quick --manifest .rsi/measure.plan.json --metric latency_p50_s
+```
+
+Use `--layer model` when the ceiling receipt recommends Model RSI. After
+`vllm-sr rsi final`, resume Routing RSI on the new incumbent. See
+`src/vllm-sr/cli/rsi/AGENT.md`.

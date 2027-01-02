@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from cli import __version__
 from cli.rsi.contract import SCHEMA_VERSION
-from cli.rsi.digest import directory_digest, file_digest, optional_digest
+from cli.rsi.digest import (
+    SKIP_NAMES,
+    directory_digest,
+    file_digest,
+    is_owned,
+    optional_digest,
+)
 
 
 @dataclass(frozen=True)
@@ -43,6 +50,7 @@ def collect_identity(
     adapter_path: Path | None = None,
     data_path: Path | None = None,
     measure_path: Path | None = None,
+    workdir: Path | None = None,
 ) -> Identity:
     root = source_root.expanduser().resolve()
     config = config_path.expanduser().resolve()
@@ -52,10 +60,16 @@ def collect_identity(
     adapter = adapter_path.expanduser().resolve() if adapter_path else None
     data = data_path.expanduser().resolve() if data_path else None
     measure = measure_path.expanduser().resolve() if measure_path else None
+    campaign = workdir.expanduser().resolve() if workdir else None
+    owned = tuple(
+        path
+        for path in (config, model, adapter, data, measure, campaign)
+        if path is not None
+    )
     return Identity(
         source_root=str(root),
         source_revision=_git_revision(root),
-        source_digest=_source_digest(root),
+        source_digest=_source_digest(root, owned),
         config_path=str(config),
         config_digest=file_digest(config),
         package_version=__version__,
@@ -71,32 +85,56 @@ def collect_identity(
 
 
 def _git_revision(root: Path) -> str:
-    try:
-        completed = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "unknown"
-    revision = completed.stdout.strip()
-    if completed.returncode != 0 or not revision:
-        return "unknown"
-    return revision
+    revision = (_git_output(root, ["rev-parse", "HEAD"]) or "").strip()
+    return revision or "unknown"
 
 
-def _source_digest(root: Path) -> str:
-    tree = _git_output(root, ["rev-parse", "HEAD^{tree}"])
-    dirty = _git_output(root, ["status", "--porcelain"])
-    if tree is not None:
-        checksum = hashlib.sha256()
-        checksum.update(tree.encode())
-        checksum.update(b"\0")
-        checksum.update((dirty or "").encode())
-        return checksum.hexdigest()
-    return directory_digest(root)
+def _source_digest(root: Path, owned: tuple[Path, ...]) -> str:
+    listed = _git_output(root, ["ls-tree", "-r", "-z", "HEAD"])
+    changed = _git_output(
+        root, ["diff", "-z", "--name-only", "--no-renames", "--relative", "HEAD"]
+    )
+    untracked = _git_output(root, ["ls-files", "-z", "--others", "--exclude-standard"])
+    if listed is None or changed is None or untracked is None:
+        return directory_digest(root, owned)
+    pending = {
+        relative
+        for relative in f"{changed}\0{untracked}".split("\0")
+        if relative and not _skipped(root, relative, owned)
+    }
+    blobs: dict[str, str] = {}
+    for entry in listed.split("\0"):
+        meta, _, relative = entry.partition("\t")
+        if relative and relative not in pending and not _skipped(root, relative, owned):
+            blobs[relative] = meta.rsplit(" ", 1)[-1]
+    for relative in sorted(pending):
+        path = root / relative
+        blob = _worktree_blob(path)
+        if blob:
+            blobs[relative] = blob
+        else:
+            blobs.pop(relative, None)
+    checksum = hashlib.sha256()
+    for relative in sorted(blobs):
+        checksum.update(f"{blobs[relative]}\0{relative}\0".encode())
+    return checksum.hexdigest()
+
+
+def _worktree_blob(path: Path) -> str:
+    if path.is_symlink():
+        payload = os.fsencode(os.readlink(path))
+    elif path.is_file():
+        payload = path.read_bytes()
+    else:
+        return ""
+    header = f"blob {len(payload)}\0".encode()
+    return hashlib.sha1(header + payload, usedforsecurity=False).hexdigest()
+
+
+def _skipped(root: Path, relative: str, owned: tuple[Path, ...]) -> bool:
+    if any(part in SKIP_NAMES for part in Path(relative).parts):
+        return True
+    return is_owned(root / relative, owned)
 
 
 def _git_output(root: Path, args: list[str]) -> str | None:
@@ -112,4 +150,4 @@ def _git_output(root: Path, args: list[str]) -> str | None:
         return None
     if completed.returncode != 0:
         return None
-    return completed.stdout.strip()
+    return completed.stdout
