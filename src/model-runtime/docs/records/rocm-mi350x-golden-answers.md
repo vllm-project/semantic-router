@@ -69,10 +69,10 @@ with the kernel choices below. A server that reports `matched` against them
 shows that the answers repeat on this GPU; the table above shows that they agree
 with the MI300X's. The other 12 models keep the `rocm` reference.
 
-**Kernel choices.** `registry/kernel_choices.json` pinned FLA's kernels for
-gfx942 only, so on gfx950 each start with an empty cache timed them again, and
-answers could move with the result: d3-turbo's two runs above differ by up to
-0.0044. The nine Decision 3.0 models now have gfx950 choices, recorded with
+**Kernel choices.** On AMD, `registry/kernel_choices.json` pinned FLA's kernels
+for gfx942 only, so on gfx950 each start with an empty cache timed them again,
+and answers could move with the result: d3-turbo's two runs above differ by up
+to 0.0044. The nine Decision 3.0 models now have gfx950 choices, recorded with
 `tools/kernel_choices.py` after the golden requests and the 19 text, image and
 video requests of `tools/decision3_parity.py`. The four Vela 3.0 models above
 use their bases' choices.
