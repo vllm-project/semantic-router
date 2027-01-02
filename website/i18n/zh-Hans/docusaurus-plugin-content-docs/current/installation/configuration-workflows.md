@@ -128,7 +128,7 @@ kubectl --namespace vllm-semantic-router-system port-forward \
 Operator 从两个 Kubernetes 原生输入渲染 canonical 配置：
 
 - `spec.vllmEndpoints` 发现模型服务，并创建 provider 绑定；以及
-- `spec.config.recipes`、`spec.config.entrypoints`、`spec.config.plugins` 和 `spec.config.models` 接受 canonical 配方、入口点、默认插件和模型事实。
+- `spec.config.recipes`、`spec.config.entrypoints`、`spec.config.plugins`、`spec.config.models` 和 `spec.config.router` 接受 canonical 配方、入口点、默认插件、模型事实和 `global.router` 配置。
 
 - **模型目录。** 由 `spec.config.model_deployments`、`model_bindings` 和 `decision_model` 承载；见[模型部署与决策模型](../api/semantic-router-crd#model-deployments-and-the-decision-model)。
 - **类型化适配器。** 其他 `spec.config` 字段（例如响应缓存、推理强度、API 和可观测性设置）是类型化的 Operator 适配器，Operator 会把它们翻译为 canonical 的 `providers` 和 `global` 节。

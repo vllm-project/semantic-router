@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -35,6 +36,37 @@ func (r *SemanticRouterReconciler) applyOperatorConfigSpec(canonical *routerconf
 	}
 	if err := applyOperatorResponseCacheSwitch(canonical, spec); err != nil {
 		return err
+	}
+	return applyOperatorRouterConfig(canonical, spec)
+}
+
+func applyOperatorRouterConfig(canonical *routerconfig.CanonicalConfig, spec vllmv1alpha1.ConfigSpec) error {
+	if spec.Router != nil {
+		var object map[string]interface{}
+		if err := json.Unmarshal(spec.Router.Raw, &object); err != nil {
+			return fmt.Errorf("config.router: %w", err)
+		}
+		if object == nil {
+			return fmt.Errorf("config.router: must be an object")
+		}
+		if _, ok := object["strategy"]; ok && spec.Strategy != "" {
+			return fmt.Errorf("config.router.strategy conflicts with config.strategy")
+		}
+		if _, ok := object["streamed_body"]; ok && spec.StreamedBody != nil {
+			return fmt.Errorf("config.router.streamed_body conflicts with config.streamed_body")
+		}
+		data, err := yaml.Marshal(object)
+		if err != nil {
+			return fmt.Errorf("config.router: %w", err)
+		}
+		decoder := yaml.NewDecoder(bytes.NewReader(data))
+		decoder.KnownFields(true)
+		if err := decoder.Decode(&canonical.Global.Router); err != nil {
+			return fmt.Errorf("config.router: %w", err)
+		}
+		if canonical.Global.Router.ConfigSource != routerconfig.ConfigSourceFile {
+			return fmt.Errorf("config.router.config_source must be %q (the operator manages the router config file)", routerconfig.ConfigSourceFile)
+		}
 	}
 	if spec.Strategy != "" {
 		canonical.Global.Router.Strategy = routerconfig.RoutingStrategy(spec.Strategy)

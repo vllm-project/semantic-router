@@ -194,9 +194,9 @@ The Operator renders a canonical config from two Kubernetes-native inputs:
 
 - `spec.vllmEndpoints` discovers model services and creates provider bindings;
   and
-- `spec.config.recipes`, `spec.config.entrypoints`, `spec.config.plugins` and
-  `spec.config.models` accept canonical recipes, entrypoints, default plugins
-  and model facts.
+- `spec.config.recipes`, `spec.config.entrypoints`, `spec.config.plugins`,
+  `spec.config.models` and `spec.config.router` accept canonical recipes,
+  entrypoints, default plugins, model facts and `global.router` settings.
 
 - **The model catalog.** `spec.config.model_deployments`, `model_bindings` and
   `decision_model` carry it; see

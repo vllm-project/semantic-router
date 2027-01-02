@@ -2338,6 +2338,18 @@ spec:
                             type: object
                         type: object
                     type: object
+                  router:
+                    description: |-
+                      Router contains canonical global.router settings (such as
+                      allow_request_extension_fields, allow_lossy_translation, fallback,
+                      headers, max_tools_per_request, and drain_timeout_seconds). It is
+                      preserved as an object so the operator passes router-owned controls
+                      through without lagging behind every router schema addition. Omitted
+                      fields keep the Router's defaults; config_source must remain file, and
+                      strategy or streamed_body cannot be set both here and directly under
+                      config.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
                   routing:
                     description: |-
                       Routing is removed: the router configuration has no top-level routing
