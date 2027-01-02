@@ -209,21 +209,93 @@ func TestRouterReplayViewerRedactionCoversListDetailAndTrajectory(t *testing.T) 
 	}
 }
 
-func TestRouterReplayManagementRouteReturnsNotFoundWithoutRuntime(t *testing.T) {
-	cfg := &config.RouterConfig{ManagementAPI: config.ManagementAPIConfig{
+func TestRouterReplayManagementRouteUnavailableResponses(t *testing.T) {
+	management := config.ManagementAPIConfig{
 		Auth: config.ManagementAPIAuthConfig{Mode: config.ManagementAuthModeDisabled},
-	}}
-	server := &ClassificationAPIServer{
-		config:          cfg,
-		runtimeRegistry: routerruntime.NewRegistry(cfg),
 	}
-	recorder := httptest.NewRecorder()
-	server.setupRoutes().ServeHTTP(
-		recorder,
-		httptest.NewRequest(http.MethodGet, "/api/v1/observability/replays", nil),
-	)
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404; body=%s", recorder.Code, recorder.Body.String())
+	tests := []struct {
+		name       string
+		cfg        *config.RouterConfig
+		status     int
+		code       string
+		retryAfter string
+	}{
+		{
+			name: "disabled",
+			cfg: &config.RouterConfig{
+				ManagementAPI: management,
+				GlobalPlugins: []config.DecisionPlugin{{
+					Type:          config.DecisionPluginRouterReplay,
+					Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+				}},
+				IntelligentRouting: config.IntelligentRouting{
+					DefaultPlugins: []config.DecisionPlugin{{
+						Type:          config.DecisionPluginRouterReplay,
+						Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+					}},
+				},
+			},
+			status: http.StatusNotFound,
+			code:   "REPLAY_UNAVAILABLE",
+		},
+		{
+			// No recorder is opened when only the default recipe turns Replay
+			// off, so the Router will never publish a runtime to wait for.
+			name: "disabled by the default recipe",
+			cfg: &config.RouterConfig{
+				ManagementAPI: management,
+				IntelligentRouting: config.IntelligentRouting{
+					DefaultPlugins: []config.DecisionPlugin{{
+						Type:          config.DecisionPluginRouterReplay,
+						Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": false}),
+					}},
+				},
+			},
+			status: http.StatusNotFound,
+			code:   "REPLAY_UNAVAILABLE",
+		},
+		{
+			name: "starting",
+			cfg: &config.RouterConfig{
+				ManagementAPI: management,
+				GlobalPlugins: []config.DecisionPlugin{{
+					Type:          config.DecisionPluginRouterReplay,
+					Configuration: config.MustStructuredPayload(map[string]interface{}{"enabled": true}),
+				}},
+			},
+			status:     http.StatusServiceUnavailable,
+			code:       "REPLAY_STARTING",
+			retryAfter: "1",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := &ClassificationAPIServer{
+				config:          test.cfg,
+				runtimeRegistry: routerruntime.NewRegistry(test.cfg),
+			}
+			recorder := httptest.NewRecorder()
+			server.setupRoutes().ServeHTTP(
+				recorder,
+				httptest.NewRequest(http.MethodGet, "/api/v1/observability/replays", nil),
+			)
+			assertReplayStatus(t, recorder, test.status, test.name)
+			if got := recorder.Header().Get("Retry-After"); got != test.retryAfter {
+				t.Fatalf("Retry-After = %q, want %q", got, test.retryAfter)
+			}
+			var payload struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode error response: %v; body=%s", err, recorder.Body.String())
+			}
+			if payload.Error.Code != test.code {
+				t.Fatalf("error code = %q, want %q; body=%s", payload.Error.Code, test.code, recorder.Body.String())
+			}
+		})
 	}
 }
 

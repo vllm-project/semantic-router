@@ -377,3 +377,75 @@ def test_worker_failure_is_controlled_not_raw_credentials(tmp_path, monkeypatch)
         "phase": "failed",
         "error_code": "dependencies",
     }
+
+
+def test_terminate_process_group_sigkills_surviving_children_after_leader_exits(
+    monkeypatch,
+):
+    signals = []
+    group_alive = True
+
+    class _ExitedLeader:
+        pid = 4242
+
+        def poll(self):
+            return -15
+
+        def wait(self, timeout=None):
+            return -15
+
+    def fake_killpg(pgid, sig):
+        nonlocal group_alive
+        assert pgid == 4242
+        if sig == 0:
+            if not group_alive:
+                raise ProcessLookupError
+            return
+        signals.append(sig)
+        if sig == runtime.signal.SIGKILL:
+            group_alive = False
+
+    monkeypatch.setattr(runtime.os, "killpg", fake_killpg, raising=False)
+    monkeypatch.setattr(runtime, "_SHUTDOWN_POLL_INTERVAL", 0.01)
+
+    runtime._terminate_process_group(_ExitedLeader(), grace_seconds=0.05)
+
+    assert signals == [runtime.signal.SIGTERM, runtime.signal.SIGKILL]
+    assert not group_alive
+
+
+def test_terminate_process_group_returns_immediately_when_group_exits_promptly(
+    monkeypatch,
+):
+    signals = []
+    group_alive = True
+
+    class _PromptLeader:
+        pid = 5151
+        exited = False
+
+        def poll(self):
+            return 0 if self.exited else None
+
+        def wait(self, timeout=None):
+            self.exited = True
+            return 0
+
+    def fake_killpg(pgid, sig):
+        nonlocal group_alive
+        assert pgid == 5151
+        if sig == 0:
+            if not group_alive:
+                raise ProcessLookupError
+            return
+        signals.append(sig)
+        if sig == runtime.signal.SIGTERM:
+            group_alive = False
+
+    monkeypatch.setattr(runtime.os, "killpg", fake_killpg, raising=False)
+    start = time.monotonic()
+    runtime._terminate_process_group(_PromptLeader(), grace_seconds=5.0)
+    elapsed = time.monotonic() - start
+
+    assert signals == [runtime.signal.SIGTERM]
+    assert elapsed < 0.5

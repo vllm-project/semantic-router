@@ -1,3 +1,8 @@
+---
+title: Masking
+description: masking replaces personal data in the provider-bound request, such as emails, phone numbers and names, with deterministic placeholders.
+---
+
 # Masking
 
 ## Overview

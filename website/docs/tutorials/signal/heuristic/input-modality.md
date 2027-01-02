@@ -1,3 +1,8 @@
+---
+title: Input Modality Signal
+description: input_modality deterministically matches which kinds of input — text, image, audio, video, or file — are present in the parsed request.
+---
+
 # Input Modality Signal
 
 ## Overview

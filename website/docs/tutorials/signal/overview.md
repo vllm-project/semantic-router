@@ -1,3 +1,8 @@
+---
+title: Signal
+description: Signals turn facts about a request, such as its length, language, subject or risk, into names that routing decisions reuse.
+---
+
 # Signal
 
 ## Overview
@@ -143,9 +148,20 @@ Keep these rules in mind:
 
 ## Choose the User Text Signals Read
 
-Signals read the last user message that has text. Some clients put text there
-that is not the user's question, and `global.router.routing_input` tells the
-Router to leave it out:
+Signals read the user's newest instruction: the last user message that has text
+and that the agent's harness did not write itself. Harnesses send messages of
+their own as user messages, often behind the instruction, such as DeepSeek
+Harness's session reminder, OpenClaw's runtime context, a subagent's report or
+Antigravity's notice of a background task. The Router
+[knows them by their form](../learning/protection#hold-the-decision-on-tool-turns)
+and reads past them. In a subagent's conversation the task its main agent sends
+it is the instruction, also when it comes in the form of such a message. The
+summary that a compacted conversation starts from is no instruction, but it
+stays among the earlier turns that the next one goes on from. When the harness
+wrote every user message, signals read the last one.
+
+Other clients put text there that is not the user's question either, and
+`global.router.routing_input` tells the Router to leave it out:
 
 ```yaml
 global:
@@ -154,7 +170,7 @@ global:
       # A user message whose text matches one of these RE2 patterns is never
       # routing text.
       skip_user_messages_matching:
-        - '(?s)^\s*OpenClaw runtime context:.*End OpenClaw runtime context\.\s*$'
+        - '^\[build status\]'
       # Spans between these literal markers are cut from the routing text.
       strip_blocks:
         - start: '<relevant-memories>'
@@ -167,10 +183,9 @@ global:
         - '^\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}[^\]]*\]\s*'
 ```
 
-- **Runtime-context turns.** OpenClaw 2026.10.4 and later end every turn,
-  including tool-result turns, with a separate user message that holds only
-  runtime metadata. Without the skip pattern, every request routes on that
-  metadata.
+- **Messages of a client of your own.** A client that sends a status or its
+  own metadata as a separate user message routes on it without a skip pattern,
+  as the Router doesn't know its form.
 - **Recalled memories.** OpenClaw memory plugins prepend recalled memories to
   the prompt on every turn: memory-lancedb-pro in `<relevant-memories>`, and
   mem0's plugin in `<relevant-memories>` or `<recalled-memories>`. Stripping
@@ -181,12 +196,18 @@ global:
   turn-relation and user-feedback questions, which compare one turn with the
   turns before it.
 
-The routing text is the last user message that is not skipped and still has
-text after stripping. When no user message is left, every one skipped or
-stripped to nothing, the routing text is the last user message with text, as
-the Router reads it without `routing_input`, and the Router logs
-`routing_input_fallback`: such a request is routed, never refused. The routing
-text takes the place of the last user message for:
+What a harness writes beside the user's words, in the same message, stays in
+the routing text, such as Claude Code's `<system-reminder>` blocks before an
+instruction. A strip block cuts it.
+
+The routing text is the last user message that is not skipped, because its
+harness wrote it or a pattern matches it, and still has text after stripping.
+When no user message is left, every one skipped or stripped to nothing, the
+routing text is the last one of the harness's that `routing_input` leaves text
+of, or else the last user message with text: such a request is routed, never
+refused. The Router logs `routing_input_fallback` when it was
+`routing_input` that left none. The routing text takes the place of the last
+user message for:
 
 - every routing signal, and the conversation facts they read;
 - the semantic-cache lookup query;
@@ -201,14 +222,18 @@ text takes the place of the last user message for:
 
 A skipped message is not counted as a user turn. A runtime-context turn after
 a tool result therefore leaves the request a tool-loop turn, and user-feedback
-and turn-relation signals do not fire on it. The request sent to the model is
-unchanged, and context-length estimates still count all of it.
+and turn-relation signals do not fire on it. An interrupt marker in it still
+counts for the [`interrupted_turn`](./heuristic/conversation) fact. The request
+sent to the model is unchanged, and context-length estimates still count all of
+it.
 
 :::warning Safety signals still read everything
 Jailbreak, PII and safety signals keep reading skipped messages and stripped
 blocks, and tool-result checks are unaffected. A client cannot hide content
-from them in a fake memory block or runtime-context turn. Every other signal,
-keyword rules included, reads only the routing text.
+from them in a fake memory block or runtime-context turn. A `keyword` rule that
+reads the tool results beside the request also reads what the harness wrote
+after the instruction, so it still finds a credential in a subagent's report.
+Every other signal, keyword rules included, reads only the routing text.
 :::
 
 - Patterns use Go RE2 syntax and match anywhere in the text unless anchored with
@@ -222,8 +247,6 @@ keyword rules included, reads only the routing text.
 - `strip_matching` patterns are cut after the blocks, in their order, every
   match of each. Anchor a pattern with `^` to cut only what starts the message.
   A pattern that matches empty text is rejected when the config loads.
-- When every user message is skipped, routing proceeds as for a request without
-  user text.
 - The semantic cache compares the routing text, but skipped messages and
   stripped blocks must still match before a cached answer is reused.
 - `llm_routing_input_removed_total` counts skipped messages and stripped blocks,

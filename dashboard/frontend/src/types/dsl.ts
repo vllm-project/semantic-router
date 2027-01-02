@@ -5,6 +5,7 @@
  */
 
 import type { RouterConfigWarning } from '../utils/configSaveWarnings'
+import type { EntrypointClientAuth } from './config'
 
 // ---------- Diagnostics ----------
 
@@ -180,6 +181,7 @@ export interface ASTTestBlockDecl {
 }
 
 export interface ASTEntrypointDecl {
+  clientAuth?: EntrypointClientAuth
   reviewModel?: string
   memoryModel?: string
   allowLossyTranslation?: string[]
@@ -197,6 +199,7 @@ export interface ASTRecipeDecl {
 }
 
 export interface ASTProgram {
+  sessionNamespace?: string
   candidateRequirements?: { capabilities?: 'declared'; context?: 'known_limits' }
   modelBindings?: Record<string, Record<string, string>>
   strategy?: string

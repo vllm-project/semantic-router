@@ -7,6 +7,7 @@ import logging
 import queue
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -138,7 +139,7 @@ class Exporter:
                 reason = f"ingest_http_{exc.code}"
                 if exc.code not in {408, 429, 500, 502, 503, 504}:
                     return False, reason
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.IncompleteRead):
                 reason = "ingest_unreachable_or_invalid_response"
             if attempt + 1 < MAX_ATTEMPTS:
                 with self.condition:

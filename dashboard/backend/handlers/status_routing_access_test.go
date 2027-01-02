@@ -164,6 +164,38 @@ func TestRoutingAccessUsesTheEnvoyURLBeforeTheConfigListener(t *testing.T) {
 	}
 }
 
+// A Dashboard beside a standalone Router names the Router's listener as
+// TARGET_ENVOY_URL, which answers as Envoy would: Status lists routing access
+// there and no Envoy. With Envoy in front (extproc), the same answer is Envoy.
+func TestAStandaloneListenerIsNotReportedAsEnvoy(t *testing.T) {
+	var ready atomic.Bool
+	ready.Store(true)
+	router := fakeReadinessRouter(t, &ready)
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(listener.Close)
+
+	for _, test := range []struct{ gateway, services string }{
+		{"standalone", "Routing access,Router,Dashboard"},
+		{"extproc", "Routing access,Router,Envoy,Dashboard"},
+	} {
+		t.Run(test.gateway, func(t *testing.T) {
+			t.Setenv("VLLM_SR_GATEWAY", test.gateway)
+			target := statusRoutingTarget(StackState{}, listener.URL)
+			status, _ := collectDirectStatus(context.Background(), "", router.URL, listener.URL, target)
+			var names []string
+			for _, service := range status.Services {
+				names = append(names, service.Name)
+				if !service.Healthy {
+					t.Errorf("%s is not healthy: %+v", service.Name, service)
+				}
+			}
+			if strings.Join(names, ",") != test.services || status.Overall != "healthy" {
+				t.Fatalf("services = %v, overall %q; want %s and healthy", names, status.Overall, test.services)
+			}
+		})
+	}
+}
+
 // The Dashboard container of a `vllm-sr serve` stack checks routing access as
 // the host collector does: at TARGET_ROUTING_URL when it is set, where a
 // listener that answers 401 is reachable; without Envoy and without an

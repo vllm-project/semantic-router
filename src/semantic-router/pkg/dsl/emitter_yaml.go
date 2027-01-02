@@ -289,8 +289,8 @@ func EmitHelm(cfg *config.RouterConfig) ([]byte, error) {
 // and entrypoints with the compiled ones and its model facts with the MODEL
 // declarations', and emits a complete canonical config YAML.
 func MergeRoutingIntoBase(cfg *config.RouterConfig, baseYAML []byte) ([]byte, error) {
-	var base map[string]interface{}
-	if err := yaml.Unmarshal(baseYAML, &base); err != nil {
+	base, err := config.DecodeDocument(baseYAML)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse base YAML: %w", err)
 	}
 
@@ -301,6 +301,9 @@ func MergeRoutingIntoBase(cfg *config.RouterConfig, baseYAML []byte) ([]byte, er
 	var replacement map[string]interface{}
 	if err := yaml.Unmarshal(replacementBytes, &replacement); err != nil {
 		return nil, fmt.Errorf("failed to re-parse routing scopes: %w", err)
+	}
+	for _, field := range BaseRecipeFields() {
+		preserveBaseRecipeField(replacement["recipes"], base["recipes"], field)
 	}
 	for _, field := range BaseDecisionFields() {
 		preserveBaseRecipeDecisionField(replacement["recipes"], base["recipes"], field)

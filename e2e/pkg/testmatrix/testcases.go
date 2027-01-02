@@ -119,6 +119,9 @@ var ProviderProtocolsContract = []string{
 	"anthropic-messages-cache-cycle",
 	"anthropic-chat-cache-control",
 	"anthropic-prompt-cache-policy",
+	// A model's automatic breakpoints cover the conversation, not only the
+	// system prompt, for clients that send none.
+	"anthropic-automatic-prompt-cache",
 	"anthropic-messages-stop-sequence",
 	// A stop_sequence terminal must project to the generic Chat stop for
 	// clients that cannot carry the matched string (issue #4892)

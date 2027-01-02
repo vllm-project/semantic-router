@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing"
@@ -172,6 +173,30 @@ func (s *routingSession) ResponseBodyCut(cause error) (*routing.Effect, error) {
 	})
 }
 
+// ResponseStreamCut ends a streamed answer that its upstream broke off with the
+// error event of the client's protocol, or with nothing when the Router has no
+// codec for the stream.
+func (s *routingSession) ResponseStreamCut(cause error) (*routing.Effect, error) {
+	s.ctx.streamCut = cutStreamError(cause)
+	return s.ResponseBody(nil, true)
+}
+
+// LocalReplyHeader gives a local reply the headers of any other failure: the model, its
+// decision and the Replay record.
+func (s *routingSession) LocalReplyHeader() routing.Header {
+	s.router.finishRequestSpend(s.ctx) // The call has cost nothing.
+	s.ctx.ResponsePath = headers.ResponsePathError
+	mutation := routingHeaderMutation(buildResponseHeaderMutation(s.ctx))
+	if mutation == nil {
+		return nil
+	}
+	var header routing.Header
+	for _, option := range mutation.Set {
+		header.Add(option.Name, option.Value)
+	}
+	return header
+}
+
 func (s *routingSession) Evidence() routing.Evidence {
 	return routingEvidence(s.ctx)
 }
@@ -247,6 +272,7 @@ func (s *routingSession) end(err error) {
 	}
 	releaseInflightAdmission(s.ctx)
 	s.router.finishRequestSpend(s.ctx)
+	finishSessionTokens(s.ctx)
 	releaseStreamedBody(s.ctx)
 	finishRequestWork(s.ctx)
 	// Native HTTP requests end here instead of Process's defer, so the cache

@@ -19,12 +19,14 @@ package controllers
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,13 +40,14 @@ import (
 // isRunningOnOpenShift reports whether the cluster serves route.openshift.io.
 // Only a successful List (the group exists) or a NoMatch error (it does not)
 // is cached as a verdict. A transient API error - 429, 5xx, cancelled context -
-// proves nothing either way, so the answer stays unset and the next reconcile
-// asks again instead of pinning the wrong platform for the process lifetime.
-func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) bool {
+// proves nothing either way, so the answer stays unset and the error is returned
+// so controller-runtime retries with backoff instead of applying non-OpenShift
+// defaults while the platform is unknown.
+func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) (bool, error) {
 	r.isOpenShiftMu.Lock()
 	defer r.isOpenShiftMu.Unlock()
 	if r.isOpenShift != nil {
-		return *r.isOpenShift
+		return *r.isOpenShift, nil
 	}
 
 	logger := log.FromContext(ctx)
@@ -67,11 +70,11 @@ func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) boo
 	switch {
 	case err == nil:
 		detected = true
-	case meta.IsNoMatchError(err):
+	case meta.IsNoMatchError(err) || runtime.IsNotRegisteredError(err):
 		detected = false
 	default:
-		logger.V(1).Info("Cannot determine whether the cluster is OpenShift yet", "error", err)
-		return false
+		logger.Error(err, "Cannot determine whether the cluster is OpenShift yet; will retry")
+		return false, fmt.Errorf("detect OpenShift platform: %w", err)
 	}
 
 	r.isOpenShift = &detected
@@ -80,7 +83,13 @@ func (r *SemanticRouterReconciler) isRunningOnOpenShift(ctx context.Context) boo
 	} else {
 		logger.Info("Detected standard Kubernetes platform - will use standard security contexts")
 	}
-	return detected
+	return detected, nil
+}
+
+func (r *SemanticRouterReconciler) isOpenShiftPlatform() bool {
+	r.isOpenShiftMu.Lock()
+	defer r.isOpenShiftMu.Unlock()
+	return r.isOpenShift != nil && *r.isOpenShift
 }
 
 func (r *SemanticRouterReconciler) fetchSemanticRouter(ctx context.Context, req ctrl.Request) (*vllmv1alpha1.SemanticRouter, error) {
@@ -141,7 +150,6 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 	ctx context.Context,
 	req ctrl.Request,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
-	logger logr.Logger,
 ) (requeue bool, err error) {
 	if len(semanticrouter.Status.Conditions) != 0 {
 		return false, nil
@@ -170,7 +178,9 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 		return r.Status().Update(ctx, current)
 	})
 	if err != nil {
-		logger.Error(err, "Failed to update initial SemanticRouter status, will retry on next reconcile")
+		// Returned so that controller-runtime counts and logs the failure and
+		// retries with its backoff, like any other reconcile error.
+		return false, fmt.Errorf("failed to update initial SemanticRouter status: %w", err)
 	}
 	return true, nil
 }
@@ -179,11 +189,28 @@ func (r *SemanticRouterReconciler) ensureInitialProgressingStatus(
 // still occupied by a foreign object. The Owns() watch does not enqueue on a
 // foreign delete, so a timed retry is needed; it is deliberately not an error
 // so the rest of the reconciliation (Ingress, Route, status) still runs.
-const foreignHPARetryDelay = 10 * time.Second
+const (
+	foreignHPARetryDelay                   = 10 * time.Second
+	retiredServiceAccountCleanupRetryDelay = 10 * time.Second
+)
+
+// earlierRetryAfter returns the earliest requested positive retry delay.
+// A zero duration means no retry has been requested yet.
+func earlierRetryAfter(current, requested time.Duration) time.Duration {
+	if requested <= 0 {
+		return current
+	}
+
+	if current <= 0 || requested < current {
+		return requested
+	}
+
+	return current
+}
 
 // reconcileOwnedResources reconciles the resources the Router owns and
 // returns a delay when a retry should be scheduled without failing the
-// reconcile. A foreign HPA is the only such case today.
+// reconcile. Deferred ServiceAccount cleanup and foreign HPAs use timed retries.
 func (r *SemanticRouterReconciler) reconcileOwnedResources(
 	ctx context.Context,
 	semanticrouter *vllmv1alpha1.SemanticRouter,
@@ -218,6 +245,25 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
+	cleanupPending, err := r.cleanupRetiredServiceAccounts(ctx, semanticrouter)
+	if err != nil {
+		logger.Error(err, "Failed to clean up retired ServiceAccounts")
+		return 0, err
+	}
+
+	if cleanupPending {
+		logger.Info(
+			"Retired ServiceAccount cleanup is deferred; scheduling retry",
+			"namespace", semanticrouter.Namespace,
+			"name", semanticrouter.Name,
+		)
+
+		retryAfter = earlierRetryAfter(
+			retryAfter,
+			retiredServiceAccountCleanupRetryDelay,
+		)
+	}
+
 	if err := r.deleteRetiredEnvoyConfig(ctx, semanticrouter); err != nil {
 		logger.Error(err, "Failed to delete the retired Envoy ConfigMap")
 		return 0, err
@@ -234,7 +280,7 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 			// retry (the Owns() watch does not enqueue on a foreign delete),
 			// but keep reconciling Ingress, Route and status below.
 			logger.Info("HPA name is externally managed; will retry", "name", semanticrouter.Name)
-			retryAfter = foreignHPARetryDelay
+			retryAfter = earlierRetryAfter(retryAfter, foreignHPARetryDelay)
 		} else {
 			logger.Error(err, "Failed to reconcile HorizontalPodAutoscaler")
 			return 0, err
@@ -246,11 +292,7 @@ func (r *SemanticRouterReconciler) reconcileOwnedResources(
 		return 0, err
 	}
 
-	isOpenShift := false
-	if r.isOpenShift != nil {
-		isOpenShift = *r.isOpenShift
-	}
-	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, isOpenShift, gatewayMode); err != nil {
+	if err := reconcileRoute(ctx, r.Client, r.Scheme, semanticrouter, r.isOpenShiftPlatform(), gatewayMode); err != nil {
 		logger.Error(err, "Route reconciliation failed")
 		return 0, err
 	}

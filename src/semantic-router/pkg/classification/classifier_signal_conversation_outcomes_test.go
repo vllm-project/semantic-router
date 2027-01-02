@@ -86,9 +86,11 @@ func TestTurnOutcomeScanReadsTheTurn(t *testing.T) {
 		{"a marker beside the next words", []step{user("Fix the cache."), answer, user("[Request interrupted by user] Use a map instead.")}, TurnOutcome{InterruptedTurn: true}},
 		{"a marker beside tool results", []step{user("Fix the cache."), answer, tools("[Request interrupted by user for tool use]")}, TurnOutcome{InterruptedTurn: true}},
 		{"the assistant speaking clears the interrupt", []step{user("Fix the cache."), answer, user("[Request interrupted by user]"), user("Use a map."), answer}, TurnOutcome{}},
-		{"a repeated instruction", []step{user("Run the tests."), answer, user("  run the TESTS ")}, TurnOutcome{RepeatedInstruction: true}},
-		{"a marker is not an instruction", []step{user("Run the tests."), answer, user("[Request interrupted by user]"), user("Run the tests.")}, TurnOutcome{InterruptedTurn: true, RepeatedInstruction: true}},
-		{"the repeat holds through the turn's tool loop", []step{user("Run the tests."), answer, user("Run the tests."), answer, tool(pytestPassed)}, TurnOutcome{RepeatedInstruction: true}},
+		{"a repeated instruction", []step{user("Run the tests."), answer, user("  run the TESTS ")}, TurnOutcome{InstructionRepeats: 1}},
+		{"a marker is not an instruction", []step{user("Run the tests."), answer, user("[Request interrupted by user]"), user("Run the tests.")}, TurnOutcome{InterruptedTurn: true, InstructionRepeats: 1}},
+		{"a loop of one instruction", []step{user("Go on."), answer, user("Run the tests."), answer, user("run the tests"), answer, user("Run the tests!")}, TurnOutcome{InstructionRepeats: 2}},
+		{"another instruction ends the loop", []step{user("Run the tests."), answer, user("Run the tests."), answer, user("Fix them."), answer, user("Run the tests.")}, TurnOutcome{}},
+		{"the repeat holds through the turn's tool loop", []step{user("Run the tests."), answer, user("Run the tests."), answer, tool(pytestPassed)}, TurnOutcome{InstructionRepeats: 1}},
 		{"different words are not a repeat", []step{user("Run the tests."), answer, user("Run the tests again.")}, TurnOutcome{}},
 		{"a first instruction repeats nothing", []step{user("Run the tests.")}, TurnOutcome{}},
 	} {
@@ -130,7 +132,7 @@ func TestConversationRulesReadTheTurnOutcome(t *testing.T) {
 	}{
 		{"one failing run", TurnOutcome{FailedTestRuns: 1}, nil},
 		{"tests fail twice", TurnOutcome{FailedTestRuns: 2}, []string{"failing_tests"}},
-		{"an interrupted, repeated instruction", TurnOutcome{InterruptedTurn: true, RepeatedInstruction: true}, []string{"interrupted", "repeated"}},
+		{"an interrupted, repeated instruction", TurnOutcome{InterruptedTurn: true, InstructionRepeats: 1}, []string{"interrupted", "repeated"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var matched []string
