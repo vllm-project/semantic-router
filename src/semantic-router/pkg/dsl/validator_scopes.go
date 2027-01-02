@@ -37,6 +37,7 @@ func (v *Validator) checkRoutingScopes() {
 func (v *Validator) checkRecipeScope(recipe *RecipeDecl) {
 	scoped := recipeProgramWithSharedModels(v.prog, recipe.Program)
 	child := newValidator(scoped)
+	child.source = v.source
 	child.buildSymbolTable()
 	child.checkReferences()
 	child.checkConstraints()

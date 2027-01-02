@@ -97,6 +97,7 @@ type rawTestEntryDecl struct {
 // rawSignalDecl: SIGNAL <type> <name> { fields... }
 type rawSignalDecl struct {
 	Pos        lexer.Position
+	EndPos     lexer.Position
 	SignalType string        `parser:"'SIGNAL' @Ident"`
 	Name       string        `parser:"@(Ident | String)"`
 	Fields     []*FieldEntry `parser:"'{' @@* '}'"`
@@ -143,6 +144,7 @@ type rawDecisionTreeElseBranch struct {
 // rawDecisionTreeItem is a route-like statement inside one DECISION_TREE branch.
 type rawDecisionTreeItem struct {
 	Pos          lexer.Position
+	Tokens       []lexer.Token
 	Name         *string              `parser:"  'NAME' @(Ident | String)"`
 	Description  *string              `parser:"| 'DESCRIPTION' @String"`
 	Tier         *int                 `parser:"| 'TIER' @Int"`
@@ -186,6 +188,7 @@ type RouteOpt struct {
 // rawRouteItem: a single element inside a route body
 type rawRouteItem struct {
 	Pos          lexer.Position
+	Tokens       []lexer.Token
 	Priority     *int                 `parser:"  'PRIORITY' @Int"`
 	Tier         *int                 `parser:"| 'TIER' @Int"`
 	When         *BoolExprTop         `parser:"| 'WHEN' @@"`
@@ -297,7 +300,7 @@ type BoolFactor struct {
 type rawSignalRefExpr struct {
 	Pos        lexer.Position
 	SignalType string        `parser:"@Ident"`
-	SignalName string        `parser:"'(' @(String | Ident)"`
+	SignalName []lexer.Token `parser:"'(' @(String | Ident)"` // the name is the last one
 	Fields     []*FieldEntry `parser:"@@* ')'"`
 }
 
@@ -321,6 +324,7 @@ type ObjectEntry struct {
 // Val: value union (string, int, float, bool, array, object, bare ident)
 type Val struct {
 	Pos      lexer.Position
+	EndPos   lexer.Position
 	Str      *string    `parser:"  @String"`
 	Float    *float64   `parser:"| @Float"`
 	Int      *int       `parser:"| @Int"`
@@ -411,6 +415,8 @@ type ProjectionPartitionDecl struct {
 	Members     []string
 	Default     string
 	Pos         Position
+
+	rawFields []*FieldEntry
 }
 
 // ProjectionScoreDecl defines a weighted derived score over base signals.
@@ -429,6 +435,8 @@ type ProjectionScoreInputDecl struct {
 	ValueSource string
 	Match       *float64
 	Miss        float64
+
+	nameToken sourceToken
 }
 
 // ProjectionMappingDecl maps one score into named routing outputs.
@@ -478,6 +486,10 @@ type SignalDecl struct {
 	Name       string
 	Fields     map[string]Value
 	Pos        Position
+
+	// rawFields and end, the offset behind the closing brace, place quick fixes.
+	rawFields []*FieldEntry
+	end       int
 }
 
 // RouteDecl represents a ROUTE declaration.
@@ -496,6 +508,9 @@ type RouteDecl struct {
 	Retention           *RetentionDecl
 	Output              *OutputDecl
 	Pos                 Position
+
+	priorityToken sourceToken
+	tierToken     sourceToken
 }
 
 // OutputDecl is the resolved AST node for a route's OUTPUT block: the kinds
@@ -573,6 +588,8 @@ type PluginRef struct {
 	Name   string
 	Fields map[string]Value
 	Pos    Position
+
+	nameToken sourceToken
 }
 
 // ---------- Boolean Expressions (resolved) ----------
@@ -618,6 +635,8 @@ type SignalRefExpr struct {
 	SignalName string
 	Fields     map[string]Value
 	Pos        Position
+
+	nameToken sourceToken
 }
 
 func (s *SignalRefExpr) boolExpr()        {}
@@ -638,6 +657,9 @@ type ModelRef struct {
 	// Rung is the model's place on the route's ladder (RETENTION move).
 	Rung int
 	Pos  Position
+
+	nameToken sourceToken
+	loraToken sourceToken
 }
 
 // ---------- Algorithm Specification ----------
@@ -647,6 +669,9 @@ type AlgoSpec struct {
 	AlgoType string
 	Fields   map[string]Value
 	Pos      Position
+
+	typeToken sourceToken
+	rawFields []*FieldEntry
 }
 
 // ---------- Value Types ----------

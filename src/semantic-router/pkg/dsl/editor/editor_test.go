@@ -3,7 +3,7 @@ package editor
 import "testing"
 
 func TestEmptyDiagnosticHelpers(t *testing.T) {
-	if len(convertDiagnostics(nil)) != 0 {
+	if len(convertDiagnostics("", nil)) != 0 {
 		t.Fatal("unexpected diagnostics")
 	}
 	if joinErrors(nil) != "[]" {

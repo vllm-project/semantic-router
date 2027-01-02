@@ -19,6 +19,8 @@ interface DSLState {
   yamlOutput: string
   crdOutput: string
   diagnostics: Diagnostic[]
+  /** The source the diagnostics were reported for; a quick fix only applies to that text. */
+  diagnosticsSource: string
   symbols: SymbolTable | null
   /** Parsed AST from last successful parse (for Visual Builder) */
   ast: ASTProgram | null

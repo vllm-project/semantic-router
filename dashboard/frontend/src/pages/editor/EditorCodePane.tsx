@@ -101,6 +101,7 @@ export const EditorCodePane = React.forwardRef<CodePaneHandle, EditorCodePanePro
         api,
         () => useDSLStore.getState().symbols,
         () => useDSLStore.getState().diagnostics,
+        () => useDSLStore.getState().diagnosticsSource,
       )
       // The first paint already uses the token theme; the hook refreshes it on mode changes.
       defineEditorTheme(api, document.documentElement.classList.contains('dark') ? 'dark' : 'light')

@@ -34,12 +34,6 @@ func (d DiagLevel) String() string {
 	}
 }
 
-// QuickFix suggests an automated repair.
-type QuickFix struct {
-	Description string // e.g. "Change to \"math\""
-	NewText     string // replacement text
-}
-
 // Diagnostic represents a single validation finding.
 type Diagnostic struct {
 	Level   DiagLevel
@@ -69,6 +63,7 @@ func (d Diagnostic) String() string {
 // Validator performs 3-level validation on a DSL AST.
 type Validator struct {
 	prog        *Program
+	source      string // what prog was parsed from, or "" when it is unknown
 	diagnostics []Diagnostic
 
 	// Symbol tables (built during validation)
@@ -139,6 +134,7 @@ func ValidateWithSymbols(input string) ([]Diagnostic, *SymbolTable, []error) {
 	}
 
 	v := newValidator(prog)
+	v.source = input
 
 	// Level 1: Parser errors become Error diagnostics
 	for _, e := range parseErrors {
@@ -295,7 +291,7 @@ func (v *Validator) checkRouteReferences(route *RouteDecl) {
 
 	for _, pr := range route.Plugins {
 		if !v.pluginNames[pr.Name] && !isInlinePluginType(pr.Name) {
-			fix := v.suggestPlugin(pr.Name)
+			fix := v.suggestPlugin(pr)
 			v.addDiag(DiagWarning, pr.Pos,
 				fmt.Sprintf("Plugin %q is not defined as a template and is not a recognized inline plugin type. Supported inline types: %s. Define a template with PLUGIN %s <type> { ... } or use a supported type", pr.Name, strings.Join(config.SupportedDecisionPluginTypes(), ", "), pr.Name),
 				fix,
@@ -331,7 +327,7 @@ func (v *Validator) checkRouteModelReferences(route *RouteDecl) {
 		}
 		v.addDiag(DiagWarning, mr.Pos,
 			fmt.Sprintf("Model %q is not declared in the top-level model catalog", mr.Model),
-			v.suggestModel(mr.Model),
+			v.suggestModel(mr),
 		)
 	}
 }
@@ -355,7 +351,7 @@ func (v *Validator) checkRouteLoRAReference(route *RouteDecl, mr *ModelRef) {
 	case !loras[mr.LoRA]:
 		v.addDiag(DiagWarning, mr.Pos,
 			fmt.Sprintf("LoRA %q is not declared for model %q in the top-level model catalog", mr.LoRA, mr.Model),
-			v.suggestLoRA(mr.Model, mr.LoRA),
+			v.suggestLoRA(mr),
 		)
 	}
 }
@@ -372,7 +368,11 @@ func (v *Validator) walkBoolExpr(expr BoolExpr) {
 		v.walkBoolExpr(e.Expr)
 	case *SignalRefExpr:
 		if !v.isSignalDefined(e.SignalType, e.SignalName) {
-			fix := v.suggestSignal(e.SignalType, e.SignalName)
+			option := ""
+			if e.SignalType == config.SignalTypeComplexity {
+				option = signalReferenceOption(e.SignalName)
+			}
+			fix := v.suggestSignal(e.SignalType, e.SignalName, option, e.nameToken)
 			v.addDiag(DiagWarning, e.Pos, undefinedSignalRefMessage(e), fix)
 		}
 	}
@@ -500,7 +500,7 @@ func (v *Validator) checkSignalConstraints(s *SignalDecl) {
 	}
 
 	// Check field constraints
-	v.checkFieldConstraints(s.Fields, s.Pos, context)
+	v.checkFieldConstraints(s.Fields, fieldValues(s.rawFields), s.Pos, context)
 
 	// Signal-type-specific required fields
 	switch s.SignalType {
@@ -591,7 +591,7 @@ func (v *Validator) checkRouteConstraints(r *RouteDecl) {
 	if r.Priority < 0 {
 		v.addDiag(DiagConstraint, r.Pos,
 			fmt.Sprintf("%s: priority must be >= 0, got %d", context, r.Priority),
-			&QuickFix{Description: "Set priority to 0", NewText: "0"},
+			&QuickFix{Description: "Set priority to 0", NewText: "0", Target: r.priorityToken.span()},
 		)
 	}
 
@@ -628,25 +628,22 @@ func (v *Validator) checkAlgorithmConstraints(algo *AlgoSpec, parentContext stri
 	validAlgoTypes := config.SupportedDecisionAlgorithmTypes()
 	if !config.IsSupportedDecisionAlgorithmType(algo.AlgoType) {
 		similar := suggestSimilar(algo.AlgoType, validAlgoTypes)
-		fix := (*QuickFix)(nil)
-		if similar != "" {
-			fix = &QuickFix{Description: fmt.Sprintf("Change to %q", similar), NewText: similar}
-		}
 		v.addDiag(DiagConstraint, algo.Pos,
 			fmt.Sprintf("%s: unknown algorithm type %q. Supported types: %s", parentContext, algo.AlgoType, strings.Join(validAlgoTypes, ", ")),
-			fix,
+			renameFix(algo.typeToken, algo.AlgoType, similar),
 		)
 	}
 
 	if algo.Fields != nil {
-		v.checkFieldConstraints(algo.Fields, algo.Pos, parentContext+" ALGORITHM")
+		v.checkFieldConstraints(algo.Fields, fieldValues(algo.rawFields), algo.Pos, parentContext+" ALGORITHM")
 	}
 }
 
 // checkFieldConstraints recursively checks all numeric field values against the constraint rules.
+// written holds the same fields where the source has them.
 //
 //nolint:gocognit,cyclop // Recursive constraint walking stays centralized for DSL numeric validation.
-func (v *Validator) checkFieldConstraints(fields map[string]Value, pos Position, context string) {
+func (v *Validator) checkFieldConstraints(fields map[string]Value, written map[string]*Val, pos Position, context string) {
 	for k, val := range fields {
 		for _, rule := range constraintRules {
 			if k == rule.field {
@@ -662,13 +659,13 @@ func (v *Validator) checkFieldConstraints(fields map[string]Value, pos Position,
 				if rule.min != nil && numVal < *rule.min {
 					v.addDiag(DiagConstraint, pos,
 						fmt.Sprintf("%s: %s must be >= %v, got %v", context, k, *rule.min, numVal),
-						&QuickFix{Description: fmt.Sprintf("Set to %v", *rule.min), NewText: fmt.Sprintf("%v", *rule.min)},
+						&QuickFix{Description: fmt.Sprintf("Set to %v", *rule.min), NewText: fmt.Sprintf("%v", *rule.min), Target: valueSpan(written[k])},
 					)
 				}
 				if rule.max != nil && numVal > *rule.max {
 					v.addDiag(DiagConstraint, pos,
 						fmt.Sprintf("%s: %s must be <= %v, got %v", context, k, *rule.max, numVal),
-						&QuickFix{Description: fmt.Sprintf("Set to %v", *rule.max), NewText: fmt.Sprintf("%v", *rule.max)},
+						&QuickFix{Description: fmt.Sprintf("Set to %v", *rule.max), NewText: fmt.Sprintf("%v", *rule.max), Target: valueSpan(written[k])},
 					)
 				}
 			}
@@ -676,12 +673,12 @@ func (v *Validator) checkFieldConstraints(fields map[string]Value, pos Position,
 
 		// Recurse into nested objects
 		if ov, ok := val.(ObjectValue); ok {
-			v.checkFieldConstraints(ov.Fields, pos, context+"."+k)
+			v.checkFieldConstraints(ov.Fields, written[k].objectValues(), pos, context+"."+k)
 		}
 		if av, ok := val.(ArrayValue); ok {
-			for _, item := range av.Items {
+			for i, item := range av.Items {
 				if ov, ok := item.(ObjectValue); ok {
-					v.checkFieldConstraints(ov.Fields, pos, context+"."+k)
+					v.checkFieldConstraints(ov.Fields, written[k].item(i).objectValues(), pos, context+"."+k)
 				}
 			}
 		}
@@ -690,56 +687,34 @@ func (v *Validator) checkFieldConstraints(fields map[string]Value, pos Position,
 
 // ---------- Suggestion Helpers ----------
 
-func (v *Validator) suggestSignal(signalType, name string) *QuickFix {
-	names, ok := v.signalNames[signalType]
-	if !ok || len(names) == 0 {
-		return nil
-	}
-	candidates := keysOfBool(names)
-	closest := suggestSimilar(name, candidates)
+// suggestSignal suggests a declared signal of the reference's type. It keeps
+// the option the reference reads, such as the level in "math_task:hard".
+func (v *Validator) suggestSignal(signalType, name, option string, written sourceToken) *QuickFix {
+	closest := suggestSimilar(strings.TrimSuffix(name, option), keysOfBool(v.signalNames[signalType]))
 	if closest == "" {
 		return nil
 	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", closest),
-		NewText:     closest,
-	}
+	return renameFix(written, name, closest+option)
 }
 
-func (v *Validator) suggestPlugin(name string) *QuickFix {
-	candidates := keysOfBool(v.pluginNames)
-	closest := suggestSimilar(name, candidates)
-	if closest == "" {
-		return nil
+// signalReferenceOption is the option part of a "<signal>:<option>" reference, with its colon.
+func signalReferenceOption(name string) string {
+	if idx := strings.Index(name, ":"); idx > 0 {
+		return name[idx:]
 	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", closest),
-		NewText:     closest,
-	}
+	return ""
 }
 
-func (v *Validator) suggestModel(name string) *QuickFix {
-	candidates := keysOfBool(v.modelNames)
-	closest := suggestSimilar(name, candidates)
-	if closest == "" {
-		return nil
-	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", closest),
-		NewText:     closest,
-	}
+func (v *Validator) suggestPlugin(ref *PluginRef) *QuickFix {
+	return renameFix(ref.nameToken, ref.Name, suggestSimilar(ref.Name, keysOfBool(v.pluginNames)))
 }
 
-func (v *Validator) suggestLoRA(modelName, loraName string) *QuickFix {
-	candidates := keysOfBool(v.modelLoRAs[modelName])
-	closest := suggestSimilar(loraName, candidates)
-	if closest == "" {
-		return nil
-	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", closest),
-		NewText:     closest,
-	}
+func (v *Validator) suggestModel(ref *ModelRef) *QuickFix {
+	return renameFix(ref.nameToken, ref.Model, suggestSimilar(ref.Model, keysOfBool(v.modelNames)))
+}
+
+func (v *Validator) suggestLoRA(ref *ModelRef) *QuickFix {
+	return renameFix(ref.loraToken, ref.LoRA, suggestSimilar(ref.LoRA, keysOfBool(v.modelLoRAs[ref.Model])))
 }
 
 func collectModelLoRANames(fields map[string]Value) map[string]bool {

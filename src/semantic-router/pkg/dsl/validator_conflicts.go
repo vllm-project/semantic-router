@@ -42,9 +42,10 @@ func (v *Validator) checkDomainSignalOverlap() {
 							"both signals will fire on queries in this domain, "+
 							"causing priority to resolve ambiguously",
 						s.Name, existing.signalName, label),
+					// Which of the two signals gives the domain up is the author's choice,
+					// so this fix is advice and has no target.
 					&QuickFix{
 						Description: fmt.Sprintf("Remove %q from domain(%q) or domain(%q)", label, s.Name, existing.signalName),
-						NewText:     "",
 					},
 				)
 			}
@@ -148,7 +149,7 @@ func (v *Validator) checkProjectionPartitionSemantics(
 	if partition.Semantics == "softmax_exclusive" && partition.Temperature <= 0 {
 		v.addDiag(DiagConstraint, partition.Pos,
 			fmt.Sprintf("%s: softmax_exclusive requires temperature > 0", context),
-			&QuickFix{Description: "Set temperature to 0.1", NewText: "0.1"},
+			v.setFieldFix("Set temperature to 0.1", partition.rawFields, 0, "temperature", "0.1"),
 		)
 	}
 }
@@ -163,11 +164,12 @@ func (v *Validator) checkProjectionPartitionMembers(
 			nil,
 		)
 	}
-	for _, member := range partition.Members {
+	written := fieldValues(partition.rawFields)["members"]
+	for i, member := range partition.Members {
 		if !v.isSignalDeclaredByName(member) {
 			v.addDiag(DiagWarning, partition.Pos,
 				fmt.Sprintf("%s: member %q is not defined as a signal", context, member),
-				v.suggestSignalByName(member),
+				v.suggestSignalByName(member, written.stringItem(i)),
 			)
 		}
 	}
@@ -254,7 +256,7 @@ func (v *Validator) checkProjectionPartitionSupportedDomainValues(
 		if sig == nil || sig.SignalType != "domain" {
 			continue
 		}
-		for _, label := range domainLabels(sig) {
+		for i, label := range domainLabels(sig) {
 			if config.IsSupportedRoutingDomainName(label) {
 				continue
 			}
@@ -269,7 +271,7 @@ func (v *Validator) checkProjectionPartitionSupportedDomainValues(
 					strings.Join(config.SupportedRoutingDomainNames(), ", "),
 					formatDomainQuickFixSuffix(label),
 				),
-				domainQuickFix(label),
+				v.domainQuickFix(sig, i, label),
 			)
 		}
 	}
@@ -420,21 +422,14 @@ func positiveConjunctionClauses(expr BoolExpr) [][]SignalRefExpr {
 	}
 }
 
-func (v *Validator) suggestSignalByName(name string) *QuickFix {
+func (v *Validator) suggestSignalByName(name string, written sourceToken) *QuickFix {
 	var candidates []string
 	for _, s := range v.prog.Signals {
 		if ref := signalReferenceName(s); ref != "" {
 			candidates = append(candidates, ref)
 		}
 	}
-	closest := suggestSimilar(name, candidates)
-	if closest == "" {
-		return nil
-	}
-	return &QuickFix{
-		Description: fmt.Sprintf("Change to %q", closest),
-		NewText:     closest,
-	}
+	return renameFix(written, name, suggestSimilar(name, candidates))
 }
 
 func (v *Validator) checkProjections() {
@@ -548,17 +543,20 @@ func (v *Validator) checkProjectionScoreInput(context string, pos Position, inpu
 		return
 	}
 	name := input.SignalName
+	option := signalReferenceOption(name)
 	if strings.EqualFold(input.SignalType, config.SignalTypeSystemOne) || config.IsApplicationSignalType(strings.ToLower(input.SignalType)) {
 		// A systemone or application input may read one option of its
 		// question: "<rule>:<option>".
 		name, _, _ = strings.Cut(name, ":")
+	} else if input.SignalType != config.SignalTypeComplexity {
+		option = ""
 	}
 	if !v.isSignalDefined(input.SignalType, name) {
 		v.addDiag(
 			DiagWarning,
 			pos,
 			fmt.Sprintf("%s: input %s(%q) is not defined", context, input.SignalType, input.SignalName),
-			v.suggestSignalByName(input.SignalName),
+			v.suggestSignal(input.SignalType, input.SignalName, option, input.nameToken),
 		)
 	}
 	switch input.ValueSource {
@@ -696,7 +694,7 @@ func (v *Validator) checkTierConstraints() {
 		if r.Tier < 0 {
 			v.addDiag(DiagConstraint, r.Pos,
 				fmt.Sprintf("ROUTE %s: tier must be >= 0, got %d", r.Name, r.Tier),
-				&QuickFix{Description: "Set tier to 0", NewText: "0"},
+				&QuickFix{Description: "Set tier to 0", NewText: "0", Target: r.tierToken.span()},
 			)
 		}
 	}

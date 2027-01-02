@@ -115,9 +115,10 @@ func Parse(input string) (*Program, []error) {
 		if start < 0 {
 			start = 0
 		}
-		padding := strings.Count(input[:cursor+start], "\n")
-		cursor += start + len(trimmed)
-		r, e := rawParser.ParseString("", strings.Repeat("\n", padding)+trimmed)
+		start += cursor
+		padding := strings.Count(input[:start], "\n")
+		cursor = start + len(trimmed)
+		r, e := parseBlock(strings.Repeat("\n", padding)+trimmed, start-padding)
 		if e != nil {
 			allErrors = append(allErrors, e)
 			continue
@@ -132,6 +133,41 @@ func Parse(input string) (*Program, []error) {
 		return nil, []error{err}
 	}
 	return prog, allErrors
+}
+
+// parseBlock parses one block of a larger input. Its tokens get the offset they
+// have in that input: shift bytes more than in the block.
+func parseBlock(block string, shift int) (*rawProgram, error) {
+	tokens, err := dslLexer.LexString("", block)
+	if err != nil {
+		return nil, err
+	}
+	symbols := dslLexer.Symbols()
+	peeking, err := lexer.Upgrade(shiftedLexer{tokens, shift}, symbols["Comment"], symbols["Whitespace"])
+	if err != nil {
+		return nil, err
+	}
+	return rawParser.ParseFromLexer(peeking)
+}
+
+type shiftedLexer struct {
+	lexer.Lexer
+	shift int
+}
+
+func (l shiftedLexer) Next() (lexer.Token, error) {
+	token, err := l.Lexer.Next()
+	token.Pos.Offset += l.shift
+	return token, err
+}
+
+// lastToken is the last token of a statement: its value, when it has only one.
+func lastToken(tokens []lexer.Token) sourceToken {
+	if len(tokens) == 0 {
+		return sourceToken{}
+	}
+	last := tokens[len(tokens)-1]
+	return tokenAt(last.Pos, last.Value)
 }
 
 // splitTopLevelBlocks splits DSL source into top-level blocks by finding
@@ -369,8 +405,9 @@ func mergeProgram(dst, src *Program) {
 
 func rawToProjectionPartition(r *rawProjectionDecl) *ProjectionPartitionDecl {
 	partition := &ProjectionPartitionDecl{
-		Name: unquoteIdent(r.Name),
-		Pos:  posFromLexer(r.Pos),
+		Name:      unquoteIdent(r.Name),
+		Pos:       posFromLexer(r.Pos),
+		rawFields: r.Fields,
 	}
 	fields := entriesToMap(r.Fields)
 	if v, ok := fields["semantics"]; ok {
@@ -414,12 +451,15 @@ func rawToProjectionScore(r *rawProjectionDecl) *ProjectionScoreDecl {
 		score.Method = method
 	}
 	if rawInputs, ok := fields["inputs"].(ArrayValue); ok {
-		for _, item := range rawInputs.Items {
+		written := fieldValues(r.Fields)["inputs"]
+		for i, item := range rawInputs.Items {
 			ov, ok := item.(ObjectValue)
 			if !ok {
 				continue
 			}
-			input := &ProjectionScoreInputDecl{}
+			input := &ProjectionScoreInputDecl{
+				nameToken: stringToken(written.item(i).objectValues()["name"]),
+			}
 			if signalType, ok := getStringField(ov.Fields, "type"); ok {
 				input.SignalType = signalType
 			}
@@ -520,6 +560,8 @@ func rawToSignal(r *rawSignalDecl) *SignalDecl {
 		Name:       unquoteIdent(r.Name),
 		Fields:     entriesToMap(r.Fields),
 		Pos:        posFromLexer(r.Pos),
+		rawFields:  r.Fields,
+		end:        r.EndPos.Offset,
 	}
 }
 
@@ -535,9 +577,9 @@ func rawToRoute(r *rawRouteDecl) *RouteDecl {
 	for _, item := range r.Body {
 		switch {
 		case item.Priority != nil:
-			route.Priority = *item.Priority
+			route.Priority, route.priorityToken = *item.Priority, lastToken(item.Tokens)
 		case item.Tier != nil:
-			route.Tier = *item.Tier
+			route.Tier, route.tierToken = *item.Tier, lastToken(item.Tokens)
 		case item.When != nil:
 			route.When = toBoolExpr(item.When)
 		case item.Model != nil:
@@ -587,8 +629,9 @@ func rawToPlugin(r *rawPluginDecl) *PluginDecl {
 
 func rawToPluginRef(r *rawPluginRef) *PluginRef {
 	ref := &PluginRef{
-		Name: normalizePluginName(unquoteIdent(r.Name)),
-		Pos:  posFromLexer(r.Pos),
+		Name:      normalizePluginName(unquoteIdent(r.Name)),
+		Pos:       posFromLexer(r.Pos),
+		nameToken: tokenAt(r.Pos, r.Name),
 	}
 	if len(r.Fields) > 0 {
 		ref.Fields = entriesToMap(r.Fields)
@@ -620,16 +663,19 @@ func normalizePluginName(name string) string {
 
 func rawToAlgo(r *rawAlgoSpec) *AlgoSpec {
 	return &AlgoSpec{
-		AlgoType: r.AlgoType,
-		Fields:   entriesToMap(r.Fields),
-		Pos:      posFromLexer(r.Pos),
+		AlgoType:  r.AlgoType,
+		Fields:    entriesToMap(r.Fields),
+		Pos:       posFromLexer(r.Pos),
+		typeToken: tokenAt(r.Pos, r.AlgoType),
+		rawFields: r.Fields,
 	}
 }
 
 func rawToModelRef(r *rawModelRef) *ModelRef {
 	m := &ModelRef{
-		Model: unquote(r.Model),
-		Pos:   posFromLexer(r.Pos),
+		Model:     unquote(r.Model),
+		Pos:       posFromLexer(r.Pos),
+		nameToken: tokenAt(r.Pos, r.Model),
 	}
 	for _, opt := range r.Options {
 		if opt.Value == nil {
@@ -656,7 +702,7 @@ func rawToModelRef(r *rawModelRef) *ModelRef {
 			}
 		case "lora":
 			if v.Str != nil {
-				m.LoRA = unquote(*v.Str)
+				m.LoRA, m.loraToken = unquote(*v.Str), stringToken(v)
 			}
 		case "param_size":
 			if v.Str != nil {
@@ -714,11 +760,13 @@ func toFactorExpr(f *BoolFactor) BoolExpr {
 	case f.Paren != nil:
 		return toBoolExpr(f.Paren)
 	case f.SignalRef != nil:
+		name := lastToken(f.SignalRef.SignalName)
 		return &SignalRefExpr{
 			SignalType: f.SignalRef.SignalType,
-			SignalName: unquote(f.SignalRef.SignalName),
+			SignalName: unquote(name.raw),
 			Fields:     entriesToMap(f.SignalRef.Fields),
 			Pos:        pos,
+			nameToken:  name,
 		}
 	}
 	return nil

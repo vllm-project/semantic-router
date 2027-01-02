@@ -11,6 +11,7 @@
 
 import type * as monacoNs from 'monaco-editor'
 import type { Diagnostic, SymbolTable } from '@/types/dsl'
+import { positionAt, quickFixTarget, sameLines } from './dslQuickFix'
 import { ROUTER_CONFIG_EXTENSION, SIGNAL_TYPES } from '../generated/routerConfigContract'
 
 export const DSL_LANGUAGE_ID = 'signal-dsl'
@@ -477,33 +478,31 @@ function diagLevelToSeverity(monaco: typeof monacoNs, level: string): monacoNs.M
 export function createCodeActionProvider(
   _monaco: typeof monacoNs,
   getDiagnostics: () => Diagnostic[],
+  getDiagnosticsSource: () => string,
 ): monacoNs.languages.CodeActionProvider {
   return {
     provideCodeActions(model, _range, context) {
-      const actions: monacoNs.languages.CodeAction[] = []
-      const diagnostics = getDiagnostics()
+      const actions = new Map<string, monacoNs.languages.CodeAction>()
+      const source = getDiagnosticsSource()
+      if (!sameLines(model.getValue(), source)) return { actions: [], dispose() {} }
 
-      for (const marker of context.markers) {
-        // Find matching diagnostic with fixes
-        const diag = diagnostics.find(
-          (d) =>
-            d.line === marker.startLineNumber &&
-            d.column === marker.startColumn &&
-            d.message === marker.message,
+      // Equal diagnostics can share a position, so each one is matched to a marker, not vice versa.
+      for (const diag of getDiagnostics()) {
+        const marker = context.markers.find(
+          (m) =>
+            diag.line === m.startLineNumber &&
+            diag.column === m.startColumn &&
+            diag.message === m.message,
         )
-        if (!diag?.fixes?.length) continue
+        if (!marker) continue
 
-        for (const fix of diag.fixes) {
-          // Compute the range of text to replace: find the word at the diagnostic position
-          const lineContent = model.getLineContent(diag.line)
-          let startCol = diag.column
-          let endCol = diag.column
+        for (const fix of diag.fixes ?? []) {
+          const target = quickFixTarget(source, fix)
+          if (!target) continue
+          const start = positionAt(source, target.start)
+          const end = positionAt(source, target.end)
 
-          // Expand to cover the current word/token at position
-          while (startCol > 1 && /[\w\-.]/.test(lineContent[startCol - 2])) startCol--
-          while (endCol <= lineContent.length && /[\w\-.]/.test(lineContent[endCol - 1])) endCol++
-
-          actions.push({
+          actions.set(`${target.start}:${target.end}:${fix.newText}`, {
             title: fix.description,
             kind: 'quickfix',
             diagnostics: [marker],
@@ -514,10 +513,10 @@ export function createCodeActionProvider(
                   resource: model.uri,
                   textEdit: {
                     range: {
-                      startLineNumber: diag.line,
-                      startColumn: startCol,
-                      endLineNumber: diag.line,
-                      endColumn: endCol,
+                      startLineNumber: start.lineNumber,
+                      startColumn: start.column,
+                      endLineNumber: end.lineNumber,
+                      endColumn: end.column,
                     },
                     text: fix.newText,
                   },
@@ -529,7 +528,7 @@ export function createCodeActionProvider(
         }
       }
 
-      return { actions, dispose() {} }
+      return { actions: [...actions.values()], dispose() {} }
     },
   }
 }
@@ -540,6 +539,7 @@ export function registerDSLLanguage(
   monaco: typeof monacoNs,
   getSymbols?: () => SymbolTable | null,
   getDiagnostics?: () => Diagnostic[],
+  getDiagnosticsSource?: () => string,
 ): void {
   // Only register once
   if (monaco.languages.getLanguages().some((l) => l.id === DSL_LANGUAGE_ID)) {
@@ -554,10 +554,10 @@ export function registerDSLLanguage(
     createCompletionProvider(monaco, getSymbols ?? (() => null)),
   )
   // Register CodeAction provider for Quick Fix support
-  if (getDiagnostics) {
+  if (getDiagnostics && getDiagnosticsSource) {
     monaco.languages.registerCodeActionProvider(
       DSL_LANGUAGE_ID,
-      createCodeActionProvider(monaco, getDiagnostics),
+      createCodeActionProvider(monaco, getDiagnostics, getDiagnosticsSource),
     )
   }
 }
