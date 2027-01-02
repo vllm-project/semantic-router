@@ -1,4 +1,4 @@
-"""Scheduled Nightly runs restore the model caches but never upload them (#9955)."""
+"""Scheduled Nightly runs and ordinary PRs restore models without uploading (#9955, #10290)."""
 
 import re
 import unittest
@@ -9,12 +9,16 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CI = "./.github/workflows/ci.yml"
-SCHEDULED = "github.event_name == 'schedule'"
-NOT_SCHEDULED = "github.event_name != 'schedule'"
-# The model cache of each Nightly job: workflow, job and cached directory.
+POLICY = "model-cache-restore-only"
+# Caller in ci.yml, reusable workflow, worker job and cached directory.
 MODEL_CACHES = (
-    ("test-platform.yml", "contracts", "models/"),
-    ("performance-test.yml", "component-benchmarks", ".cache/model-runtime"),
+    ("platform", "test-platform.yml", "contracts", "models/"),
+    (
+        "performance",
+        "performance-test.yml",
+        "component-benchmarks",
+        ".cache/model-runtime",
+    ),
 )
 
 
@@ -50,17 +54,6 @@ def ci_events() -> set[str]:
     return events
 
 
-def runs_on(condition: str | None, event: str) -> bool:
-    """Whether a step guarded by one event_name comparison runs for an event."""
-    if condition is None:
-        return True
-    match = re.fullmatch(r"github\.event_name (==|!=) '([a-z_]+)'", condition.strip())
-    if match is None:
-        raise AssertionError(f"unexpected step condition: {condition!r}")
-    operator, value = match.groups()
-    return (event == value) == (operator == "==")
-
-
 def cache_steps(steps: list[dict]) -> list[tuple[int, dict]]:
     return [
         (index, step)
@@ -70,10 +63,16 @@ def cache_steps(steps: list[dict]) -> list[tuple[int, dict]]:
 
 
 class NightlyModelCacheTests(unittest.TestCase):
-    def test_each_job_restores_on_schedule_and_saves_otherwise(self) -> None:
-        for name, job, path in MODEL_CACHES:
+    def test_workers_use_complementary_steps_with_the_same_lookup(self) -> None:
+        for _, name, job, path in MODEL_CACHES:
             with self.subTest(workflow=name):
-                steps = load(name)["jobs"][job]["steps"]
+                workflow = load(name)
+                events = workflow.get("on", workflow.get(True))
+                self.assertEqual(
+                    events["workflow_call"]["inputs"][POLICY],
+                    {"type": "boolean", "default": False},
+                )
+                steps = workflow["jobs"][job]["steps"]
                 caches = [
                     (index, step)
                     for index, step in cache_steps(steps)
@@ -83,33 +82,60 @@ class NightlyModelCacheTests(unittest.TestCase):
                 (saved_at, saved), (restored_at, restored) = caches
 
                 self.assertEqual(saved["uses"], "actions/cache@v4")
-                self.assertEqual(saved["if"], NOT_SCHEDULED)
+                self.assertEqual(saved["if"], "${{ !inputs.model-cache-restore-only }}")
                 self.assertEqual(restored["uses"], "actions/cache/restore@v4")
-                self.assertEqual(restored["if"], SCHEDULED)
+                self.assertEqual(restored["if"], "inputs.model-cache-restore-only")
                 # The same models, found the same way, at the same point in the job.
                 self.assertEqual(restored["with"], saved["with"])
+                self.assertIn("hashFiles(", restored["with"]["key"])
+                self.assertTrue(restored["with"]["restore-keys"].strip())
                 self.assertEqual(
                     restored.get("continue-on-error"), saved.get("continue-on-error")
                 )
                 self.assertEqual(restored_at, saved_at + 1)
+                install = steps[restored_at + 1]
+                self.assertIn("model-runtime-install", install["run"])
+                self.assertNotIn("if", install)
 
-    def test_exactly_one_cache_step_runs_and_only_a_scheduled_run_skips_the_save(
-        self,
-    ) -> None:
+    def test_only_scheduled_runs_and_ordinary_prs_skip_uploads(self) -> None:
         events = ci_events()
         self.assertTrue({"schedule", "pull_request", "push"} <= events, events)
-        for name, job, _ in MODEL_CACHES:
+        jobs = load("ci.yml")["jobs"]
+        # Use the same trusted queue identity as the PR gate, not just a branch prefix.
+        draft = " ".join(load("pr.yml")["jobs"]["ci"]["with"]["draft"].split())
+        for caller, name, job, _ in MODEL_CACHES:
+            self.assertEqual(jobs[caller]["uses"], f"./.github/workflows/{name}")
+            policy = " ".join(jobs[caller]["with"][POLICY].split())
+            match = re.fullmatch(
+                r"\$\{\{ github\.event_name == '([a-z_]+)' \|\| "
+                r"\(github\.event_name == '([a-z_]+)' && (!\(.+\))\) \}\}",
+                policy,
+            )
+            self.assertIsNotNone(match, policy)
+            scheduled, pr, queue_guard = match.groups()
+            self.assertEqual(
+                draft, "${{ github.event.pull_request.draft && " + queue_guard + " }}"
+            )
             steps = load(name)["jobs"][job]["steps"]
-            for event in sorted(events):
-                with self.subTest(workflow=name, event=event):
-                    running = [
-                        step
-                        for _, step in cache_steps(steps)
-                        if runs_on(step.get("if"), event)
+            cases = [
+                (event, False) for event in sorted(events | {"merge_group", "release"})
+            ]
+            cases.append(("pull_request", True))
+            for event, queue in cases:
+                with self.subTest(workflow=name, event=event, queue=queue):
+                    restore = event == scheduled or (event == pr and not queue)
+                    enabled = {
+                        None: True,
+                        "inputs.model-cache-restore-only": restore,
+                        "${{ !inputs.model-cache-restore-only }}": not restore,
+                    }
+                    active = [
+                        s["uses"] for _, s in cache_steps(steps) if enabled[s.get("if")]
                     ]
-                    self.assertEqual(len(running), 1, running)
-                    saves = running[0]["uses"] != "actions/cache/restore@v4"
-                    self.assertEqual(saves, event != "schedule")
+                    if event in {"schedule", "pull_request"} and not queue:
+                        self.assertEqual(active, ["actions/cache/restore@v4"])
+                    else:
+                        self.assertEqual(active, ["actions/cache@v4"])
 
     def test_only_the_nightly_caller_of_ci_runs_on_a_schedule(self) -> None:
         callers = ci_callers()
@@ -122,7 +148,7 @@ class NightlyModelCacheTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", callers["nightly-build.yml"])
 
     def test_ci_is_the_only_caller_of_both_jobs(self) -> None:
-        for name, _, _ in MODEL_CACHES:
+        for _, name, _, _ in MODEL_CACHES:
             with self.subTest(workflow=name):
                 callers = [
                     path.name

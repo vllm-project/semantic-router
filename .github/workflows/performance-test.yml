@@ -10,6 +10,9 @@ on:
         description: Explicit implementation baseline (required for release comparisons).
         type: string
         default: ""
+      model-cache-restore-only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,26 +49,19 @@ jobs:
           python-version: "3.12"
 
       - name: Cache pinned runtime models
-        if: github.event_name != 'schedule'
+        if: ${{ !inputs.model-cache-restore-only }}
         uses: actions/cache@v4
-        with:
+        with: &runtime-model-cache
           path: .cache/model-runtime
           key: ${{ runner.os }}-perf-runtime-models-${{ hashFiles('src/semantic-router/pkg/config/registry.go', 'src/semantic-router/pkg/config/canonical_defaults.go', 'src/model-runtime/vllm_srun/registry/**') }}
           restore-keys: |
             ${{ runner.os }}-perf-runtime-models-
         continue-on-error: true
 
-      # A scheduled Nightly run never found its own cache (#9955), so it only
-      # restores one and never uploads the multi-GB archive. The base and
-      # current measurements still share the models this job downloads.
       - name: Restore pinned runtime models
-        if: github.event_name == 'schedule'
+        if: inputs.model-cache-restore-only
         uses: actions/cache/restore@v4
-        with:
-          path: .cache/model-runtime
-          key: ${{ runner.os }}-perf-runtime-models-${{ hashFiles('src/semantic-router/pkg/config/registry.go', 'src/semantic-router/pkg/config/canonical_defaults.go', 'src/model-runtime/vllm_srun/registry/**') }}
-          restore-keys: |
-            ${{ runner.os }}-perf-runtime-models-
+        with: *runtime-model-cache
         continue-on-error: true
 
       - name: Install the model runtime

@@ -278,6 +278,16 @@ jobs:
     uses: ./.github/workflows/test-platform.yml
     with:
       batch: ${{ toJSON(fromJSON(needs.plan.outputs.dispatch)['platform'][matrix.label]) }}
+      # Skip large uploads on scheduled Nightly runs and ordinary PRs.
+      # Manual Nightly and trusted queue PRs still save. Match pr.yml's queue check.
+      model-cache-restore-only: &model-cache-restore-only >-
+        ${{ github.event_name == 'schedule'
+            || (github.event_name == 'pull_request'
+                && !(github.event.pull_request.user.id == 37929162
+                    && github.event.pull_request.user.login == 'mergify[bot]'
+                    && github.event.pull_request.user.type == 'Bot'
+                    && github.event.pull_request.head.repo.full_name == github.repository
+                    && startsWith(github.head_ref, 'mergify/merge-queue/'))) }}
     secrets: inherit
 
   performance:
@@ -288,6 +298,7 @@ jobs:
       && needs.plan.outputs.performance != '[]'
     uses: ./.github/workflows/performance-test.yml
     with:
+      model-cache-restore-only: *model-cache-restore-only
       verification: ${{ toJSON(fromJSON(needs.plan.outputs.performance)[0]) }}
       base-ref: ${{ inputs.performance-base-ref || fromJSON(needs.plan.outputs.plan).base_sha || 'HEAD^' }}
     secrets: inherit
