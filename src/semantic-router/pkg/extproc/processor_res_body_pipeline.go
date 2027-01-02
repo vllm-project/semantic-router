@@ -49,6 +49,16 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 	if second != nil {
 		semanticResponse, completionLatency = second, time.Since(ctx.StartTime)
 	}
+	if ctx.LooperStreamingActive {
+		// Keep the provider's identity for its span, then project the selected
+		// model as the public answer. Advancing Generation prevents source replay.
+		ctx.LooperBufferedProviderModel = semanticResponse.Model
+		if model := firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel); model != "" && semanticResponse.Model != model {
+			semanticResponse.Model = model
+			semanticResponse.Generation++
+			ctx.ResponseBodyNeedsRewrite = true
+		}
+	}
 	clientBody := responseBody
 	// Same-format Chat usually forwards upstream bytes. When codec translation
 	// changed those bytes (for example, by dropping provider decorations or the
@@ -107,9 +117,17 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 // cost, spend, session telemetry and the token estimator.
 func (r *OpenAIRouter) settleNonStreamingUsage(ctx *RequestContext, response *llmprotocol.Response, completionLatency time.Duration) {
 	usage := r.takeNeutralResponseUsage(ctx)
-	observeUpstreamResponse(ctx, response.Model, usage)
+	responseModel := response.Model
+	if ctx.LooperStreamingActive {
+		responseModel = ctx.LooperBufferedProviderModel
+	}
+	observeUpstreamResponse(ctx, responseModel, usage)
 	r.recordReplayUpstream(ctx, response)
 	r.reportNonStreamingUsage(ctx, completionLatency, usage)
+	if ctx.LooperStreamingActive && !usage.invalid {
+		// The panel and final-call usage was recorded; EOF must not settle it again.
+		ctx.LooperUsageSettled = true
+	}
 	r.calibrateTokenEstimator(ctx, usage.promptTokens)
 }
 

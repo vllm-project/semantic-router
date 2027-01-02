@@ -42,6 +42,9 @@ func TestTranslatedStreamNamesTheProviderModelWhenPreferred(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if got := stream.ObservedProviderModel(); got != "resolved-model" {
+				t.Errorf("prefer=%v %s: observed provider model = %q", tc.prefer, target, got)
+			}
 			body := bytes.Join(append(frames, last...), nil)
 			if bytes.Count(body, []byte(tc.want)) == 0 || bytes.Contains(body, []byte(tc.avoid)) {
 				t.Errorf("prefer=%v %s: want only %s\n%s", tc.prefer, target, tc.want, body)
@@ -81,5 +84,8 @@ func TestLateProviderModelLeavesTheStreamOnPublicModel(t *testing.T) {
 		if event.Model != "" && event.Model != "requested-model" {
 			t.Errorf("decoded %s names %q", event.Type, event.Model)
 		}
+	}
+	if got := stream.ObservedProviderModel(); got != "late-model" {
+		t.Errorf("observed provider model = %q, want late-model", got)
 	}
 }

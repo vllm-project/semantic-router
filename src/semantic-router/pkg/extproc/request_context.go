@@ -195,6 +195,9 @@ type RequestContext struct {
 	ProtocolResponseStream *protocolcodec.StreamEngine
 	PublicChatUsageFilter  *protocolcodec.ChatUsageStreamFilter
 	SemanticStreamState    *semanticResponseStreamState
+	// LooperBufferedProviderModel keeps the model reported by a buffered provider
+	// reply before the public Looper answer is projected onto the selected model.
+	LooperBufferedProviderModel string
 
 	// UpstreamStatusCode is the HTTP status the upstream returned, captured at
 	// the response-header phase. Zero means the status was never observed for

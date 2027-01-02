@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,26 @@ func TestUpstreamSpanCarriesGenAIAttributes(t *testing.T) {
 	}
 }
 
+func TestLooperStreamSeparatesLogicalAndProviderModelIdentities(t *testing.T) {
+	attrs, logicalModel, ctx := exportedUpstreamSpanEvidence(
+		t, llmprotocol.OpenAIChatV1, "vllm", true, true,
+	)
+	require.NotNil(t, ctx.SemanticResponse)
+	require.Equal(t, logicalModel, ctx.SemanticResponse.Model)
+	require.Equal(t, "source-model", attrs["gen_ai.response.model"].AsString())
+}
+
+func TestLooperBufferedProviderJSONSeparatesLogicalAndProviderModels(t *testing.T) {
+	for _, backend := range []llmprotocol.WireFormat{llmprotocol.OpenAIChatV1, llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIResponsesV1} {
+		t.Run(string(backend), func(t *testing.T) {
+			attrs, logicalModel, ctx := exportedUpstreamSpanEvidence(t, backend, "vllm", false, true, true)
+			require.NotNil(t, ctx.SemanticResponse)
+			require.Equal(t, logicalModel, ctx.SemanticResponse.Model)
+			require.Equal(t, "source-model", attrs["gen_ai.response.model"].AsString())
+		})
+	}
+}
+
 // TestCompleteSemanticStreamSettlesAStreamThatNeverStarted pins the settle path
 // for a response body whose stream state was never created: an unsupported
 // source format never builds one, and settling must not read through it.
@@ -74,6 +95,18 @@ func exportedUpstreamSpanAttributes(
 	providerType string,
 	streaming bool,
 ) (map[string]attribute.Value, string) {
+	attrs, logicalModel, _ := exportedUpstreamSpanEvidence(t, backend, providerType, streaming, false)
+	return attrs, logicalModel
+}
+
+func exportedUpstreamSpanEvidence(
+	t *testing.T,
+	backend llmprotocol.WireFormat,
+	providerType string,
+	streaming bool,
+	looperStreaming bool,
+	bufferedFallback ...bool,
+) (map[string]attribute.Value, string, *RequestContext) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -93,15 +126,23 @@ func exportedUpstreamSpanAttributes(
 		RequestID: "genai-trace-request", StartTime: time.Now(),
 	}
 	ctx.TraceContext, ctx.RequestSpan = tracing.StartSpan(t.Context(), tracing.SpanRequest)
-	clientBody := fmt.Sprintf(`{"model":"virtual","messages":[{"role":"user","content":"hello"}],"stream":%t}`, streaming)
+	requestStream := streaming || len(bufferedFallback) > 0 && bufferedFallback[0]
+	clientBody := fmt.Sprintf(`{"model":"virtual","messages":[{"role":"user","content":"hello"}],"stream":%t}`, requestStream)
 	request, immediate := router.prepareProtocolRequest([]byte(clientBody), ctx)
 	require.Nil(t, immediate)
 	_, err := router.handleSpecifiedModelRouting(request, logicalModel, "", ctx)
 	require.NoError(t, err)
+	if looperStreaming {
+		ctx.LooperStreamingActive = true
+		ctx.LooperTargetModel = logicalModel
+		ctx.RequestModel = logicalModel
+	}
 
 	contentType, providerBody := "application/json", extProcResponseFixture(backend)
 	if streaming {
 		contentType, providerBody = "text/event-stream", extProcStreamFixture(backend)
+	} else if requestStream && backend == llmprotocol.OpenAIResponsesV1 {
+		providerBody = []byte(strings.ReplaceAll(bufferedResponsesBody(), "public-model", "source-model"))
 	}
 	stream := NewMockStream(nil)
 	require.NoError(t, router.processResponseHeaders(stream, &ext_proc.ProcessingRequest{}, looperTransportHeaders(200, contentType), ctx))
@@ -117,8 +158,8 @@ func exportedUpstreamSpanAttributes(
 		for _, attr := range span.Attributes {
 			attrs[string(attr.Key)] = attr.Value
 		}
-		return attrs, logicalModel
+		return attrs, logicalModel, ctx
 	}
 	t.Fatalf("upstream span was not exported; got %d spans", len(exporter.GetSpans()))
-	return nil, ""
+	return nil, "", ctx
 }

@@ -23,7 +23,9 @@ func requiresClientResponseRewrite(ctx *RequestContext) bool {
 	if ctx == nil {
 		return false
 	}
-	return ctx.TargetFormat != "" && ctx.TargetFormat != ctx.SourceFormat ||
+	looperNeedsRewrite := ctx.LooperStreamingActive && ctx.SourceFormat != llmprotocol.OpenAIChatV1
+	crossProtocol := ctx.TargetFormat != "" && ctx.TargetFormat != ctx.SourceFormat
+	return looperNeedsRewrite || crossProtocol ||
 		responseObjectPublicID(ctx) != ""
 }
 

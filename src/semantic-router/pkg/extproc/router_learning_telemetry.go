@@ -27,6 +27,10 @@ func (r *OpenAIRouter) observeRouterLearningUsageTelemetry(
 	usage responseUsageMetrics,
 	_ routerreplay.UsageCost,
 ) {
+	if ctx != nil && ctx.LooperStreamingActive {
+		// A Looper result combines calls; it is not one model's latency or cache usage.
+		return
+	}
 	if !r.shouldObserveRouterLearningTelemetry(ctx) {
 		return
 	}

@@ -85,7 +85,7 @@
         ],
         "created": "\u003cvolatile\u003e",
         "id": "\u003cvolatile\u003e",
-        "model": "model-a,model-c",
+        "model": "model-c",
         "object": "chat.completion.chunk"
       },
       {
@@ -105,7 +105,7 @@
         ],
         "created": "\u003cvolatile\u003e",
         "id": "\u003cvolatile\u003e",
-        "model": "model-a,model-c",
+        "model": "model-c",
         "object": "chat.completion.chunk"
       },
       {
@@ -123,7 +123,7 @@
         ],
         "created": "\u003cvolatile\u003e",
         "id": "\u003cvolatile\u003e",
-        "model": "model-a,model-c",
+        "model": "model-c",
         "object": "chat.completion.chunk"
       },
       "[DONE]"
