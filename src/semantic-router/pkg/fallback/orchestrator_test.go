@@ -762,3 +762,93 @@ func TestAnEscalationFailureFallsBackWhateverThePolicyLists(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluateAttemptReleasesHalfOpenProbeOnNonBackendFailure(t *testing.T) {
+	cases := []struct {
+		name               string
+		perUserCredentials bool
+		ctx                func() context.Context
+		attempt            AttemptOutcome
+	}{
+		{
+			name: "client 400 error",
+			ctx:  context.Background,
+			attempt: AttemptOutcome{
+				Model:      "model-b",
+				Backend:    "backend-b",
+				StatusCode: 400,
+			},
+		},
+		{
+			name: "client cancellation",
+			ctx: func() context.Context {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx
+			},
+			attempt: AttemptOutcome{
+				Model:   "model-b",
+				Backend: "backend-b",
+				Error:   context.Canceled,
+			},
+		},
+		{
+			name:               "per-user 429 refusal",
+			perUserCredentials: true,
+			ctx:                context.Background,
+			attempt: AttemptOutcome{
+				Model:      "model-b",
+				Backend:    "backend-b",
+				StatusCode: 429,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := DefaultEnabledPolicy()
+			policy.CircuitBreaker = CircuitBreakerConfig{
+				ConsecutiveFailures: 1,
+				CooldownPeriod:      10 * time.Second,
+				HalfOpenProbes:      1,
+			}
+			if tc.perUserCredentials {
+				policy.RetryableStatusCodes = append(policy.RetryableStatusCodes, 429)
+				policy = policy.ForPerUserCredentials()
+			}
+			now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+			cb := NewBackendCircuitBreaker(policy.CircuitBreaker)
+			cb.nowFunc = func() time.Time { return now }
+			orch := NewOrchestrator(policy, cb)
+			orch.nowFunc = func() time.Time { return now }
+
+			// Open the breaker and advance past cooldown so the next selection claims the sole half-open probe.
+			cb.RecordFailure("backend-b")
+			now = now.Add(10 * time.Second)
+
+			exec := orch.NewExecutionRecord("req-1", "route", "model-a")
+			models := []string{"model-b"}
+			idx, err := orch.SelectNextCandidateIndex(
+				exec,
+				len(models),
+				func(i int) string { return models[i] },
+				func(string) (string, error) { return "backend-b", nil },
+			)
+			if err != nil || idx != 0 {
+				t.Fatalf("SelectNextCandidateIndex = (%d, %v), want (0, nil)", idx, err)
+			}
+			if state := cb.GetState("backend-b"); state != StateHalfOpen {
+				t.Fatalf("expected StateHalfOpen after probe admission, got %s", state)
+			}
+
+			orch.EvaluateAttempt(tc.ctx(), exec, tc.attempt, CommitState{BodyReplayable: true})
+
+			// The non-backend failure must release the probe slot so the next caller can probe immediately.
+			allowed, nextToken := cb.AllowToken("backend-b")
+			if !allowed || nextToken == 0 {
+				t.Fatalf("expected next caller to be admitted as half-open probe after %s, got allowed=%v token=%d (state=%s)",
+					tc.name, allowed, nextToken, cb.GetState("backend-b"))
+			}
+		})
+	}
+}

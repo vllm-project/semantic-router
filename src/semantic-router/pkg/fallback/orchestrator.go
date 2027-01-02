@@ -133,6 +133,8 @@ func (o *Orchestrator) EvaluateAttempt(
 		(attempt.StatusCode == 401 || attempt.StatusCode == 403 || attempt.StatusCode == 429)
 	if !isClientCancellation && !isClientError && !isPerUserRefusal {
 		o.circuitBreaker.RecordSessionFailure(attempt.Backend, exec.SessionKey)
+	} else if token != 0 && token != countedToken {
+		o.circuitBreaker.ReleaseToken(attempt.Backend, token)
 	}
 	CorrelateExecution(exec)
 
