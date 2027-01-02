@@ -49,6 +49,9 @@ func (r *OpenAIRouter) handleLooperResponseBody(
 		setResponseBodyHeader(response, headers.VSRCost, strconv.FormatFloat(cost, 'f', -1, 64))
 		setResponseBodyHeader(response, headers.VSRCostCurrency, currency)
 	}
+	if refused := r.refuseOversizedFullDuplexReply(ctx, len(responseBody)); refused != nil {
+		return refused
+	}
 	r.finishNativeFallbackResponse(ctx, "")
 	// Same-wire Chat remains byte-preserving. An empty completion can still
 	// carry paid usage, which the calling algorithm classifies and accounts.

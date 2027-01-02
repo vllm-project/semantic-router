@@ -184,6 +184,10 @@ type RequestContext struct {
 	// Request header reply held until a full-duplex body is routed.
 	fullDuplexHold *fullDuplexHeaderHold
 
+	// FullDuplexResponseBody is true when the data plane negotiated
+	// FULL_DUPLEX_STREAMED response bodies.
+	FullDuplexResponseBody bool
+	fullDuplexResponse     *fullDuplexResponseState
 	// streamCut is what the upstream's streamed body broke off with, once it did.
 	streamCut *llmprotocol.ProtocolError
 	// passedInsideEvent: what the client has of a stream that is passed on as it

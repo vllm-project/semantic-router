@@ -249,7 +249,7 @@ spec:
         requestHeaderMode: Send
         requestBodyMode: FullDuplexStreamed
         responseHeaderMode: Send
-        responseBodyMode: Buffered
+        responseBodyMode: FullDuplexStreamed
         requestTrailerMode: Send
         responseTrailerMode: Send
         allowModeOverride: true
@@ -259,6 +259,8 @@ EOF
 附带的 agentgateway 示例显式启用全双工流式请求体。这是该示例的选择；其他代理默认值和示例可能仍使用缓冲请求体。上面的 Semantic Router Helm 命令显式启用 `global.router.streamed_body`，让 Router 累积请求分片，并在流结束时处理完整请求体。
 
 agentgateway 不支持 `Streamed` 模式；`FullDuplexStreamed` 是其流式选项。可部署的策略在 `deploy/kubernetes/agentgateway/extproc-policy.yaml`，匹配的 Router 配置通过步骤 5 的 Helm 命令传入。协议行为和验证清单见 [Streamed ExtProc 与立即响应](./streamed-extproc)。
+
+在 `responseBodyMode: FullDuplexStreamed` 下，流式（`"stream": true`）回答会按模型生成的进度到达客户端。若改用 `Buffered`，回答要等完整后才会到达，因为 agentgateway 不会应用 Semantic Router 请求的 `Streamed` 覆盖。
 
 ## 测试部署
 
