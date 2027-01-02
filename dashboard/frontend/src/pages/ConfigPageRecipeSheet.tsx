@@ -38,11 +38,11 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  toast,
   useCopy,
 } from '../ui'
 import { countSignalsInProfile, type RoutingProfileLike } from '../utils/routingScopes'
 import { ModelLogo } from './ConfigPageModelLogo'
+import { builtInRecipeSetup } from './configPageBuiltInRecipes'
 import {
   decisionLanes,
   recipeRowStatus,
@@ -72,7 +72,7 @@ interface ConfigPageRecipeSheetProps {
   canDeploy: boolean
   onEdit: (row: ConfigRecipeRow) => void
   onDelete: (row: ConfigRecipeRow) => void
-  onNewPublicModel: (row: ConfigRecipeRow | BuiltInRecipeRow) => void
+  onNewPublicModel: (row: ConfigRecipeRow) => void
   onOpenPublicModel: (name: string) => void
   onToggle: (row: PackageRecipeRow, mode: 'activate' | 'deactivate') => void
 }
@@ -352,11 +352,30 @@ function PackageDetails({ row }: { row: PackageRecipeRow }) {
 }
 
 function BuiltInDetails({ row }: { row: BuiltInRecipeRow }) {
+  const setup = builtInRecipeSetup(row.bundle)
   return (
     <div className="flex flex-col gap-5">
       {row.description ? (
         <p className="text-[13px] leading-relaxed text-muted-foreground">{row.description}</p>
       ) : null}
+      <section className="flex flex-col gap-2">
+        <SectionLabel>Set up this recipe</SectionLabel>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          Start it with this command. The Dashboard then opens its setup: connect a model for each
+          level, test them, and activate.
+        </p>
+        <CopyField value={setup.serve} />
+        <p className="text-xs text-muted-foreground">Or write its configuration file:</p>
+        <CopyField value={setup.export} />
+        <a
+          className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          href={setup.page}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Its models, levels and styles on recipes.vllm-sr.ai
+        </a>
+      </section>
       <KeyValueGrid
         items={[
           { label: 'Bundle', value: row.bundle, mono: true },
@@ -499,8 +518,7 @@ export default function ConfigPageRecipeSheet({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
-                    copy(yaml)
-                    toast.success('Recipe YAML copied')
+                    void copy(yaml, { success: 'Recipe YAML copied' })
                   }}
                 >
                   <Copy />
@@ -575,7 +593,7 @@ export default function ConfigPageRecipeSheet({
                   ? 'Part of the running configuration'
                   : status === 'inactive'
                     ? 'Not loaded by the Router'
-                    : 'Publish it as a public model to use it'}
+                    : 'Installed with vllm-sr · set it up with serve --recipe'}
           </span>
         </StatusLabel>
         <div className="ml-auto flex items-center gap-2">
@@ -615,10 +633,17 @@ export default function ConfigPageRecipeSheet({
               </Button>
             )
           ) : null}
-          {row.kind === 'builtin' && !isReadonly ? (
-            <Button size="sm" onClick={() => onNewPublicModel(row)}>
-              <Plus />
-              Create public model
+          {row.kind === 'builtin' ? (
+            <Button
+              size="sm"
+              onClick={() =>
+                void copy(builtInRecipeSetup(row.bundle).serve, {
+                  success: 'Setup command copied',
+                })
+              }
+            >
+              <Copy />
+              Copy setup command
             </Button>
           ) : null}
         </div>

@@ -1,3 +1,4 @@
+import { entrypointTargetRecipes } from '../utils/routingScopes'
 import type {
   ConfigData,
   DecisionConfig,
@@ -129,7 +130,7 @@ export function countRecipeEntrypoints(
   recipeName: string,
 ): number {
   return entrypoints
-    .filter((entrypoint) => entrypoint.recipe === recipeName)
+    .filter((entrypoint) => entrypointTargetRecipes(entrypoint).includes(recipeName))
     .reduce((count, entrypoint) => count + entrypoint.model_names.length, 0)
 }
 
@@ -158,7 +159,8 @@ export function validateEntrypointForm(
     ),
   )
   const defaultDeclared = (config.entrypoints ?? []).some(
-    (entrypoint, index) => index !== originalIndex && entrypoint.recipe === DEFAULT_RECIPE_NAME,
+    (entrypoint, index) =>
+      index !== originalIndex && entrypointTargetRecipes(entrypoint).includes(DEFAULT_RECIPE_NAME),
   )
   if (!defaultDeclared && recipe !== DEFAULT_RECIPE_NAME) claimedNames.add('vllm-sr/auto')
   for (const modelName of modelNames) {
@@ -208,11 +210,14 @@ export function validateEntrypointForm(
       }
     }
   }
+  const original = originalIndex === null ? undefined : config.entrypoints?.[originalIndex]
   const result: EntrypointConfig = {
-    ...(originalIndex === null ? {} : config.entrypoints?.[originalIndex]),
+    ...original,
     model_names: modelNames,
     recipe,
   }
+  delete result.targets
+  if (original?.recipe !== recipe) delete result.default
   for (const { key, name } of delegates) {
     delete result[key]
     if (name) result[key] = name

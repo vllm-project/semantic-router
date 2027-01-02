@@ -180,6 +180,42 @@
           "model": "routed-model"
         }
       }
+    },
+    {
+      "name": "message_clear_at",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_tokens": 32,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "first turn",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "content": [
+                {
+                  "text": "Be brief.",
+                  "type": "text"
+                }
+              ],
+              "role": "system"
+            }
+          ],
+          "model": "routed-model"
+        },
+        "diagnostics": [
+          {
+            "field": "messages[].clear_at",
+            "action": "approximated"
+          }
+        ]
+      }
     }
   ]
 }

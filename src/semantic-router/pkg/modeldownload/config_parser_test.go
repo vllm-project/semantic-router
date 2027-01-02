@@ -10,10 +10,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
-// The balance recipe's classifiers are runtime-served; the router downloads
-// only the embedding it runs itself.
-// The balance recipe routes on decision-model questions; the model runtime
-// serves that model, so the router downloads nothing for it.
+// The retired balance recipe (frozen as a fixture) routes on decision-model
+// questions; the model runtime serves that model, so the router downloads
+// nothing for it.
 var expectedAMDModelSpecs = []string{}
 
 func TestIsModelDirectory(t *testing.T) {
@@ -178,7 +177,7 @@ func TestBuildModelSpecsIncludesAllAMDDeployModels(t *testing.T) {
 		t.Fatal("failed to resolve amd config path")
 	}
 
-	configPath := filepath.Clean(filepath.Join(filepath.Dir(file), "../../../../config/recipes/balance/config.yaml"))
+	configPath := filepath.Clean(filepath.Join(filepath.Dir(file), "../config/testdata/recipes/balance/config.yaml"))
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", configPath, err)

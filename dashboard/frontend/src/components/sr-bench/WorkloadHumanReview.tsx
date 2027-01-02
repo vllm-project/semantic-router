@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { workloadAnalysisApi, type WorkloadOverview } from './workloadAnalysisApi'
 import { percent } from './workloadMetricFormat'
+import { currentReviewPair, type ReviewPair } from './workloadReviewPair'
 import css from './WorkloadWorkspace.module.css'
 
 export default function WorkloadHumanReview({
@@ -17,10 +18,11 @@ export default function WorkloadHumanReview({
   onSave: () => void
 }) {
   const [opened, setOpened] = useState(false)
-  const [sample, setSample] = useState<{ messages: unknown; answer_a: string; answer_b: string }>()
+  const [sample, setSample] = useState<ReviewPair>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const ordinal = review.next_ordinal
+  const displayedSample = currentReviewPair(sample, opened, ordinal, project, run)
 
   useEffect(() => {
     if (!opened || ordinal === null) return
@@ -28,7 +30,7 @@ export default function WorkloadHumanReview({
     workloadAnalysisApi
       .review(project, run, ordinal, controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted) setSample(value)
+        if (!controller.signal.aborted) setSample({ ...value, ordinal, project, run })
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(String(cause))
@@ -37,7 +39,7 @@ export default function WorkloadHumanReview({
   }, [opened, ordinal, project, run])
 
   async function vote(choice: 'A' | 'B' | 'tie') {
-    if (!canWrite || ordinal === null || saving) return
+    if (!canWrite || ordinal === null || !displayedSample || saving) return
     setSaving(true)
     setError('')
     try {
@@ -68,7 +70,7 @@ export default function WorkloadHumanReview({
       {canWrite && ordinal !== null && !opened && (
         <button onClick={() => setOpened(true)}>Review next blinded pair</button>
       )}
-      {opened && !sample && !error && <p role="status">Loading blinded pair…</p>}
+      {opened && !displayedSample && !error && <p role="status">Loading blinded pair…</p>}
       {opened && (
         <button
           disabled={saving}
@@ -81,20 +83,20 @@ export default function WorkloadHumanReview({
           Close review
         </button>
       )}
-      {sample && (
+      {displayedSample && (
         <>
           <details>
             <summary>Request messages</summary>
-            <pre className={css.code}>{JSON.stringify(sample.messages, null, 2)}</pre>
+            <pre className={css.code}>{JSON.stringify(displayedSample.messages, null, 2)}</pre>
           </details>
           <div className={css.comparisonGrid}>
             <div className={css.answer}>
               <h4>Answer A</h4>
-              <div className={css.answerText}>{sample.answer_a}</div>
+              <div className={css.answerText}>{displayedSample.answer_a}</div>
             </div>
             <div className={css.answer}>
               <h4>Answer B</h4>
-              <div className={css.answerText}>{sample.answer_b}</div>
+              <div className={css.answerText}>{displayedSample.answer_b}</div>
             </div>
           </div>
           <div className={css.form}>

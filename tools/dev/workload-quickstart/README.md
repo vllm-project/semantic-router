@@ -85,7 +85,18 @@ in the sample terminal.
    in the sr-bench store used by this stack. Register a `single` target pointed
    at Ollama's OpenAI endpoint and a `mom` target pointed at the running
    router. Supply the active router config hash for the `mom` target. Both
-   addresses must be reachable by the sr-bench worker.
+   addresses must be reachable by the sr-bench worker. From the same directory
+   and environment used for `vllm-sr serve`, register and verify both targets
+   against the managed worker (the linked page's `./data/sr-bench` example is
+   for a separate standalone store):
+
+   ```bash
+   worker_store="${VLLM_SR_STATE_ROOT_DIR:-$PWD}/.sr-bench/vllm-sr/store"
+   vllm-sr benchmark --store "$worker_store" --no-autostart target register --file targets.json
+   vllm-sr benchmark --store "$worker_store" --no-autostart target list
+   ```
+
+   Check that both target IDs appear in the list before opening the Dashboard.
 4. Open **Evaluation → Workload evaluation**, create a project, and copy the
    capture endpoint and token into your application environment. Install the SDK
    and make three completions using the local Ollama endpoint:

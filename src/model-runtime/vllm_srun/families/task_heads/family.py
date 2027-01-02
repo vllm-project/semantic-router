@@ -41,7 +41,7 @@ from ...heads.task import (
     Item,
     Rows,
     TaskHead,
-    identical,
+    answers_alike,
 )
 from ...heads.token import TokenHead
 from ...plugins.base import (
@@ -153,9 +153,7 @@ def batch_invariant(model: TaskHeadsModel, vocab: int) -> bool:
         for name, head in model.heads.items()
         for length in INVARIANCE_PROBE
     ]
-    alone = [model.run([item])[0] for item in items]
-    together = model.run(items[::-1])[::-1]
-    return all(map(identical, alone, together))
+    return answers_alike(items, model.run, model.run)
 
 
 def graph_name(head: Head) -> str:

@@ -22,8 +22,11 @@ question, on the same weights.
 - **Requests:** 4,000 requests (29,339 questions, 24,282 with gold labels)
   sampled from a public decision benchmark; 1 to 64 questions per request,
   prompts up to about 8,000 tokens. For `vllm-sr/d3-turbo`, the tool's default
-  requests: the many-question ticket at a ~400-token and a ~2,000-token state
+  requests: the many-question ticket at a ~290-token and a ~1,050-token state
   with 1, 4, 16 and 64 questions.
+- **State lengths** are the rendered state block's; one question adds about 60
+  tokens. This record first called the two states 400 and 2,000 tokens; its own
+  `usage.input_tokens` counts below show the lengths given here.
 
 ## State split
 
@@ -75,7 +78,7 @@ request. Every Decision 3.0 size runs as released and with its weights under
 
 p50 milliseconds of one request, released → state-once:
 
-| Size | 400-token state: 1 / 8 / 64 questions | 2,000-token state: 1 / 8 / 64 questions | 1.59 MP image, 8 questions |
+| Size | 290-token state: 1 / 8 / 64 questions | 1,050-token state: 1 / 8 / 64 questions | 1.59 MP image, 8 questions |
 | --- | --- | --- | --- |
 | d3-edge (0.6B) | 11 → 10 / 14 → 16 / 64 → 23 | 11 → 11 / 31 → 18 / 201 → 31 | 92 → 68 |
 | d3-lite (0.8B) | 18 → 19 / 22 → 31 / 106 → 37 | 19 → 20 / 49 → 33 / 333 → 46 | 113 → 88 |
@@ -86,7 +89,7 @@ p50 milliseconds of one request, released → state-once:
 
 Questions per second with 8 concurrent copies, released → state-once:
 
-| Size | 2,000-token state, 8 questions | 2,000-token state, 64 questions | 1.59 MP image, 8 questions |
+| Size | 1,050-token state, 8 questions | 1,050-token state, 64 questions | 1.59 MP image, 8 questions |
 | --- | --- | --- | --- |
 | d3-edge | 402 → 1,290 | 434 → 3,018 | 36 → 40 |
 | d3-lite | 217 → 752 | 231 → 1,936 | 33 → 38 |
@@ -95,12 +98,12 @@ Questions per second with 8 concurrent copies, released → state-once:
 | d3-flash | 33 → 168 | 29 → 397 | 13 → 25 |
 | d3 | 9 → 47 | 9 → 127 | 5 → 17 |
 
-`usage.input_tokens` for the same requests, released → state-once: 352 → 352 (400-token state, one
+`usage.input_tokens` for the same requests, released → state-once: 352 → 352 (290-token state, one
 question), 2,702 → 770 (eight questions), 21,548 → 4,160 (64 questions); 1,116 → 1,116, 8,814 → 1,534
-and 70,444 → 4,924 on the 2,000-token state; 13,438 → 2,112 for the image request.
+and 70,444 → 4,924 on the 1,050-token state; 13,438 → 2,112 for the image request.
 
 A lone question runs as its row, so it costs what it costs on the released
 path. Every request stays below 1 s. At the smallest sizes a branched forward
 is bound by host-side kernel launches rather than the GPU, so eight
-questions on the 2,000-token state gain 1.5-2.3x there against 3.9-5.1x from
+questions on the 1,050-token state gain 1.5-2.3x there against 3.9-5.1x from
 4B up.

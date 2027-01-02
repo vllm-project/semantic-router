@@ -45,16 +45,21 @@ export default function WorkloadRunOverview({
     return () => controller.abort()
   }, [project, run, revision])
 
-  function download() {
+  async function download() {
     if (!report) return
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
-    )
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `workload-report-${run}.json`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    try {
+      const detailed = await workloadAnalysisApi.report(project, run, new AbortController().signal)
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(detailed, null, 2)], { type: 'application/json' }),
+      )
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `workload-report-${run}.json`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (cause) {
+      setError(String(cause))
+    }
   }
 
   if (!report) return <p role={error ? 'alert' : 'status'}>{error || 'Loading run report…'}</p>
@@ -65,7 +70,7 @@ export default function WorkloadRunOverview({
     <section className={css.trace} aria-label="Run report">
       <div className={css.form}>
         <h3>Run report</h3>
-        <button onClick={download}>Download report JSON</button>
+        <button onClick={() => void download()}>Download report JSON</button>
       </div>
       {error && <p role="alert">{error}</p>}
       <p>

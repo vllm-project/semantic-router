@@ -192,7 +192,15 @@ def workloads(handler, method, route, actor, query):
                 and route[5] == "report"
                 and method == "GET"
             ):
-                handler._send(200, report(execution.run(actor, project, route[4])))
+                detailed = report(execution.run(actor, project, route[4]))
+                adoption = overview(store, actor, project, route[4])
+                detailed.update(
+                    verdict=adoption["verdict"],
+                    limitations=adoption["limitations"],
+                    gates=adoption["gates"],
+                    human_review=adoption["human_review"],
+                )
+                handler._send(200, detailed)
                 return
         if (
             len(route) == PROJECT_ACTION_DEPTH

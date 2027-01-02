@@ -3,6 +3,7 @@ import WorkloadComparisons from './WorkloadComparisons'
 import WorkloadInbox from './WorkloadInbox'
 import WorkloadUpload, { type ReviewedUpload } from './WorkloadUpload'
 import WorkloadSavedDatasets from './WorkloadSavedDatasets'
+import { referencesAfterUploadChange } from './workloadDatasetReferences'
 import { workloadDatasetApi } from './workloadApi'
 import styles from './WorkloadWorkspace.module.css'
 import workload from './WorkloadWorkspace.module.css'
@@ -38,6 +39,11 @@ export default function WorkloadDatasets({
       else next.delete(id)
       return next
     })
+  }
+
+  function updateUpload(next?: ReviewedUpload) {
+    setReferences((current) => referencesAfterUploadChange(upload, next, current))
+    setUpload(next)
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -97,7 +103,7 @@ export default function WorkloadDatasets({
             key={uploadRevision}
             project={project}
             value={upload}
-            onChange={setUpload}
+            onChange={updateUpload}
             disabled={saving}
           />
           <section className={styles.panel} aria-labelledby="workload-create-dataset">

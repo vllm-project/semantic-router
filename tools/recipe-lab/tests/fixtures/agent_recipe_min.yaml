@@ -1,4 +1,4 @@
-# Minimal v0.5 fixture extracted from config/recipes/agent/config.yaml for the
+# Minimal v0.5 fixture extracted from the retired agent recipe's config.yaml for the
 # rule-level threshold proposer tests (C). Faithful to the real difficulty
 # wiring: four rule sites write `difficulty gte 2.5` (two bare, two under
 # NOT), and simple_math_fast_path / the no-predicate leaves only use the

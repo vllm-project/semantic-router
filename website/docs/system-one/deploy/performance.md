@@ -36,10 +36,10 @@ is not asked, and a stage with no question makes no call.
   ([engine arguments](../../model-runtime/deploy/engine-args.md#batching)).
 - **Questions share an answer.** Rules of one preset on one deployment about
   one state share one question.
-- **State-once models** (d3-turbo, d3-ultra) read a state once and answer
-  every question from that reading, so the tenth question about a request costs
-  little more than the first. Decision 2.0 computes the shared context of a
-  multi-question request once (`enable_shared_context`).
+- **State-once models** (d3-turbo, d3-ultra, d3.1-nano) read a state once and
+  answer every question from that reading, so the tenth question about a
+  request costs little more than the first. Decision 2.0 computes the shared
+  context of a multi-question request once (`enable_shared_context`).
 - **Answers are reused.** The Router keeps the last 4,096 answers per local
   model (`VLLM_SRUN_RESULT_CACHE` changes the number; 0 turns it off), and a
   remote API's answers for up to 10 minutes, until the configuration changes.

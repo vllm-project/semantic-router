@@ -80,5 +80,5 @@ reviews any promotion to shared or production traffic; this skill does not
 promote automatically.
 
 The [maintained-recipe walkthrough](references/maintained-recipe-walkthrough.md)
-shows the evidence handoff on the Balance recipe, including the points where
+shows the evidence handoff on the Software Engineering recipe, including the points where
 live calibration and the recipe-lab ledger are required.

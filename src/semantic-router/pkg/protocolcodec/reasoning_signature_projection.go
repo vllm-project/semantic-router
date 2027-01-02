@@ -39,33 +39,50 @@ func projectReasoningSignature(
 	if alternatives != nil {
 		response.Alternatives = alternatives
 	}
-	var diagnostics llmprotocol.Diagnostics
-	_ = appendLossy(&diagnostics, policy, source, target, llmprotocol.LossyFieldReasoningSignature,
-		"the client format cannot carry a reasoning signature; the reasoning text is kept")
-	return diagnostics
+	return reasoningSignatureDropped(source, target)
 }
 
-// withoutReasoningSignatures never edits the caller's slices.
+func reasoningSignatureDropped(source, target llmprotocol.WireFormat) llmprotocol.Diagnostics {
+	return llmprotocol.Diagnostics{{
+		Source: source, Target: target, Field: llmprotocol.LossyFieldReasoningSignature,
+		Action: llmprotocol.DiagnosticApproximated,
+		Reason: "the client format cannot carry a reasoning signature; the reasoning text is kept",
+	}}
+}
+
+// withoutReasoningSignatures never edits the caller's slices. A redacted block is
+// nothing but such state and goes.
 func withoutReasoningSignatures(items []llmprotocol.OutputItem) ([]llmprotocol.OutputItem, bool) {
 	dropped := false
-	projected := make([]llmprotocol.OutputItem, len(items))
-	for index, item := range items {
-		projected[index] = item
-		copied := false
-		for blockIndex, block := range item.Content {
-			if block.Kind != llmprotocol.ContentReasoning || block.Signature == "" ||
-				block.Reasoning == llmprotocol.ReasoningScopeRedacted {
-				// Redacted state has no approximation; leave it so the
-				// capability check that follows still refuses the response.
+	projected := make([]llmprotocol.OutputItem, 0, len(items))
+	for _, item := range items {
+		content := make([]llmprotocol.Content, 0, len(item.Content))
+		for _, block := range item.Content {
+			signed := block.Kind == llmprotocol.ContentReasoning && block.Signature != ""
+			dropped = dropped || signed
+			if llmprotocol.IsRedactedReasoning(block) {
 				continue
 			}
-			if !copied {
-				projected[index].Content = append([]llmprotocol.Content(nil), item.Content...)
-				copied = true
+			if signed {
+				block.Signature = ""
 			}
-			projected[index].Content[blockIndex].Signature = ""
-			dropped = true
+			content = append(content, block)
 		}
+		item.Content = content
+		projected = append(projected, item)
 	}
 	return projected, dropped
+}
+
+// omitRedactedReasoning is what projectReasoningSignature does with a redacted block
+// of a stream, which comes whole with its start: all of its events stay out.
+func (engine *StreamEngine) omitRedactedReasoning(event *llmprotocol.Event) (llmprotocol.Diagnostics, bool) {
+	if !engine.dropsSignatures || !isOutputItemEvent(event.Type) {
+		return nil, false
+	}
+	if event.Type == llmprotocol.EventOutputItemStarted && event.Content != nil && llmprotocol.IsRedactedReasoning(*event.Content) {
+		engine.redacted = map[int]bool{event.ItemIndex: true}
+		return reasoningSignatureDropped(engine.sourceFormat, engine.targetFormat), true
+	}
+	return nil, engine.redacted[event.ItemIndex]
 }

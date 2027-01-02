@@ -1,3 +1,8 @@
+---
+title: "Release note: Router Memory Prometheus label sets"
+description: A release changes the label sets of two Router Memory metrics, so dashboards, recording rules and alerts on the old labels need updating.
+---
+
 # Release note: Router Memory Prometheus label sets
 
 Upgrading to a release that includes [#4326](https://github.com/vllm-project/semantic-router/issues/4326) changes the published label sets for two Router Memory metrics. Update dashboards, recording rules, and alerts that reference the old labels before or immediately after rollout.

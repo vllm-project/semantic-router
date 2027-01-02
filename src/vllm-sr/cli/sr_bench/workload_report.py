@@ -116,7 +116,12 @@ def report(run):
     for result in results:
         for tag, value in result["tags"].items():
             slices[f"{tag}={value}"].append(result)
-    by_slice = {label: _summary(rows) for label, rows in sorted(slices.items())}
+    critical_slices = set(plan.get("critical_slices", []))
+    missing_slices = sorted(critical_slices - slices.keys())
+    by_slice = {
+        label: _summary(slices[label])
+        for label in sorted(slices.keys() | critical_slices)
+    }
     thresholds = plan["thresholds"]
     reasons = []
     if any(job["attempt"] > 1 for job in run["jobs"]):
@@ -195,6 +200,7 @@ def report(run):
         "gates": gates,
         "thresholds": thresholds,
         "slices": by_slice,
+        "missing_slices": missing_slices,
         "regressed_slices": regressed,
         "spend": {
             "known_total_usd": sum(a["cost_usd"] or 0 for a in run["attempts"]),

@@ -9,15 +9,16 @@ import (
 // was sent with. It differs from the routed model after a fallback candidate
 // answered in place of a failed one.
 type ServedModel struct {
-	Model           string
-	ReasoningMode   string
-	ReasoningEffort string
+	Model                 string
+	ReasoningMode         string
+	ReasoningEffort       string
+	ReasoningEffortSource string
 }
 
 func (s ServedModel) apply(record *Record) {
 	record.SelectedModel = s.Model
 	record.ReasoningMode = s.ReasoningMode
-	record.ReasoningEffort = s.ReasoningEffort
+	record.ReasoningEffort, record.ReasoningEffortSource = s.ReasoningEffort, s.ReasoningEffortSource
 }
 
 // ServedModelWriter names the model that answered an existing record.
@@ -68,13 +69,14 @@ func (p *PostgresStore) UpdateServedModel(ctx context.Context, id string, served
 		UPDATE %s
 		SET selected_model = $2,
 		    reasoning_mode = $3,
-		    routing_metadata = (COALESCE(routing_metadata, '{}'::jsonb) - 'reasoning_effort') ||
-		        CASE WHEN $4::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('reasoning_effort', $4::text) END
+		    routing_metadata = (COALESCE(routing_metadata, '{}'::jsonb) - 'reasoning_effort' - 'reasoning_effort_source') ||
+		        jsonb_strip_nulls(jsonb_build_object('reasoning_effort', NULLIF($4::text, ''), 'reasoning_effort_source', NULLIF($5::text, '')))
 		WHERE id = $1
 	`, p.tableName)
 	fn := func() error {
 		result, err := p.db.ExecContext(ctx, query, id, sanitizePostgresText(served.Model),
-			sanitizePostgresText(served.ReasoningMode), sanitizePostgresText(served.ReasoningEffort))
+			sanitizePostgresText(served.ReasoningMode), sanitizePostgresText(served.ReasoningEffort),
+			sanitizePostgresText(served.ReasoningEffortSource))
 		if err != nil {
 			return fmt.Errorf("failed to update served model: %w", err)
 		}

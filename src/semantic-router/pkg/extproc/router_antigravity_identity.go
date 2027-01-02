@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
 // Antigravity, Google's agent (the agy CLI, the Antigravity app and its IDE
@@ -131,6 +132,88 @@ func antigravitySubagent(ctx *RequestContext) string {
 		return ""
 	}
 	return identity.conversation
+}
+
+// Antigravity delivers what agents and its own system send a conversation as
+// a user turn: a preamble, then a <SYSTEM_MESSAGE> block of envelopes,
+// `[Message] timestamp=... sender=<id> priority=... content=...`. A subagent
+// receives its caller's task this way, and a caller each subagent's messages
+// and the notice that one has gone idle; the system sender brings notices
+// of background tasks. After a compaction the conversation starts again from
+// a <CONTEXT_SUMMARY> of its earlier turns, which lists the user's requests,
+// the instruction in flight among them. This was checked with agy 1.6.1.
+const (
+	antigravitySystemMessagePreamble = "The following is a <SYSTEM_MESSAGE> not actually sent by the user."
+	antigravitySystemMessageTag      = "<SYSTEM_MESSAGE>"
+	antigravityContextSummary        = "<CONTEXT_SUMMARY>"
+	antigravitySystemSender          = "system"
+	antigravityIdleNotice            = " has gone idle."
+	antigravityTaskNotice            = `Task id "`
+)
+
+var antigravityEnvelope = regexp.MustCompile(`(?m)^\[Message\] (?:timestamp=\S+ )?sender=(\S+) (?:priority=\S+ )?content=`)
+
+// antigravityTurnKind is the kind of a user text Antigravity wrote itself:
+// context for the summary a compacted conversation starts with, and for a
+// delivery of messages the kind antigravityDeliveryKind reads. It reports
+// false for any other text.
+func antigravityTurnKind(text string, authors turnAuthors) (string, bool) {
+	switch {
+	case strings.HasPrefix(text, antigravityContextSummary):
+		return headers.TurnKindContext, true
+	case strings.HasPrefix(text, antigravitySystemMessagePreamble), strings.HasPrefix(text, antigravitySystemMessageTag):
+		return antigravityDeliveryKind(text, authors), true
+	}
+	return "", false
+}
+
+// antigravityDeliveryKind is the kind of a delivery of messages: the
+// subagent's instruction when its caller sent one, an agent_message for
+// another agent's message or a subagent gone idle, and context for the
+// system's notices.
+func antigravityDeliveryKind(text string, authors turnAuthors) string {
+	kind := ""
+	envelopes := antigravityEnvelope.FindAllStringSubmatchIndex(text, -1)
+	for index, envelope := range envelopes {
+		sender, end := text[envelope[2]:envelope[3]], len(text)
+		if index+1 < len(envelopes) {
+			end = envelopes[index+1][0]
+		}
+		content := text[envelope[1]:end]
+		switch {
+		case authors.subagent && authors.lead != "" && sender == authors.lead:
+			return headers.TurnKindInstruction
+		case strings.Contains(content, antigravityIdleNotice) && strings.HasPrefix(content, "Subagent "),
+			sender != antigravitySystemSender && !strings.HasPrefix(content, antigravityTaskNotice):
+			kind = firstHarnessTurnKind(kind, headers.TurnKindAgentMessage)
+		default:
+			kind = firstHarnessTurnKind(kind, headers.TurnKindContext)
+		}
+	}
+	if kind == "" {
+		return headers.TurnKindContext
+	}
+	return kind
+}
+
+// continuesAntigravityCompaction reports whether an Antigravity request is
+// the first after a compaction and goes on with its instruction in flight:
+// its conversation starts again from the summary, no answer follows it yet,
+// and the user sent no new request beside it. The conversation keeps its
+// key, named by the conversation id; a new request is that conversation's
+// next turn.
+func continuesAntigravityCompaction(ctx *RequestContext, identity *routerLearningIdentity) bool {
+	if ctx == nil || identity == nil || ctx.LooperRequest || ctx.Hop != nil || identity.sideClass != "" ||
+		ctx.SemanticRequest == nil || requestHarness(ctx) != store.HarnessAntigravity ||
+		!strings.HasPrefix(firstUserText(ctx.SemanticRequest), antigravityContextSummary) {
+		return false
+	}
+	for _, message := range ctx.SemanticRequest.Messages {
+		if message.Role == llmprotocol.RoleAssistant {
+			return false
+		}
+	}
+	return ctx.turnKind() != headers.TurnKindInstruction
 }
 
 // antigravityRequestClass is the class of an Antigravity call: auxiliary for
