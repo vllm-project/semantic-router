@@ -55,10 +55,10 @@ type responseGuardRuleRun struct {
 
 // runResponseGuard reads the response_guard rules of the plugins the request
 // runs over answer, in order, until one blocks, and returns nil when it runs
-// no guard. It reads the answer's other choices, alternatives, the same way,
-// until one is blocked. Without the recipe's classifier no rule can be read,
-// so every rule is unknown.
-func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, alternatives ...string) *responseGuardRun {
+// no guard. It reads each choice's readable output and its coverage in order,
+// stopping at the first choice a rule blocks. Without the recipe's classifier
+// every rule is unknown.
+func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, response *llmprotocol.Response) *responseGuardRun {
 	if ctx == nil {
 		return nil
 	}
@@ -66,12 +66,15 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, alte
 	if guard == nil {
 		return nil
 	}
-	run := r.readResponseGuard(ctx, guard, answer)
-	for _, alternative := range alternatives {
-		if run.blocking() != nil {
-			break
+	run := r.readResponseGuard(ctx, guard, response)
+	if response != nil {
+		for _, alternative := range response.Alternatives {
+			if run.blocking() != nil {
+				break
+			}
+			choice := &llmprotocol.Response{Output: alternative}
+			run.alternatives = append(run.alternatives, r.readResponseGuard(ctx, guard, choice))
 		}
-		run.alternatives = append(run.alternatives, r.readResponseGuard(ctx, guard, alternative))
 	}
 	metrics.RecordPluginExecution(config.DecisionPluginResponseGuard, requestDecisionStateKey(ctx), run.outcome(), 0)
 	if slices.ContainsFunc(run.choiceRules(), func(rule responseGuardRuleRun) bool { return rule.state == decision.RuleUnknown }) {
@@ -86,11 +89,12 @@ func (r *OpenAIRouter) runResponseGuard(ctx *RequestContext, answer string, alte
 
 // readResponseGuard reads guard's rules over one answer, in order, until one
 // blocks.
-func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.ResponseGuardPluginConfig, answer string) *responseGuardRun {
+func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.ResponseGuardPluginConfig, answer *llmprotocol.Response) *responseGuardRun {
 	run := &responseGuardRun{}
 	classifier := r.classifierForRequest(ctx)
 	if classifier != nil {
-		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, ctx.responseInput(answer))
+		input := ctx.responseInput(semanticAssistantContent(answer), answer.AssistantTextIncomplete())
+		run.conditions = classifier.NewResponseConditions(selectionRequestContext(ctx), ctx.RoutedSignals, input)
 	}
 	cfg := classifierConfig(classifier)
 	if cfg == nil {
@@ -122,9 +126,10 @@ func (r *OpenAIRouter) readResponseGuard(ctx *RequestContext, guard *config.Resp
 // responseInput is what response-stage rules read about the request and its
 // answer: the grounding context is the retrieved documents and memories, in
 // whichever injection mode, and the tool results of the request as it was sent.
-func (ctx *RequestContext) responseInput(answer string) classification.ResponseInput {
+// answerIncomplete marks an answer with output that is not text.
+func (ctx *RequestContext) responseInput(answer string, answerIncomplete bool) classification.ResponseInput {
 	input := ctx.ResponseStage
-	input.Answer = answer
+	input.Answer, input.AnswerIncomplete = answer, answerIncomplete
 	input.ContextIncomplete = false
 	var grounding []string
 	for _, retrieved := range []string{ctx.RAGRetrievedContext, ctx.MemoryContext} {

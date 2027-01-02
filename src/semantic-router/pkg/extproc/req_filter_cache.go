@@ -177,12 +177,10 @@ func semanticCachePartition(ctx *RequestContext, model string) string {
 	return responseCacheIdentity(ctx, model).Partition.Key()
 }
 
-// Version guard behavior separately from its configuration. Earlier routers
-// omitted tool arguments from the answer they inspected, then ignored rules'
-// coverage of tool results in the grounding context, then read only the first
-// choice, then wrote a note in front of every text block of an answer without
-// moving its citations.
-const responseGuardCacheRevision = "single-note-v4"
+// Version guard behavior separately from its configuration. Entries from
+// single-note-v4 have correctly placed notes but may treat an answer whose
+// text omits part of a choice as fully scanned.
+const responseGuardCacheRevision = "every-choice-output-coverage-v5"
 
 func responseCacheIdentity(ctx *RequestContext, model string) cache.CacheIdentity {
 	protocol := strings.TrimSpace(string(ctx.SourceFormat))

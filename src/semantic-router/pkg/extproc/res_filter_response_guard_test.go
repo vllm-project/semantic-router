@@ -158,7 +158,8 @@ func TestResponseGuardNotesEveryChoice(t *testing.T) {
 		t.Fatalf("client body carries %d notes, want one per choice: %s", got, plan.finalBody)
 	}
 
-	for i, text := range append([]string{semanticAssistantContent(response)}, semanticAlternativeContents(response)...) {
+	for i, output := range append([][]llmprotocol.OutputItem{response.Output}, response.Alternatives...) {
+		text := (&llmprotocol.Response{Output: output}).AssistantText(nil)
 		if !strings.HasPrefix(text, "[Safety Warning]") {
 			t.Fatalf("choice %d = %q, want it headed by the guard's note", i, text)
 		}

@@ -223,8 +223,8 @@ func (c *Classifier) ReplayPromptEvidence(ctx context.Context, prompt string) Pr
 // systemone rules and the application rules with stage: response, by type and
 // name) about one answer, one call per deployment, as the request stage asks
 // its rules. A missing answer or grounding context is unknown without a
-// call. Entirely unreadable grounding resolves as on_unscanned when a rule
-// requires full coverage.
+// call. A full-coverage rule applies on_unscanned to entirely unreadable
+// output or grounding.
 func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input ResponseInput, include func(signalType, name string) bool) *ResponseSignal {
 	if ctx == nil {
 		ctx = context.Background()
@@ -242,8 +242,16 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 			rules = append(rules, asked)
 			return
 		}
-		if reason == unreadToolResult && c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), reason) {
+		if (reason == unreadToolResult || reason == unreadAnswer) &&
+			c.resolveUnread(results, asked, c.Config.SystemOneRuleDeployment(asked.rule), reason) {
+			if reason == unreadAnswer {
+				c.recordGuardRead(results, asked, false)
+			}
 			return
+		}
+		// Best effort has no answer text to read here.
+		if reason == unreadAnswer {
+			reason = responseAnswerUnavailable
 		}
 		results.SignalErrors[signalConfidenceKey(asked.signalType, asked.rule.Name)] = systemOneSignalErrorPrefix + reason
 	}
@@ -273,14 +281,18 @@ func (c *Classifier) EvaluateResponseSignals(ctx context.Context, input Response
 	return signal
 }
 
+const responseAnswerUnavailable = "answer_unavailable"
+
 // missingResponseReason explains why a rule cannot inspect an answer or its
-// grounding context. An answer without client-visible text, refusals, or
-// tool-call arguments has nothing to read. A full-coverage rule distinguishes
-// omitted tool content from absent context.
+// grounding context. A full-coverage rule distinguishes unreadable output
+// or tool content from an absent input.
 func missingResponseReason(rule config.SystemOneRule, input ResponseInput) string {
 	switch {
 	case rule.Input.Answer && strings.TrimSpace(input.Answer) == "":
-		return "answer_unavailable"
+		if input.AnswerIncomplete && rule.FullCoverage() {
+			return unreadAnswer
+		}
+		return responseAnswerUnavailable
 	case rule.Input.Context && strings.TrimSpace(input.Context) == "":
 		if input.ContextIncomplete && rule.FullCoverage() {
 			return unreadToolResult

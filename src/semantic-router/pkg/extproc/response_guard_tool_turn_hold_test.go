@@ -88,7 +88,8 @@ func TestAHeldToolTurnReadsItsResponseGuardsRequestConditions(t *testing.T) {
 					asked = nil
 					turn := routeAgentTurn(t, router, t.Name(), append(plan, agentToolCall("r1", "Read"), agentToolResult("r1", "The tower is 330 meters tall.")))
 					routed := asked
-					run := router.runResponseGuard(turn.ctx, "The tower is 450 meters tall.")
+					answer := hallucinationAssistantResponse("The tower is 450 meters tall.")
+					run := router.runResponseGuard(turn.ctx, answer)
 					require.Equal(t, blocked, run.blocking() != nil, "whether the guard blocked; its outcome is %s", run.outcome())
 					if held {
 						assertHeld(t, turn)
@@ -176,7 +177,8 @@ func TestAHeldToolTurnRunsBothKindsOfGuard(t *testing.T) {
 	routeAgentTurn(t, router, "s1", clean[:1])
 	turn := routeAgentTurn(t, router, "s1", clean)
 	assertHeld(t, turn)
-	require.NotNil(t, router.runResponseGuard(turn.ctx, "The tower is 450 meters tall.").blocking(), "the response_guard did not read its request condition")
+	answer := hallucinationAssistantResponse("The tower is 450 meters tall.")
+	require.NotNil(t, router.runResponseGuard(turn.ctx, answer).blocking(), "the response_guard did not read its request condition")
 
 	planted, err := routeGuardedTurn(t, router, "s1", append(clean, agentToolCall("r2", "WebFetch"), agentToolResult("r2", plantedInstruction)))
 	require.NoError(t, err)

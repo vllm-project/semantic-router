@@ -7,6 +7,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 )
 
@@ -76,7 +77,11 @@ func (r *OpenAIRouter) PreviewResponseGuard(ctx context.Context, input pluginrun
 	}
 	request.ResponseStage = classification.ResponseInput{Request: input.Question}
 	request.RAGRetrievedContext = input.Context
-	run := r.runResponseGuard(request, input.Response)
+	response := &llmprotocol.Response{Output: []llmprotocol.OutputItem{{
+		Role:    llmprotocol.RoleAssistant,
+		Content: []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: input.Response}},
+	}}}
+	run := r.runResponseGuard(request, response)
 	if blocking := run.blocking(); blocking != nil {
 		result.Action = config.ResponseGuardBlock
 	} else if result.Warnings = run.warnings(); len(result.Warnings) > 0 {
