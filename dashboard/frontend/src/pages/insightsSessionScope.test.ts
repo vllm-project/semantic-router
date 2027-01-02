@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { clearAuthenticatedCaches } from '../utils/authenticatedCache'
 import { chosenSession, isScopedSessionId, sessionParam } from './insightsAgentIdentity'
 import type { RunSummary } from './insightsRunTypes'
 import { lookUpSession, sessionMatches } from './insightsSessionScope'
@@ -17,7 +18,10 @@ const run = (session_id: string): RunSummary => ({
 })
 
 describe('session ids by the harness', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    clearAuthenticatedCaches()
+    vi.unstubAllGlobals()
+  })
 
   it('links by the id the harness sent and remembers the full id for this tab', () => {
     expect(sessionParam('key_3fa9c2:ses_e0e5a1YCOSIf')).toBe('ses_e0e5a1YCOSIf')
@@ -26,6 +30,15 @@ describe('session ids by the harness', () => {
     expect(chosenSession('session-1')).toBeUndefined()
     expect(isScopedSessionId('key_3fa9c2:ses_e0e5a1YCOSIf')).toBe(true)
     expect(isScopedSessionId('ses_e0e5a1YCOSIf')).toBe(false)
+  })
+
+  it('forgets the chosen scoped session when authentication changes', () => {
+    sessionParam('key_3fa9c2:ses_auth')
+    expect(chosenSession('ses_auth')).toBe('key_3fa9c2:ses_auth')
+
+    clearAuthenticatedCaches()
+
+    expect(chosenSession('ses_auth')).toBeUndefined()
   })
 
   it('matches the whole id after the key scope, not a part of it', () => {
@@ -59,5 +72,46 @@ describe('session ids by the harness', () => {
     expect(url.searchParams.get('search')).toBe('ses_lookup1')
     // a lookup without since would read the Router's default last day and miss older sessions
     expect(url.searchParams.get('since')).toBe('30d')
+  })
+
+  it('looks a harness id up again after authentication changes', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ object: 'list', data: [run('key_admin:ses_auth')] }))
+      .mockResolvedValueOnce(Response.json({ object: 'list', data: [run('key_viewer:ses_auth')] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect((await lookUpSession('ses_auth')).map((entry) => entry.session_id)).toEqual([
+      'key_admin:ses_auth',
+    ])
+    clearAuthenticatedCaches()
+
+    expect((await lookUpSession('ses_auth')).map((entry) => entry.session_id)).toEqual([
+      'key_viewer:ses_auth',
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not return a lookup that settled after authentication changed', async () => {
+    let release: (response: Response) => void = () => undefined
+    const oldResponse = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(oldResponse)
+      .mockResolvedValueOnce(
+        Response.json({ object: 'list', data: [run('key_viewer:ses_auth_late')] }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const oldLookup = lookUpSession('ses_auth_late')
+    clearAuthenticatedCaches()
+    const currentLookup = lookUpSession('ses_auth_late')
+    release(Response.json({ object: 'list', data: [run('key_admin:ses_auth_late')] }))
+
+    await expect(oldLookup).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(currentLookup).resolves.toMatchObject([{ session_id: 'key_viewer:ses_auth_late' }])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

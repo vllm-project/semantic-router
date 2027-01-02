@@ -13,6 +13,15 @@ export type AuthSessionRefreshResult =
   | { status: 'unauthenticated' }
   | { status: 'unavailable'; message: string }
 
+export function authUserAccessSnapshot(user: AuthUser | null): string {
+  return JSON.stringify([user?.id ?? '', user?.role ?? '', [...(user?.permissions ?? [])].sort()])
+}
+
+export function authSessionAccessKey(token: string | null, user: AuthUser | null): string {
+  if (user) return authUserAccessSnapshot(user)
+  return token ? 'pending' : 'signed-out'
+}
+
 export function hasAuthenticatedSession(token: string | null, user: AuthUser | null): boolean {
   return Boolean(token || user)
 }

@@ -1,6 +1,7 @@
 import { API_CLIENT_LABEL, harnessInfo, recordHarnessId } from './insightsHarness'
 import type { InsightsRecord, ToolTrace } from './insightsPageTypes'
 import type { RunAgent, RunSummary } from './insightsRunTypes'
+import { registerAuthenticatedCache } from '../utils/authenticatedCache'
 
 export const SESSION_TITLE_REQUEST_KIND = 'session_title'
 const APPROVAL_REVIEW_REQUEST_KIND = 'codex_approval_review'
@@ -150,6 +151,12 @@ export function sessionParam(sessionId: string): string {
 export function chosenSession(raw: string): string | undefined {
   return chosenSessions.get(raw)
 }
+
+export function clearChosenSessions(): void {
+  chosenSessions.clear()
+}
+
+registerAuthenticatedCache(clearChosenSessions)
 
 /** A long id as its head and tail. */
 export function compactIdentifier(value: string, head = 8, tail = 6): string {

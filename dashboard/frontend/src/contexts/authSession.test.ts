@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fetchCurrentAuthUser, hasAuthenticatedSession, type AuthUser } from './authSession'
+import {
+  authSessionAccessKey,
+  authUserAccessSnapshot,
+  fetchCurrentAuthUser,
+  hasAuthenticatedSession,
+  type AuthUser,
+} from './authSession'
 
 function response(status: number, body?: unknown): Response {
   return {
@@ -20,6 +26,28 @@ describe('authSession', () => {
     expect(hasAuthenticatedSession(null, user)).toBe(true)
     expect(hasAuthenticatedSession('token', null)).toBe(true)
     expect(hasAuthenticatedSession(null, null)).toBe(false)
+  })
+
+  it('keys one access snapshot by identity, role and permissions', () => {
+    const user: AuthUser = {
+      id: 'user-1',
+      email: 'user@example.test',
+      name: 'User One',
+      role: 'read',
+      permissions: ['replay.read', 'config.read'],
+    }
+
+    expect(authUserAccessSnapshot(user)).toBe(
+      authUserAccessSnapshot({ ...user, permissions: ['config.read', 'replay.read'] }),
+    )
+    expect(authUserAccessSnapshot(user)).not.toBe(
+      authUserAccessSnapshot({ ...user, permissions: ['replay.read'] }),
+    )
+    expect(authUserAccessSnapshot(user)).not.toBe(
+      authUserAccessSnapshot({ ...user, role: 'admin' }),
+    )
+    expect(authSessionAccessKey('token', null)).toBe('pending')
+    expect(authSessionAccessKey(null, null)).toBe('signed-out')
   })
 
   it('refreshes the current user through the server session cookie path', async () => {
