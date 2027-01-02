@@ -67,7 +67,9 @@ func (c *InMemoryCache) FindExact(ctx context.Context, partition string, fingerp
 	}
 	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
 		c.mu.Lock()
-		c.deleteExactLocked(key)
+		if current, exists := c.exactEntries[key]; exists && current.expiresAt.Equal(entry.expiresAt) {
+			c.deleteExactLocked(key)
+		}
 		c.mu.Unlock()
 		return LookupResult{}, nil
 	}
