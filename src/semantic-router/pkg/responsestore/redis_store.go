@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -883,7 +884,7 @@ func (s *RedisStore) collectChainResponses(ctx context.Context, startID string, 
 		if err := authorize(response.Origin); err != nil {
 			return nil, err
 		}
-		chain = append([]*responseapi.StoredResponse{response}, chain...)
+		chain = append(chain, response)
 		currentID = response.PreviousResponseID
 	}
 
@@ -891,5 +892,7 @@ func (s *RedisStore) collectChainResponses(ctx context.Context, startID string, 
 		// The walk stopped at the cap with history still ahead of it.
 		return nil, fmt.Errorf("response chain is longer than %d entries", maxChainLength)
 	}
+	// The links are followed from the leaf to the root, so reverse once.
+	slices.Reverse(chain)
 	return chain, nil
 }

@@ -3,6 +3,7 @@ package responsestore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -233,10 +234,22 @@ func (m *MemoryStore) ReadAuthorizedChain(_ context.Context, responseID string, 
 	return chain, err
 }
 
-// walkConversationChain reads the chain under the read lock. A cycle comes back
+// walkConversationChain reads the chain, oldest first. A cycle comes back
 // as the ID where it closed, so GetConversationChain can log it once the lock is
 // released: a blocked log sink would otherwise stall every writer.
 func (m *MemoryStore) walkConversationChain(responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, string, error) {
+	chain, cycleAt, err := m.collectConversationChain(responseID, authorize)
+	if err != nil {
+		return nil, cycleAt, err
+	}
+	// The links are followed from the leaf to the root, so reverse once with the read lock released.
+	slices.Reverse(chain)
+	return chain, "", nil
+}
+
+// collectConversationChain reads the chain under the read lock, appending each
+// link as it is read in chain order (newest first).
+func (m *MemoryStore) collectConversationChain(responseID string, authorize func(responseapi.ResponseOrigin) error) ([]*responseapi.StoredResponse, string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var chain []*responseapi.StoredResponse
@@ -266,7 +279,7 @@ func (m *MemoryStore) walkConversationChain(responseID string, authorize func(re
 			return nil, "", err
 		}
 		result := *response
-		chain = append([]*responseapi.StoredResponse{&result}, chain...)
+		chain = append(chain, &result)
 		currentID = response.PreviousResponseID
 	}
 	if currentID != "" {
