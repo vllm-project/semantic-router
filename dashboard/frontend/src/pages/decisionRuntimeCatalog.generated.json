@@ -589,6 +589,29 @@
       "summary": "A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video. Like d3-turbo, it reads a request's input once and answers every question from that reading."
     },
     {
+      "id": "vllm-sr/d3.1-nano-FP8",
+      "name": "d3.1-nano-FP8",
+      "provider": "vllm-sr",
+      "family": "decision3",
+      "familyLabel": "Decision 3.0",
+      "revision": "5e373ac01581241ae64b5adb8ebe16c611f71217",
+      "backbone": "qwen3_5_text",
+      "minMemoryGiB": 8,
+      "parameters": 2213763904,
+      "questionTypes": [
+        "choice",
+        "noul",
+        "score"
+      ],
+      "modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "spanHeads": [],
+      "summary": "d3.1-nano in FP8: 3.4 GB of weights instead of 4.4. It takes the same requests and gives the BF16 package's answer to 99 of 100 text questions and 97 of 100 image questions."
+    },
+    {
       "id": "vllm-sr/mobius-1",
       "name": "mobius-1",
       "provider": "vllm-sr",
