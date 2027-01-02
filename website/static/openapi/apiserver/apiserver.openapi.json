@@ -7541,6 +7541,117 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "contract_version": {
+                      "type": "string"
+                    },
+                    "diff": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "added": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "new": {},
+                              "old": {},
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "old",
+                              "new"
+                            ]
+                          }
+                        },
+                        "changed": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "new": {},
+                              "old": {},
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "old",
+                              "new"
+                            ]
+                          }
+                        },
+                        "removed": {
+                          "nullable": true,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "new": {},
+                              "old": {},
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "old",
+                              "new"
+                            ]
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "added",
+                        "removed",
+                        "changed",
+                        "truncated"
+                      ]
+                    },
+                    "errors": {
+                      "nullable": true,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "recipe": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "string"
+                          },
+                          "severity": {
+                            "type": "string"
+                          },
+                          "stage": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "severity",
+                          "stage",
+                          "message"
+                        ]
+                      }
+                    },
                     "normalized_yaml": {
                       "type": "string"
                     },
@@ -7561,11 +7672,24 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "recipe": {
+                            "type": "string"
+                          },
+                          "resource": {
+                            "type": "string"
+                          },
+                          "severity": {
+                            "type": "string"
+                          },
+                          "stage": {
+                            "type": "string"
                           }
                         },
                         "required": [
                           "code",
-                          "field",
+                          "severity",
+                          "stage",
                           "message"
                         ]
                       }
@@ -7573,7 +7697,9 @@
                   },
                   "required": [
                     "valid",
+                    "contract_version",
                     "normalized_yaml",
+                    "errors",
                     "warnings"
                   ]
                 }
@@ -7678,6 +7804,50 @@
           },
           "403": {
             "description": "The authenticated role lacks the operation permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Correlation identifier for this management request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -7861,6 +8031,9 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "compare_to_active": {
+                    "type": "boolean"
+                  },
                   "yaml": {
                     "type": "string"
                   }

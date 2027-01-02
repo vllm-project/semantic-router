@@ -452,20 +452,6 @@ func normalizeRouterConfigDocument(doc map[string]any) ([]byte, error) {
 	return normalizeRouterConfigDocumentWithParser(doc, config.ParseYAMLBytes)
 }
 
-// normalizeRouterConfigDocumentWithoutEnv validates doc as the Router loads
-// it, with environment references unresolved, and returns its warnings.
-func normalizeRouterConfigDocumentWithoutEnv(doc map[string]any) ([]byte, []config.ConfigWarning, error) {
-	warnings := []config.ConfigWarning{}
-	normalized, err := normalizeRouterConfigDocumentWithParser(doc, func(data []byte) (*config.RouterConfig, error) {
-		cfg, err := config.ParseYAMLBytesWithoutEnvExpansion(data)
-		if err == nil {
-			warnings = append(warnings, config.Warnings(cfg)...)
-		}
-		return cfg, err
-	})
-	return normalized, warnings, err
-}
-
 func normalizeRouterConfigDocumentWithParser(
 	doc map[string]any,
 	parse func([]byte) (*config.RouterConfig, error),
