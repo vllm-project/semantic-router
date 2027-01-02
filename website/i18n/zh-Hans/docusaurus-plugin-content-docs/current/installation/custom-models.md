@@ -3,7 +3,7 @@ is_mtpe: false
 title: 自定义模型
 description: 为私有、自托管或新发布的模型配置可选元数据和同构后端副本。
 translation:
-  source_commit: "9156d5bc1ed9edff626b95a2b8260a77cb1712c5"
+  source_commit: "0ae291c938c800b34faca0af11fa756e940519e0"
   source_file: "docs/installation/custom-models.md"
   outdated: false
 ---
@@ -16,6 +16,10 @@ translation:
 
 ```yaml
 version: v0.5
+listeners:
+  - name: http
+    address: 0.0.0.0
+    port: 8899
 providers:
   defaults:
     model: private-chat
