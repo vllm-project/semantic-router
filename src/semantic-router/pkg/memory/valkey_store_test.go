@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -828,4 +829,21 @@ func TestValkeyProjectScopeDoesNotWidenPastEfRuntime(t *testing.T) {
 	require.GreaterOrEqual(t, limitAt, 0)
 	require.Less(t, limitAt+2, len(cmd))
 	assert.Equal(t, "4096", cmd[limitAt+2])
+}
+
+func TestValkeyRRFSimilarityFloor(t *testing.T) {
+	store := &ValkeyStore{client: &recallRecorder{}}
+	opts := RetrieveOptions{Query: "project budget", HybridSearch: true, HybridMode: "rrf"}
+	got := store.rerankAndFilter([]*RetrieveResult{
+		{Memory: &Memory{ID: "a", Content: "project budget"}, Score: 1},
+		{Memory: &Memory{ID: "b", Content: "rain tomorrow"}, Score: 0.1},
+	}, opts, 0.7, 2)
+	require.Len(t, got, 1)
+	require.Equal(t, "a", got[0].Memory.ID)
+}
+
+type recallRecorder struct{ valkeyMemoryClient }
+
+func (*recallRecorder) CustomCommand(context.Context, []string) (any, error) {
+	return "missing", nil
 }
