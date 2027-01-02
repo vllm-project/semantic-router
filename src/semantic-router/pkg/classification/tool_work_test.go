@@ -89,6 +89,24 @@ func TestToolWorkOfAShellCommand(t *testing.T) {
 		"sed -i 's/a/b/' /tmp/a.ts && sed -i 's/a/b/' $TMPDIR/a.ts":   looks,
 		"git apply <<'P'\n--- /dev/null\n+++ b/tests/tmp/a.ts\n@@\nP": looks,
 
+		// In-place edits count if any file operand belongs to the work.
+		"sed -i 's/a/b/' src/a.go tests/a.go":                      makes,
+		"sed -i 's/a/b/' tests/a.go src/a.go":                      makes,
+		"sed -i 's/a/b/' tests/a.go tests/b.go":                    looks,
+		"sed -i.bak -e 's/a/b/' -e 's/c/d/' tests/a.go run.log":    looks,
+		"sed -Ei -f rules.sed tests/a.go src/b.go /tmp/c.go":       makes,
+		"sed --in-place --file rules.sed tests/a.go tests/b.go":    looks,
+		"sed -i '' 's/a/b/' tests/a.go tests/b.go":                 looks,
+		"sed -i .bak 's/a/b/' tests/a.go tests/b.go":               looks,
+		"sed --in-place --expression='s/a/b/' src/a.go tests/a.go": makes,
+		"sed -i -frules.sed tests/a.go tests/b.go":                 looks,
+		"sed -e 's/a/b/' -i ./src/a.go tests/a.go":                 makes,
+		"sed -i -e 's/a/b/'":                                       looks,
+		"sed -i -e 's/a/b/' -- -main.go tests/a.go":                makes,
+		"sed -i 's/a/b/' src/a.go tests/a.go && go test ./...":     both,
+		"perl -pi -e 's/a/b/' src/a.go tests/a.go":                 makes,
+		"perl -pi -e 's/a/b/' tests/a.go tests/b.go":               looks,
+
 		// What a program prints is its output, wherever it goes.
 		"npm test > run.log 2>&1":                       runs,
 		"npx jest > /tmp/out.txt":                       runs,

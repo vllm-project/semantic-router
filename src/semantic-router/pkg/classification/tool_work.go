@@ -219,9 +219,9 @@ func (s shellStep) work() (edits []string, runs bool) {
 	}
 	program, script := path.Base(words[0]), strings.Join(words[1:], "\n")+"\n"+s.input
 	arguments := slices.DeleteFunc(slices.Clone(words[1:]), func(word string) bool { return strings.HasPrefix(word, "-") })
-	sub, last := "", ""
+	sub := ""
 	if len(arguments) > 0 {
-		sub, last = arguments[0], arguments[len(arguments)-1]
+		sub = arguments[0]
 	}
 	changes := false
 	switch {
@@ -230,8 +230,8 @@ func (s shellStep) work() (edits []string, runs bool) {
 	case program == "patch", program == "apply_patch", program == "git" && (sub == "apply" || sub == "am"):
 		changes = !previewsPatch(program, sub, words[1:]) && patchesWork(script)
 	case (program == "sed" || program == "perl") && slices.ContainsFunc(words[1:], inPlace.MatchString):
-		// The file was there before, so one that a loop's variable names counts.
-		changes = isWork(strings.TrimPrefix(last, "$"))
+		wrapped := s.words[:len(s.words)-len(words)]
+		changes = editsInPlace(program, words[1:], slices.Contains(wrapped, "xargs"))
 	case lookers[program]:
 		return s.writes, false
 	case movers[program], installers[program], managers[program] && installCommands[sub]:
@@ -261,6 +261,45 @@ func previewsPatch(program, sub string, words []string) bool {
 		})
 	}
 	return false
+}
+
+// editsInPlace checks file operands, not the script. Without an explicit
+// script option the first positional argument supplies the script.
+func editsInPlace(program string, args []string, xargs bool) bool {
+	options, haveScript, haveFiles := true, false, false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if options && strings.HasPrefix(arg, "-") {
+			switch {
+			case arg == "--":
+				options = false
+			case program == "sed" && arg == "-i" && i+1 < len(args):
+				// BSD sed can take a separate suffix before its script.
+				if args[i+1] == "" || !haveScript && strings.HasPrefix(args[i+1], ".") {
+					i++
+				}
+			case arg == "-e", arg == "-f" && program == "sed", arg == "-E" && program == "perl",
+				arg == "--expression", arg == "--file":
+				haveScript = true
+				i++
+			case strings.HasPrefix(arg, "-e"), strings.HasPrefix(arg, "--expression="),
+				program == "sed" && (strings.HasPrefix(arg, "-f") || strings.HasPrefix(arg, "--file=")),
+				program == "perl" && strings.HasPrefix(arg, "-E"):
+				haveScript = true
+			}
+			continue
+		}
+		if !haveScript {
+			haveScript = true
+			continue
+		}
+		haveFiles = true
+		// A loop variable can name an existing file.
+		if isWork(strings.TrimPrefix(arg, "$")) {
+			return true
+		}
+	}
+	return xargs && !haveFiles // xargs supplies the filenames at execution time.
 }
 
 // A script on the command line, in Python or for Node, writes a file with one of
