@@ -219,6 +219,12 @@
   default: medium
   modes: [enabled]
   default_mode: enabled
+- id: step-5
+  type: reasoning_effort
+  parameter: reasoning_effort
+  levels: [low, medium, high, xhigh, max]
+  modes: [enabled]
+  default_mode: enabled
 - id: minimax-m3.1-flash
   type: reasoning_effort
   parameter: reasoning_effort

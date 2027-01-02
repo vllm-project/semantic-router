@@ -22,6 +22,17 @@ presentation:
 conformance:
   status: unverified
 models:
+- catalog: stepfun/step-5
+  relationship: first_party
+  id: step-5
+  protocols:
+  - openai/chat-completions@1
+  reasoning_transport: top_level_effort
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://platform.stepfun.ai/docs/en/guides/models/step-5
 - catalog: stepfun/step-5-preview
   relationship: first_party
   id: step-5-preview

@@ -146,8 +146,8 @@ inventory:
           - reflection/beam-1.0
       - publisher: StepFun
         representative_models:
+          - stepfun/step-5
           - stepfun/step-3.7-flash
-          - stepfun/step-3.5-flash
           - stepfun/step3-vl-10b
       - publisher: TII / Falcon
         representative_models:
