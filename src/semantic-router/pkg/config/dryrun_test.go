@@ -459,7 +459,7 @@ func TestDiffDocumentsRedactionKeyedMatchingAndTruncation(t *testing.T) {
 	}
 
 	// m2 removed, m3 added, m1 weight changed, default description changed;
-	// plaintext api_key -> plaintext api_key redacts identically on both sides.
+	// plaintext api_key rotation remains visible as [REDACTED] -> [REDACTED].
 	if len(diff.Added) != 2 {
 		t.Fatalf("added = %+v, want 2 entries (m3 and api_key_env)", diff.Added)
 	}
@@ -478,8 +478,9 @@ func TestDiffDocumentsRedactionKeyedMatchingAndTruncation(t *testing.T) {
 	if !ok || descEntry.Old != "initial" || descEntry.New != "updated" {
 		t.Fatalf("description diff = %+v, want old=initial new=updated", descEntry)
 	}
-	if _, leaked := changedByPath[`providers.models[name="m1"].backend_refs[0].api_key`]; leaked {
-		t.Fatal("identical redacted plaintext secrets should not emit a plaintext diff")
+	apiKeyEntry, ok := changedByPath[`providers.models[name="m1"].backend_refs[0].api_key`]
+	if !ok || apiKeyEntry.Old != RedactedValue || apiKeyEntry.New != RedactedValue {
+		t.Fatalf("rotated api_key diff = %+v (ok=%v), want old=%q new=%q", apiKeyEntry, ok, RedactedValue, RedactedValue)
 	}
 
 	// Verify plaintext -> env reference redacts only the plaintext side.
@@ -497,6 +498,104 @@ func TestDiffDocumentsRedactionKeyedMatchingAndTruncation(t *testing.T) {
 	if len(secretDiff.Changed) != 1 || secretDiff.Changed[0].Old != RedactedValue || secretDiff.Changed[0].New != "${MY_KEY}" {
 		t.Fatalf("secret diff = %+v, want old=%q new=${MY_KEY}", secretDiff.Changed, RedactedValue)
 	}
+}
+
+func TestDiffDocumentsSecretRotationAndNestedStringSanitization(t *testing.T) {
+	t.Run("plaintext secret rotation emits redacted change", func(t *testing.T) {
+		active := map[string]interface{}{
+			"providers": map[string]interface{}{
+				"api_key": "sk-old-secret",
+			},
+		}
+		candidate := map[string]interface{}{
+			"providers": map[string]interface{}{
+				"api_key": "sk-new-secret",
+			},
+		}
+
+		diff := DiffDocuments(active, candidate, MaxDiffEntries)
+		if len(diff.Added) != 0 || len(diff.Removed) != 0 || len(diff.Changed) != 1 {
+			t.Fatalf("diff = %+v, want single changed entry", diff)
+		}
+		entry := diff.Changed[0]
+		if entry.Path != "providers.api_key" || entry.Old != RedactedValue || entry.New != RedactedValue {
+			t.Fatalf("changed entry = %+v, want path=providers.api_key old/new=%q", entry, RedactedValue)
+		}
+
+		// Unchanged secret must remain a no-op diff.
+		same := DiffDocuments(active, active, MaxDiffEntries)
+		if len(same.Added) != 0 || len(same.Removed) != 0 || len(same.Changed) != 0 {
+			t.Fatalf("unchanged secret diff = %+v, want empty", same)
+		}
+	})
+
+	t.Run("structured secret value rotation emits redacted change", func(t *testing.T) {
+		active := map[string]interface{}{
+			"credentials": map[string]interface{}{"token": "old"},
+		}
+		candidate := map[string]interface{}{
+			"credentials": map[string]interface{}{"token": "new"},
+		}
+
+		diff := DiffDocuments(active, candidate, MaxDiffEntries)
+		if len(diff.Changed) != 1 || diff.Changed[0].Path != "credentials" ||
+			diff.Changed[0].Old != RedactedValue || diff.Changed[0].New != RedactedValue {
+			t.Fatalf("structured secret diff = %+v, want single [REDACTED]->[REDACTED] change", diff)
+		}
+	})
+
+	t.Run("nested strings inside added and removed subtrees are capped without mutating inputs", func(t *testing.T) {
+		longVal := strings.Repeat("a", 5000)
+		longSliceVal := strings.Repeat("b", 5000)
+		nestedAdded := map[string]interface{}{
+			"note": longVal,
+			"tags": []interface{}{longSliceVal},
+		}
+		nestedRemoved := map[string]interface{}{
+			"old_note": longVal,
+		}
+		active := map[string]interface{}{
+			"removed_block": nestedRemoved,
+		}
+		candidate := map[string]interface{}{
+			"added_block": nestedAdded,
+		}
+
+		diff := DiffDocuments(active, candidate, MaxDiffEntries)
+		if len(diff.Added) != 1 || len(diff.Removed) != 1 || len(diff.Changed) != 0 {
+			t.Fatalf("diff counts = added:%d removed:%d changed:%d, want 1/1/0", len(diff.Added), len(diff.Removed), len(diff.Changed))
+		}
+
+		wantCappedA := strings.Repeat("a", maxDiffStringBytes) + "..."
+		wantCappedB := strings.Repeat("b", maxDiffStringBytes) + "..."
+		addedMap, ok := diff.Added[0].New.(map[string]interface{})
+		if !ok {
+			t.Fatalf("added.New type = %T, want map[string]interface{}", diff.Added[0].New)
+		}
+		if got := addedMap["note"]; got != wantCappedA {
+			t.Fatalf("nested map string len=%d, want capped len=%d", len(fmt.Sprint(got)), len(wantCappedA))
+		}
+		addedTags, ok := addedMap["tags"].([]interface{})
+		if !ok || len(addedTags) != 1 || addedTags[0] != wantCappedB {
+			t.Fatalf("nested slice string = %#v, want capped string", addedMap["tags"])
+		}
+
+		removedMap, ok := diff.Removed[0].Old.(map[string]interface{})
+		if !ok {
+			t.Fatalf("removed.Old type = %T, want map[string]interface{}", diff.Removed[0].Old)
+		}
+		if got := removedMap["old_note"]; got != wantCappedA {
+			t.Fatalf("removed nested string = %q, want capped string", got)
+		}
+
+		// Caller inputs must remain unmodified.
+		if nestedAdded["note"] != longVal || nestedAdded["tags"].([]interface{})[0] != longSliceVal {
+			t.Fatal("DiffDocuments mutated caller input map/slice")
+		}
+		if nestedRemoved["old_note"] != longVal {
+			t.Fatal("DiffDocuments mutated caller removed input map")
+		}
+	})
 }
 
 func TestDiffDocumentsTruncatesAtBoundDeterministically(t *testing.T) {

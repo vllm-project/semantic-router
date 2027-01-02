@@ -141,8 +141,12 @@ recipes:
 	if !ok || envKeyChange.Old != "VALIDATE_ACTIVE_ENV_SECRET" || envKeyChange.New != "VALIDATE_CANDIDATE_ENV_SECRET" {
 		t.Fatalf("api_key_env diff = %+v", envKeyChange)
 	}
-	if _, leaked := changed[`providers.models[name="m1"].backend_refs[0].api_key`]; leaked {
-		t.Fatalf("plaintext api_key change should redact identically on both sides: %+v", resp.Diff.Changed)
+	apiKeyChange, ok := changed[`providers.models[name="m1"].backend_refs[0].api_key`]
+	if !ok || apiKeyChange.Old != config.RedactedValue || apiKeyChange.New != config.RedactedValue {
+		t.Fatalf("rotated plaintext api_key diff = %+v (ok=%v), want old/new=%q", apiKeyChange, ok, config.RedactedValue)
+	}
+	if strings.Contains(rec.Body.String(), "active-plaintext-secret") || strings.Contains(rec.Body.String(), "candidate-plaintext-secret") {
+		t.Fatalf("plaintext secret leaked in validate diff response: %s", rec.Body.String())
 	}
 	if len(resp.Diff.Added) != 1 || resp.Diff.Added[0].Path != `providers.models[name="m3"]` {
 		t.Fatalf("added = %+v, want providers.models[name=\"m3\"]", resp.Diff.Added)

@@ -30,8 +30,9 @@ type ConfigDiff struct {
 }
 
 // DiffDocuments computes a deterministic, bounded, secret-redacted diff from
-// active to candidate. Both inputs are redacted before any comparison occurs so
-// plaintext credentials never appear in diff output.
+// active to candidate. Secret values are always redacted before emitting entries,
+// while raw values are compared so plaintext secret rotations remain visible as
+// [REDACTED] -> [REDACTED] changes.
 func DiffDocuments(active, candidate interface{}, maxEntries int) *ConfigDiff {
 	if maxEntries <= 0 {
 		maxEntries = MaxDiffEntries
@@ -45,7 +46,7 @@ func DiffDocuments(active, candidate interface{}, maxEntries int) *ConfigDiff {
 		removed:    []ConfigDiffEntry{},
 		changed:    []ConfigDiffEntry{},
 	}
-	differ.diffValues("", redactedActive, redactedCandidate)
+	differ.diffValues("", active, candidate, redactedActive, redactedCandidate)
 	return &ConfigDiff{
 		Added:     differ.added,
 		Removed:   differ.removed,
@@ -111,36 +112,52 @@ func (d *configDiffer) appendChanged(path string, oldVal, newVal interface{}) {
 	})
 }
 
-func (d *configDiffer) diffValues(path string, oldVal, newVal interface{}) {
-	if d.truncated || reflect.DeepEqual(oldVal, newVal) {
+func (d *configDiffer) diffValues(
+	path string,
+	rawOld, rawNew interface{},
+	redOld, redNew interface{},
+) {
+	if d.truncated {
 		return
 	}
 
-	oldMap, oldIsMap := oldVal.(map[string]interface{})
-	newMap, newIsMap := newVal.(map[string]interface{})
-	if oldIsMap && newIsMap {
-		d.diffMaps(path, oldMap, newMap)
+	rawOldMap, rawOldIsMap := rawOld.(map[string]interface{})
+	rawNewMap, rawNewIsMap := rawNew.(map[string]interface{})
+	redOldMap, redOldIsMap := redOld.(map[string]interface{})
+	redNewMap, redNewIsMap := redNew.(map[string]interface{})
+	if rawOldIsMap && rawNewIsMap && redOldIsMap && redNewIsMap {
+		d.diffMaps(path, rawOldMap, rawNewMap, redOldMap, redNewMap)
 		return
 	}
 
-	oldSlice, oldIsSlice := oldVal.([]interface{})
-	newSlice, newIsSlice := newVal.([]interface{})
-	if oldIsSlice && newIsSlice {
-		d.diffSlices(path, oldSlice, newSlice)
+	rawOldSlice, rawOldIsSlice := rawOld.([]interface{})
+	rawNewSlice, rawNewIsSlice := rawNew.([]interface{})
+	redOldSlice, redOldIsSlice := redOld.([]interface{})
+	redNewSlice, redNewIsSlice := redNew.([]interface{})
+	if rawOldIsSlice && rawNewIsSlice && redOldIsSlice && redNewIsSlice {
+		d.diffSlices(path, rawOldSlice, rawNewSlice, redOldSlice, redNewSlice)
 		return
 	}
 
-	d.appendChanged(path, oldVal, newVal)
+	if reflect.DeepEqual(redOld, redNew) && reflect.DeepEqual(rawOld, rawNew) {
+		return
+	}
+
+	d.appendChanged(path, redOld, redNew)
 }
 
-func (d *configDiffer) diffMaps(path string, oldMap, newMap map[string]interface{}) {
-	keys := make([]string, 0, len(oldMap)+len(newMap))
-	seen := make(map[string]struct{}, len(oldMap)+len(newMap))
-	for k := range oldMap {
+func (d *configDiffer) diffMaps(
+	path string,
+	rawOldMap, rawNewMap map[string]interface{},
+	redOldMap, redNewMap map[string]interface{},
+) {
+	keys := make([]string, 0, len(redOldMap)+len(redNewMap))
+	seen := make(map[string]struct{}, len(redOldMap)+len(redNewMap))
+	for k := range redOldMap {
 		seen[k] = struct{}{}
 		keys = append(keys, k)
 	}
-	for k := range newMap {
+	for k := range redNewMap {
 		if _, ok := seen[k]; !ok {
 			seen[k] = struct{}{}
 			keys = append(keys, k)
@@ -153,28 +170,34 @@ func (d *configDiffer) diffMaps(path string, oldMap, newMap map[string]interface
 			return
 		}
 		childPath := joinDiffPath(path, key)
-		oldChild, inOld := oldMap[key]
-		newChild, inNew := newMap[key]
+		redOldChild, inOld := redOldMap[key]
+		redNewChild, inNew := redNewMap[key]
 		switch {
 		case !inOld && inNew:
-			d.appendAdded(childPath, newChild)
+			d.appendAdded(childPath, redNewChild)
 		case inOld && !inNew:
-			d.appendRemoved(childPath, oldChild)
+			d.appendRemoved(childPath, redOldChild)
 		default:
-			d.diffValues(childPath, oldChild, newChild)
+			d.diffValues(childPath, rawOldMap[key], rawNewMap[key], redOldChild, redNewChild)
 		}
 	}
 }
 
-func (d *configDiffer) diffSlices(path string, oldSlice, newSlice []interface{}) {
-	if keyField, oldByKey, newByKey, ok := matchNamedSlice(path, oldSlice, newSlice); ok {
-		d.diffNamedSlice(path, keyField, oldByKey, newByKey)
+func (d *configDiffer) diffSlices(
+	path string,
+	rawOldSlice, rawNewSlice []interface{},
+	redOldSlice, redNewSlice []interface{},
+) {
+	if keyField, rawOldByKey, rawNewByKey, redOldByKey, redNewByKey, ok := matchNamedSlice(
+		path, rawOldSlice, rawNewSlice, redOldSlice, redNewSlice,
+	); ok {
+		d.diffNamedSlice(path, keyField, rawOldByKey, rawNewByKey, redOldByKey, redNewByKey)
 		return
 	}
 
-	maxLen := len(oldSlice)
-	if len(newSlice) > maxLen {
-		maxLen = len(newSlice)
+	maxLen := len(redOldSlice)
+	if len(redNewSlice) > maxLen {
+		maxLen = len(redNewSlice)
 	}
 	for i := 0; i < maxLen; i++ {
 		if d.truncated {
@@ -182,12 +205,12 @@ func (d *configDiffer) diffSlices(path string, oldSlice, newSlice []interface{})
 		}
 		childPath := fmt.Sprintf("%s[%d]", path, i)
 		switch {
-		case i >= len(oldSlice):
-			d.appendAdded(childPath, newSlice[i])
-		case i >= len(newSlice):
-			d.appendRemoved(childPath, oldSlice[i])
+		case i >= len(redOldSlice):
+			d.appendAdded(childPath, redNewSlice[i])
+		case i >= len(redNewSlice):
+			d.appendRemoved(childPath, redOldSlice[i])
 		default:
-			d.diffValues(childPath, oldSlice[i], newSlice[i])
+			d.diffValues(childPath, rawOldSlice[i], rawNewSlice[i], redOldSlice[i], redNewSlice[i])
 		}
 	}
 }
@@ -195,16 +218,16 @@ func (d *configDiffer) diffSlices(path string, oldSlice, newSlice []interface{})
 func (d *configDiffer) diffNamedSlice(
 	path string,
 	keyField string,
-	oldByKey map[string]interface{},
-	newByKey map[string]interface{},
+	rawOldByKey, rawNewByKey map[string]interface{},
+	redOldByKey, redNewByKey map[string]interface{},
 ) {
-	keys := make([]string, 0, len(oldByKey)+len(newByKey))
-	seen := make(map[string]struct{}, len(oldByKey)+len(newByKey))
-	for k := range oldByKey {
+	keys := make([]string, 0, len(redOldByKey)+len(redNewByKey))
+	seen := make(map[string]struct{}, len(redOldByKey)+len(redNewByKey))
+	for k := range redOldByKey {
 		seen[k] = struct{}{}
 		keys = append(keys, k)
 	}
-	for k := range newByKey {
+	for k := range redNewByKey {
 		if _, ok := seen[k]; !ok {
 			seen[k] = struct{}{}
 			keys = append(keys, k)
@@ -217,39 +240,55 @@ func (d *configDiffer) diffNamedSlice(
 			return
 		}
 		childPath := fmt.Sprintf("%s[%s=%q]", path, keyField, key)
-		oldChild, inOld := oldByKey[key]
-		newChild, inNew := newByKey[key]
+		redOldChild, inOld := redOldByKey[key]
+		redNewChild, inNew := redNewByKey[key]
 		switch {
 		case !inOld && inNew:
-			d.appendAdded(childPath, newChild)
+			d.appendAdded(childPath, redNewChild)
 		case inOld && !inNew:
-			d.appendRemoved(childPath, oldChild)
+			d.appendRemoved(childPath, redOldChild)
 		default:
-			d.diffValues(childPath, oldChild, newChild)
+			d.diffValues(childPath, rawOldByKey[key], rawNewByKey[key], redOldChild, redNewChild)
 		}
 	}
 }
 
 func matchNamedSlice(
 	path string,
-	oldSlice, newSlice []interface{},
-) (string, map[string]interface{}, map[string]interface{}, bool) {
+	rawOldSlice, rawNewSlice []interface{},
+	redOldSlice, redNewSlice []interface{},
+) (
+	string,
+	map[string]interface{},
+	map[string]interface{},
+	map[string]interface{},
+	map[string]interface{},
+	bool,
+) {
 	var keyField string
 	switch path {
 	case "providers.models", "recipes", "entrypoints", "listeners":
 		keyField = "name"
 	default:
-		return "", nil, nil, false
+		return "", nil, nil, nil, nil, false
 	}
-	oldByKey, ok := indexSliceByStringField(oldSlice, keyField)
+	rawOldByKey, ok := indexSliceByStringField(rawOldSlice, keyField)
 	if !ok {
-		return "", nil, nil, false
+		return "", nil, nil, nil, nil, false
 	}
-	newByKey, ok := indexSliceByStringField(newSlice, keyField)
+	rawNewByKey, ok := indexSliceByStringField(rawNewSlice, keyField)
 	if !ok {
-		return "", nil, nil, false
+		return "", nil, nil, nil, nil, false
 	}
-	return keyField, oldByKey, newByKey, true
+	redOldByKey, ok := indexSliceByStringField(redOldSlice, keyField)
+	if !ok {
+		return "", nil, nil, nil, nil, false
+	}
+	redNewByKey, ok := indexSliceByStringField(redNewSlice, keyField)
+	if !ok {
+		return "", nil, nil, nil, nil, false
+	}
+	return keyField, rawOldByKey, rawNewByKey, redOldByKey, redNewByKey, true
 }
 
 func indexSliceByStringField(items []interface{}, field string) (map[string]interface{}, bool) {
@@ -286,13 +325,29 @@ func joinDiffPath(base, segment string) string {
 }
 
 func sanitizeDiffValue(val interface{}) interface{} {
-	s, ok := val.(string)
-	if !ok || len(s) <= maxDiffStringBytes {
+	switch typed := val.(type) {
+	case string:
+		if len(typed) <= maxDiffStringBytes {
+			return typed
+		}
+		cut := maxDiffStringBytes
+		for cut > 0 && !utf8.RuneStart(typed[cut]) {
+			cut--
+		}
+		return typed[:cut] + "..."
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(typed))
+		for k, nested := range typed {
+			out[k] = sanitizeDiffValue(nested)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(typed))
+		for i, nested := range typed {
+			out[i] = sanitizeDiffValue(nested)
+		}
+		return out
+	default:
 		return val
 	}
-	cut := maxDiffStringBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "..."
 }
