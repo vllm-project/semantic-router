@@ -118,7 +118,10 @@ data:
 ```
 
 `storageClassName`, `accessMode`, `annotations` and `existingClaim` work as
-they do for the model volume, `persistence`. Each Router replica has its own
+they do for the model volume, `persistence`. An upgrade that points
+`existingClaim` at the claim the chart created for the same release is
+rejected because Helm would delete that claim. Copy the data to an independently
+managed claim before switching. Each Router replica has its own
 data directory unless the claim is `ReadWriteMany`, so with several replicas a
 file uploaded through one replica cannot be read through another. A volume you
 mount at `/var/lib/vsr` with `extraVolumes` and `extraVolumeMounts` replaces

@@ -219,6 +219,24 @@ Get the Router data directory PVC name
 {{- end }}
 
 {{/*
+When the Router already exists under this name, an unrelated existingClaim
+needs no PVC read. On a rename the new Deployment is absent, so also check
+the referenced claim under its previous generated name.
+*/}}
+{{- define "semantic-router.guardClaimHandoff" -}}
+{{- $name := .storage.existingClaim -}}
+{{- if and .storage.enabled $name (hasSuffix .suffix $name) -}}
+{{- if or (not .installed) (eq (trimSuffix .suffix $name) (include "semantic-router.fullname" .root)) -}}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" (include "semantic-router.namespace" .root) $name -}}
+{{- $owner := dig "metadata" "annotations" dict $claim -}}
+{{- if and (eq (get $owner "meta.helm.sh/release-name") .root.Release.Name) (eq (get $owner "meta.helm.sh/release-namespace") .root.Release.Namespace) -}}
+{{- fail (printf "%s.existingClaim points to PVC %q, which this Helm release manages. Clear the setting to keep the current claim, or migrate its data to an independently managed PVC before switching." .setting $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 "true" when extraVolumeMounts supplies the Router's model directory, which then
 replaces the chart's model volume.
 */}}

@@ -94,7 +94,7 @@ data:
     size: 20Gi
 ```
 
-`storageClassName`、`accessMode`、`annotations` 和 `existingClaim` 的用法与模型卷 `persistence` 相同。除非 claim 是 `ReadWriteMany`，每个 Router 副本都有自己的数据目录；因此在多副本时，通过一个副本上传的文件无法通过另一个副本读取。用 `extraVolumes` 和 `extraVolumeMounts` 挂载到 `/var/lib/vsr` 的卷会替换 Chart 自带的卷。
+`storageClassName`、`accessMode`、`annotations` 和 `existingClaim` 的用法与模型卷 `persistence` 相同。如果升级时把 `existingClaim` 指向 Chart 为同一 release 创建的 claim，升级会被拒绝，因为 Helm 会删除该 claim；切换前请先把数据复制到另一个名字的 claim。除非 claim 是 `ReadWriteMany`，每个 Router 副本都有自己的数据目录；因此在多副本时，通过一个副本上传的文件无法通过另一个副本读取。用 `extraVolumes` 和 `extraVolumeMounts` 挂载到 `/var/lib/vsr` 的卷会替换 Chart 自带的卷。
 
 Router 的其他可写状态位于模型卷 `/app/models`（已下载的模型、运行时缓存，以及单副本的配置历史）和 `/tmp`（运行时套接字、启动状态和默认的 Flow 状态目录）。
 

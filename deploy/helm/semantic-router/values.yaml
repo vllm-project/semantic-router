@@ -297,7 +297,7 @@ persistence:
   size: 10Gi
   # -- Annotations for PVC
   annotations: {}
-  # -- Existing claim name (if provided, will use existing PVC instead of creating new one)
+  # -- Independent PVC to mount in place of the chart-managed `<fullname>-models` claim. Leave empty to keep the managed claim on upgrade.
   existingClaim: ""
 # The Router's data directory, /var/lib/vsr. The root filesystem is read-only,
 # so this volume is where the Router keeps the files it writes: the vector
@@ -317,7 +317,7 @@ data:
     size: 10Gi
     # -- Annotations for the PVC
     annotations: {}
-    # -- Existing claim name (if provided, will use existing PVC instead of creating new one)
+    # -- Independent PVC to mount in place of the chart-managed `<fullname>-data` claim. Leave empty to keep the managed claim on upgrade.
     existingClaim: ""
 # Router runtime feature gates
 router:

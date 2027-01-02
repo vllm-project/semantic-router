@@ -91,7 +91,7 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 	}); pollErr != nil {
 		return fmt.Errorf("wait for the Dashboard PVC to bind: %w", pollErr)
 	}
-	claimUID, err := boundDashboardClaimUID(ctx, client, claim, volume)
+	claimUID, err := boundClaimUID(ctx, client, claim, volume)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 		!strings.Contains(upgradeErr.Error(), "this Helm release manages") {
 		return fmt.Errorf("expected Helm to report the same-name Dashboard PVC conflict: %w", upgradeErr)
 	}
-	afterUID, err := boundDashboardClaimUID(ctx, client, claim, volume)
+	afterUID, err := boundClaimUID(ctx, client, claim, volume)
 	if err != nil {
 		return fmt.Errorf("after rejecting the upgrade: %w", err)
 	}
@@ -128,7 +128,7 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 	if installErr := deployer.Install(ctx, release); installErr != nil {
 		return fmt.Errorf("upgrade without changing PVC ownership: %w", installErr)
 	}
-	afterUID, err = boundDashboardClaimUID(ctx, client, claim, volume)
+	afterUID, err = boundClaimUID(ctx, client, claim, volume)
 	if err != nil {
 		return fmt.Errorf("after the regular upgrade: %w", err)
 	}
@@ -138,23 +138,23 @@ func testHelmDashboardPVCUpgrade(ctx context.Context, client *kubernetes.Clients
 	return nil
 }
 
-func boundDashboardClaimUID(ctx context.Context, client *kubernetes.Clientset, claim types.NamespacedName, originalVolume *corev1.PersistentVolume) (types.UID, error) {
+func boundClaimUID(ctx context.Context, client *kubernetes.Clientset, claim types.NamespacedName, originalVolume *corev1.PersistentVolume) (types.UID, error) {
 	pvc, err := client.CoreV1().PersistentVolumeClaims(claim.Namespace).Get(ctx, claim.Name, metav1.GetOptions{})
 	if err != nil {
-		return "", fmt.Errorf("read Dashboard PVC %s: %w", claim, err)
+		return "", fmt.Errorf("read PVC %s: %w", claim, err)
 	}
 	if pvc.DeletionTimestamp != nil || pvc.Status.Phase != corev1.ClaimBound || pvc.Spec.VolumeName != originalVolume.Name {
-		return "", fmt.Errorf("expected Dashboard PVC %s to remain bound to PV %s without pending deletion, got phase %s, volume %q, deletion time %v",
+		return "", fmt.Errorf("expected PVC %s to remain bound to PV %s without pending deletion, got phase %s, volume %q, deletion time %v",
 			claim, originalVolume.Name, pvc.Status.Phase, pvc.Spec.VolumeName, pvc.DeletionTimestamp)
 	}
 	pv, err := client.CoreV1().PersistentVolumes().Get(ctx, originalVolume.Name, metav1.GetOptions{})
 	if err != nil {
-		return "", fmt.Errorf("read Dashboard PV %s: %w", originalVolume.Name, err)
+		return "", fmt.Errorf("read PV %s: %w", originalVolume.Name, err)
 	}
 	ref := pv.Spec.ClaimRef
 	if pv.UID != originalVolume.UID || pv.Status.Phase != corev1.VolumeBound || ref == nil ||
 		ref.Namespace != pvc.Namespace || ref.Name != pvc.Name || ref.UID != pvc.UID {
-		return "", fmt.Errorf("expected Dashboard PV %s to retain UID %s and bind to PVC %s with UID %s, got phase %s, UID %s, claim %v",
+		return "", fmt.Errorf("expected PV %s to retain UID %s and bind to PVC %s with UID %s, got phase %s, UID %s, claim %v",
 			pv.Name, originalVolume.UID, claim, pvc.UID, pv.Status.Phase, pv.UID, ref)
 	}
 	return pvc.UID, nil

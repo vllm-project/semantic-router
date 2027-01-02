@@ -159,6 +159,13 @@ Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
 value to the PVC the same release manages. To switch to an independently
 managed PVC, migrate the Dashboard data before changing the setting.
 
+Leave `persistence.existingClaim` and `data.persistence.existingClaim` unset
+to keep the chart-managed model and Router data PVCs. An upgrade that points
+either setting at its own managed PVC would let Helm delete the claim while
+the Router still mounts it. The chart rejects that change, including when
+`fullnameOverride` changes. To switch claims, migrate the files to an
+independently managed PVC first.
+
 ### Upgrade a Router using a single-node model PVC
 
 A model PVC that one node mounts at a time (`ReadWriteOnce` or `ReadWriteOncePod`)
@@ -186,8 +193,15 @@ an existing Deployment.
 For an existing `ReadWriteOncePod` claim, set `persistence.accessMode` to
 `ReadWriteOncePod` to select `Recreate` without reading the PVC. An upgrade
 that only sets `persistence.existingClaim` keeps the default rolling update
-and works with a Helm identity that cannot read the claim; set
-`strategy.type: Recreate` if that claim is `ReadWriteOnce`.
+and needs no PVC read for an unrelated claim on the existing Router.
+Set `strategy.type: Recreate` if that claim is `ReadWriteOnce`.
+
+For a Router that already exists under the rendered name, the handoff check
+reads only a claim matching the generated name. If that Deployment is absent,
+as during a rename, Helm needs permission to read any referenced model claim
+ending in `-models` or data claim ending in `-data`, including external claims.
+The chart checks both Helm release annotations on the PVC in the workload
+namespace.
 
 Set `persistence.accessMode: auto` to opt in to detection. Cluster-backed
 renders then read the PVC in the Router's namespace and require permission to
