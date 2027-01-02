@@ -19,6 +19,7 @@ from ...accel import onednn, zentorch
 from ...accel.kernels import CONTIGUOUS, KernelSet
 from ...accel.transposed_linear import TransposedLinear
 from ...accel.widened_linear import hold_stored
+from ...placement import stages
 from ...plugins.base import (
     Accelerator,
     AdapterGate,
@@ -516,6 +517,8 @@ class NativeEngineModel(EngineModel):
     def receipt(self) -> dict[str, Any]:
         """What runs this model: kernels, fast-path pieces and graph statistics."""
         out: dict[str, Any] = {"kernels": self.kernels.describe(), **self.fast}
+        if self.options.split is not None:
+            out["split"] = stages(self.options.split)
         if not self.spec.encoder:
             out["packed"] = (
                 {"attention": self.kernels.preferred_source("varlen_attention")}

@@ -57,6 +57,7 @@ from .placement import (
     lands_on_cpu,
     lm_head_parameters,
     place,
+    stages,
 )
 from .plugins import registry
 from .plugins.base import (
@@ -618,7 +619,7 @@ class ServedModel:
             "serving %s on %s (max_num_seqs %d, max_num_batched_tokens %d from %s, "
             "batch_window_ms %g, dtype %s, shared context %s, %s numerics)",
             self.label,
-            plan.placement.device.label,
+            plan.placement.label,
             self.args.max_num_seqs,
             self.args.max_num_batched_tokens,
             self.limits_source,
@@ -749,6 +750,13 @@ class ServedModel:
         self.engine, engine = choose_engine(
             config.engine, spec, placement.device, preferred, self.dtype
         )
+        if (
+            placement.split is not None
+            and not registry.plugin("engines", self.engine).load().splits
+        ):
+            raise UnsupportedArgumentError(
+                f"the {self.engine} engine cannot run a model across a --device list"
+            )
         neighbors = frozenset(
             planned_engine(served)
             for served in process.served_models()
@@ -775,6 +783,7 @@ class ServedModel:
             threads=process.threads,
             cpu_neighbors=neighbors,
             batch_invariant=invariant,
+            split=placement.split,
             keep_stored=placement.keeps_stored,
         )
         return _LocalPlan(placement, spec, engine, engine_options)
@@ -784,10 +793,10 @@ class ServedModel:
     ) -> None:
         placement, device = plan.placement, plan.placement.device
         needed = f"needs about {placement.estimated_bytes / (1 << 30):.1f} GiB"
-        free = device.free_memory
+        free = device.free_memory if placement.split is None else None
         self.health.set(
             "loading",
-            f"loading weights on {device.label} ("
+            f"loading weights on {placement.label} ("
             + (needed if free is None else f"{needed}, {free / (1 << 30):.1f} GiB free")
             + ")",
         )
@@ -796,6 +805,8 @@ class ServedModel:
         def execute(work: Any) -> Any:
             if pinned is not None:
                 work = partial(pinned.run, work)
+            if placement.split is not None:
+                return placement.accelerator.execute_all(placement.devices, work)
             return placement.accelerator.execute(placement.device, work)
 
         # Keep host reads outside device dispatch so neighbouring models can run.
@@ -848,7 +859,7 @@ class ServedModel:
                 engine=self.engine,
                 accelerator=placement.accelerator.name,
                 accelerator_validated=bool(placement.accelerator.validated),
-                device_label=placement.device.label,
+                device_label=placement.label,
                 precision=self.precision,
             )
             return ExecutionBinding(model, model, executor, report)
@@ -1428,6 +1439,8 @@ class ServedModel:
             "golden": self.health.golden.describe(),
             "plugins": plugins,
         }
+        if self.placement is not None and self.placement.split is not None:
+            card["stages"] = stages(self.placement.split)
         if info.heads:
             card["heads"] = [
                 {

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from . import dtypes
 from .errors import PackageError, PlacementError, UnsupportedDeviceError
 from .plugins import registry
 from .plugins.base import Accelerator, DeviceInfo, ModelSpec
 from .registry.artifacts import safetensors_header
+from .split import Split
 
 DEVICE = re.compile(r"(?P<kind>[a-z][a-z0-9_]*)(?::(?P<index>\d+))?\Z")
 DTYPE_BYTES = {"float32": 4, "bfloat16": 2, "float16": 2}
@@ -23,15 +27,34 @@ ACTIVATION_RESERVE = 2 << 30
 # image and video requests (docs/records/decision3-device-memory.md).
 RESIDENT_HEADROOM = 0.10
 GIB = 1 << 30
+# The backbones whose decoder layers run in stages on several devices.
+SPLIT_MODEL_TYPES = ("qwen3_5_text",)
+# The accelerators a --device list splits a model across.
+SPLIT_ACCELERATORS = ("cuda",)
+LAYER = re.compile(r"layers\.(?P<index>\d+)\.")
 
 
 @dataclass(frozen=True)
 class Placement:
+    """A model's device. A split model (``split``) runs on every one of ``devices``.
+
+    Its ``device`` is the first of them, where the embeddings and the towers run.
+    """
+
     accelerator: Accelerator
     device: DeviceInfo
     estimated_bytes: int
+    devices: tuple[DeviceInfo, ...] = ()
+    split: Split | None = None
     # Linear weights stored in BF16 stay in BF16 on a CPU that computes FP32 (``accel.widened_linear``).
     keeps_stored: bool = False
+
+    @property
+    def label(self) -> str:
+        """The device's label; a split model's lists all its devices (``cuda:0,cuda:1``)."""
+        if self.split is None:
+            return self.device.label
+        return ",".join(device.label for device in self.devices)
 
 
 def parse_device(value: str) -> tuple[str, int | None]:
@@ -46,6 +69,36 @@ def parse_device(value: str) -> tuple[str, int | None]:
     return match["kind"], int(index) if index is not None else None
 
 
+def parse_devices(value: str) -> tuple[str, tuple[int | None, ...]]:
+    """``parse_device``'s value, or a list of one accelerator's devices (``cuda:0,cuda:1``) to split a model across."""
+    parts = [parse_device(part) for part in value.split(",")]
+    kind = parts[0][0]
+    indices = tuple(index for _, index in parts)
+    if len(parts) == 1:
+        return kind, indices
+    kinds = {name for name, _ in parts}
+    if "auto" in kinds:
+        raise UnsupportedDeviceError(
+            f"--device auto takes one device; name each device to split a model, "
+            f"such as cuda:0,cuda:1; got {value!r}"
+        )
+    if len(kinds) > 1:
+        raise UnsupportedDeviceError(
+            f"--device lists the devices of one accelerator; got {value!r}"
+        )
+    if kind not in SPLIT_ACCELERATORS:
+        raise UnsupportedDeviceError(
+            f"--device lists split a model across {', '.join(SPLIT_ACCELERATORS)} "
+            f"devices only; got {value!r}"
+        )
+    if None in indices or len(set(indices)) != len(indices):
+        raise UnsupportedDeviceError(
+            f"--device lists name distinct devices with :N, such as cuda:0,cuda:1; "
+            f"got {value!r}"
+        )
+    return kind, indices
+
+
 def auto_order() -> list[str]:
     """The accelerators ``--device auto`` tries, by their ``auto_priority``."""
     ranked = []
@@ -58,7 +111,7 @@ def auto_order() -> list[str]:
 
 def device_kind(device: str) -> str:
     """The accelerator a ``--device`` value lands on; ``auto`` takes the first available in ``auto_order``."""
-    kind, _ = parse_device(device)
+    kind, _ = parse_devices(device)
     if kind != "auto":
         return kind
     for name in auto_order():
@@ -83,7 +136,7 @@ def check_device(model: str, device: str) -> None:
     no device yet, may still be starting, so it is retried; except CUDA, whose
     first device count PyTorch keeps until the process exits.
     """
-    kind, index = parse_device(device)
+    kind, indices = parse_devices(device)
     if kind == "auto":
         return
     refused = f"no device can serve {model}: {kind}"
@@ -91,13 +144,12 @@ def check_device(model: str, device: str) -> None:
     accelerator = registry.instantiate("accelerators", kind)
     if not accelerator.available():
         raise absent(f"{refused}: not available on this host")
-    if index is None:
+    present = {d.index for d in accelerator.devices()}
+    missing = [index for index in indices if index is not None and index not in present]
+    if not missing:
         return
-    devices = accelerator.devices()
-    if any(d.index == index for d in devices):
-        return
-    error = UnsupportedDeviceError if devices else absent
-    raise error(f"{refused}: no device {index}")
+    error = UnsupportedDeviceError if present else absent
+    raise error(f"{refused}: no device {missing[0]}")
 
 
 def resident_dtype(spec: ModelSpec, accelerator: str) -> str:
@@ -169,7 +221,12 @@ def place(
     ``stored_bf16`` counts the Linear weights a CPU can keep as stored, in BF16. It is asked only where the
     FP32 weights do not fit the CPU's free memory or the budget, and then they are kept (``keeps_stored``).
     """
-    kind, index = parse_device(device)
+    kind, indices = parse_devices(device)
+    if len(indices) > 1:
+        return place_split(
+            spec, kind, indices, parameters, memory_budget_gib, bf16_parameters, dtype
+        )
+    index = indices[0]
     budget = int(memory_budget_gib * GIB) if memory_budget_gib else None
     candidates = auto_order() if kind == "auto" else [kind]
     gpu_reasons: list[str] = []
@@ -248,3 +305,169 @@ def place(
     if unsupported and not (gpu_reasons or cpu_reasons or absent):
         raise UnsupportedDeviceError(message)
     raise PlacementError(message)
+
+
+def place_split(
+    spec: ModelSpec,
+    kind: str,
+    indices: Sequence[int | None],
+    parameters: int,
+    memory_budget_gib: float | None = None,
+    bf16_parameters: int = 0,
+    dtype: str = "auto",
+) -> Placement:
+    """``spec`` with its decoder layers in contiguous stages on the ``indices`` devices of ``kind``.
+
+    Each device holds about its share of the layers' weights, in proportion to
+    its free memory under ``--memory-budget`` (a cap per device), next to an
+    activation reserve. The first device also holds the embeddings, the towers
+    and the heads.
+    """
+    prefix = f"no device can serve {spec.name}"
+    model_type = spec.backbone.model_type
+    if model_type not in SPLIT_MODEL_TYPES:
+        raise PlacementError(
+            f"{prefix}: a --device list splits {', '.join(SPLIT_MODEL_TYPES)} "
+            f"backbones only, not {model_type}"
+        )
+    accelerator = registry.instantiate("accelerators", kind)
+    if not accelerator.available():
+        raise PlacementError(f"{prefix}: {kind}: not available on this host")
+    found = {info.index: info for info in accelerator.devices()}
+    missing = [index for index in indices if index not in found]
+    if missing:
+        raise PlacementError(f"{prefix}: {kind}: no device {missing[0]}")
+    infos = tuple(found[index] for index in indices)
+    running = dtypes.apply(spec, dtype, True)
+    required = spec.requires.get(kind, ())
+    for info in infos:
+        offered = accelerator.capabilities(info) if required else {}
+        lacking = [need for need in required if not offered.get(need)]
+        if lacking:
+            raise UnsupportedDeviceError(
+                f"{prefix}: "
+                + "; ".join(accelerator.lacks(info, need) for need in lacking)
+            )
+        if not info.bf16 and running.dtype.needs_gpu_bf16:
+            raise PlacementError(f"{prefix}: {info.label}: no BF16 support")
+    needed = estimate_bytes(running, parameters, kind, bf16_parameters)
+    weights = needed - ACTIVATION_RESERVE
+    layer_bytes = stage_weights(spec, weights)
+    fixed = [ACTIVATION_RESERVE] * len(infos)
+    fixed[0] += weights - sum(layer_bytes)
+    budget = int(memory_budget_gib * GIB) if memory_budget_gib else None
+    room = []
+    for info, held in zip(infos, fixed, strict=True):
+        limits = [limit for limit in (info.free_memory, budget) if limit is not None]
+        room.append(min(limits) - held if limits else math.inf)
+    layers = assign_layers(layer_bytes, room)
+    if layers is None:
+        labels = ",".join(info.label for info in infos)
+        available = [r for r in room if math.isfinite(r)]
+        raise PlacementError(
+            f"{prefix}: its {len(layer_bytes)} decoder layers need about "
+            f"{sum(layer_bytes) / GIB:.1f} GiB, and {labels} have about "
+            f"{max(sum(available), 0) / GIB:.1f} GiB left for them"
+            + (f" under --memory-budget {memory_budget_gib} GiB" if budget else "")
+            + " (each device keeps at least one layer)"
+        )
+    split = Split(
+        devices=tuple(accelerator.torch_device(info) for info in infos),
+        layers=layers,
+    )
+    return Placement(
+        accelerator=accelerator,
+        device=infos[0],
+        estimated_bytes=needed + (len(infos) - 1) * ACTIVATION_RESERVE,
+        devices=infos,
+        split=split,
+    )
+
+
+def stored_sizes(files: Sequence[Path], prefix: str) -> dict[str, int]:
+    """The stored bytes of each tensor under ``prefix`` in ``files``, by name without the prefix (headers only)."""
+    sizes: dict[str, int] = {}
+    for path in dict.fromkeys(files):
+        for name, meta in safetensors_header(path).items():
+            if name == "__metadata__" or not name.startswith(prefix):
+                continue
+            start, end = meta["data_offsets"]
+            sizes[name[len(prefix) :]] = end - start
+    return sizes
+
+
+def stage_weights(spec: ModelSpec, weights: int) -> list[int]:
+    """``weights`` bytes shared out by stored size: each decoder layer's.
+
+    The rest (embeddings, norms, towers, a grafted head) is ``weights`` less their sum.
+    """
+    backbone = spec.backbone
+    layers = [0] * int(backbone.config["num_hidden_layers"])
+    total = 0
+    for name, size in stored_sizes(
+        backbone.weight_files, backbone.weight_prefix
+    ).items():
+        total += size
+        match = LAYER.match(name)
+        if match is not None and int(match["index"]) < len(layers):
+            layers[int(match["index"])] += size
+    for tower in spec.towers.values():
+        total += sum(stored_sizes(tower.weight_files, tower.weight_prefix).values())
+    if backbone.lm_head is not None and not backbone.lm_head.tied:
+        assert backbone.lm_head.weight_file is not None
+        total += stored_sizes((backbone.lm_head.weight_file,), "").get(
+            backbone.lm_head.tensor, 0
+        )
+    if not total:
+        raise PackageError(f"{spec.name}: its weight files hold no tensors")
+    return [weights * size // total for size in layers]
+
+
+def assign_layers(
+    layer_bytes: Sequence[int], room: Sequence[float]
+) -> tuple[int, ...] | None:
+    """Each layer's device: contiguous ranges, each device's share of the bytes in proportion to its room.
+
+    Rooms that are not all known share the layers evenly. Every device keeps
+    at least one layer, and a range moves off its share where the rooms need
+    it. None when no contiguous ranges fit the rooms or there are fewer layers
+    than devices.
+    """
+    count = len(room)
+    last = len(layer_bytes)
+    if last < count or any(r <= 0 for r in room):
+        return None
+    ends = [0, *itertools.accumulate(layer_bytes)]
+
+    def fitting(device: int, start: int) -> list[int]:
+        return [
+            end
+            for end in starts[device + 1]
+            if end > start and ends[end] - ends[start] <= room[device]
+        ]
+
+    # The layers each device can start at with the rest fitting it and the devices after it.
+    starts: list[list[int]] = [[] for _ in room] + [[last]]
+    for device in reversed(range(count)):
+        starts[device] = [start for start in range(last) if fitting(device, start)]
+    if 0 not in starts[0]:
+        return None
+    shares = room if all(math.isfinite(r) for r in room) else [1.0] * count
+    layers: list[int] = []
+    for device, share in enumerate(itertools.accumulate(shares)):
+        bound = ends[last] * share / sum(shares)
+        start = len(layers)
+        end = min(fitting(device, start), key=lambda at: (abs(ends[at] - bound), -at))
+        layers += [device] * (end - start)
+    return tuple(layers)
+
+
+def stages(split: Split) -> list[dict[str, Any]]:
+    """Each device of ``split`` with the first and last decoder layer it runs."""
+    out = []
+    for position, device in enumerate(split.devices):
+        held = [layer for layer, at in enumerate(split.layers) if at == position]
+        out.append(
+            {"device": str(device), "layers": [held[0], held[-1]] if held else []}
+        )
+    return out
