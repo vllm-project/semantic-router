@@ -118,6 +118,7 @@ COPY src/semantic-router/pkg/principal/ /app/src/semantic-router/pkg/principal/
 COPY src/semantic-router/pkg/publicmodels/ /app/src/semantic-router/pkg/publicmodels/
 COPY src/semantic-router/pkg/routerreplay/redaction/ /app/src/semantic-router/pkg/routerreplay/redaction/
 COPY src/semantic-router/pkg/routing/ /app/src/semantic-router/pkg/routing/
+COPY src/semantic-router/pkg/runtimesync/ /app/src/semantic-router/pkg/runtimesync/
 COPY src/semantic-router/pkg/spendbudget/ /app/src/semantic-router/pkg/spendbudget/
 COPY src/semantic-router/pkg/startupstatus/ /app/src/semantic-router/pkg/startupstatus/
 COPY src/semantic-router/pkg/trainingcontract/ /app/src/semantic-router/pkg/trainingcontract/
