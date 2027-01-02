@@ -35,13 +35,14 @@ func (r *OpenAIRouter) handleResponseAPIRequestHeaders(
 	if !strings.HasPrefix(path, "/v1/responses") && !isAzureResponsesCollection(path) {
 		return nil, nil
 	}
-	if r.Config != nil && r.Config.ResponseAPI.Enabled && !r.ResponseAPIFilter.storeReady(ctx.TraceContext) {
-		message := "the Responses API is enabled but its store failed to start, check global.services.response_api"
-		if r.ResponseAPIFilter != nil {
-			message = "the Responses API store is still connecting, retry the request"
+	// A store that failed to start is an error of the configuration, and every
+	// request says so. One that is away is needed by some requests only, and a new
+	// response says in its body whether it is.
+	if method != http.MethodPost || r.ResponseAPIFilter == nil {
+		if unavailable := r.responseStoreNotReady(ctx); unavailable != nil {
+			ctx.ImmediateProtocolError = unavailable
+			return r.createErrorResponse(http.StatusServiceUnavailable, unavailable.Message), nil
 		}
-		ctx.ImmediateProtocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "response_store_unavailable", message, nil)
-		return r.createErrorResponse(503, ctx.ImmediateProtocolError.Message), nil
 	}
 
 	switch method {
@@ -156,6 +157,8 @@ func detectSourceFormat(path string, ctx *RequestContext) {
 		ctx.SourceFormat = llmprotocol.OpenAIResponsesV1
 	case normalizeRequestPath(path) == imagesGenerationsPath:
 		ctx.SourceFormat = llmprotocol.OpenAIImagesV1
+	case normalizeRequestPath(path) == imagesEditsPath:
+		ctx.SourceFormat = llmprotocol.OpenAIImageEditsV1
 	case normalizeRequestPath(path) == audioSpeechPath:
 		ctx.SourceFormat = llmprotocol.OpenAISpeechV1
 	default:

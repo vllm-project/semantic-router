@@ -1,4 +1,6 @@
 ---
+title: 多因子选择
+description: multi_factor 根据质量、延迟、成本和负载选择一个候选。
 is_mtpe: false
 translation:
   source_commit: "9562fd866077bf5f82142a31c03fddf0f63182cc"
@@ -26,6 +28,13 @@ translation:
 - **不做替代。** 无论哪种设置，缺失的观测值都保持未知，不会用另一种指标代替。
 - **字典序需要完整覆盖。** 只有当前剩余的每个候选都有观测值时，它才比较延迟；否则跳过延迟，继续比较下一个优先级。
 - **先收到请求没有优势。** 因此，已测量的模型不会仅因为启动后先收到请求，就排除尚未测量的候选。
+
+### Runtime metrics 中的 PD 池
+
+启用 `runtime_metrics` 时，成功观测中缺失的模型，或既没有健康 regular 副本、也没有完整健康
+prefill/decode 池的模型，会被排除。完整且健康的一对 Prefill 和 Decode worker 会让模型保持可用，
+但不会提供 regular 副本负载值；当这样的池参与选择时，本次决策会停用负载排序，因为它的负载未知。
+`/workers` 的健康状态不包含熔断器可用性、引擎队列长度、KV 占用率或 token 吞吐，因此不能从该观测中推断这些信息。
 
 ## 解决什么问题？
 
@@ -143,7 +152,7 @@ quality:
 
 内置层级见 [Open Intelligence Index](../../../benchmarking/open-intelligence-index)，运维人员定义的证据见 [Custom evaluations](../../../benchmarking/custom-evaluations)。
 
-## 成本与 SLO
+## 成本与 SLO {#cost-and-slos}
 
 | 成本部分 | 来源 |
 | --- | --- |

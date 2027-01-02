@@ -1,0 +1,45 @@
+# Legacy findings of `make docs-content-lint` left for a follow-up. Each entry
+# names a page, the rules it may still break, why, and the issue that fixes it.
+# An entry that no longer matches a finding fails the lint, and in CI so does an
+# entry main's list lacks: this list only shrinks. Fix a new page instead.
+entries:
+  - page: api/apiserver.md
+    rules: [length]
+    reason: Generated endpoint index plus each area's prose; keep the index here and move the prose beside the features it documents.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: api/router.md
+    rules: [length]
+    reason: Every inference API on one page; split by API (Chat Completions, Responses, Messages, System One, model discovery).
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/model-configuration.md
+    rules: [length]
+    reason: Move timeouts, retries, endpoint health and fallback to a page of their own; keep providers, backends and limits here.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/protocol-compatibility.md
+    rules: [length]
+    reason: Every client and backend pair on one page; keep the matrix here and move each client protocol's notes to its own page.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: installation/security-hardening.md
+    rules: [length]
+    reason: Four tasks on one page; split into listener keys and identity, the clients' own logins, debug headers, and network exposure.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: system-one/deploy/performance.md
+    rules: [length]
+    reason: Keep the guidance here; move the measurement tables to a records page.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/algorithm/looper/escalate.md
+    rules: [length]
+    reason: Keep one worked example here; move the option reference and the trace format to a reference page.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/learning/protection.md
+    rules: [length]
+    reason: Holds per-harness identity detail; move it to api/session-identification and keep scopes, holding and release here.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/learning/session-memory.md
+    rules: [length]
+    reason: Separate the how-to from the stored-record reference.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579
+  - page: tutorials/plugin/router-replay.md
+    rules: [length]
+    reason: How-to, record reference and agent runs on one page; split into those three.
+    issue: https://github.com/vllm-project/semantic-router/issues/9579

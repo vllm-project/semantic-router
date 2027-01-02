@@ -1,7 +1,7 @@
 from importlib import metadata
 
 import pytest
-from vllm_srun.accel.kernels import Kernel, KernelSet, reference_kernels
+from vllm_srun.accel.kernels import INVARIANT, Kernel, KernelSet, reference_kernels
 from vllm_srun.plugins import registry
 from vllm_srun.plugins.base import (
     Accelerator,
@@ -81,6 +81,28 @@ def test_families_consent_to_copies_and_approximate_kernels_explicitly():
     assert policy.approximate_accelerators is None
 
 
+def test_approximate_consent_scopes_to_an_accelerator_target():
+    """A bare accelerator name covers every target; ``accelerator:target`` covers one and fails closed."""
+    scoped = DtypePolicy(
+        approximate_kernels=True,
+        approximate_accelerators=frozenset({"npu:ascend910_93"}),
+    )
+    assert scoped.consents_on("npu", False, "ascend910_93") is True
+    assert scoped.consents_on("npu", False, "ascend950dt") is False
+    assert scoped.consents_on("npu", False, "ascend910b") is False
+    # An unknown target matches no scoped entry.
+    assert scoped.consents_on("npu", False) is False
+    assert scoped.consents_on("cuda", False, "sm_90") is False
+    # The CPU consent rests on approximate_cpu_kernels alone.
+    assert scoped.consents_on("cpu", True, "x86_64") is scoped.approximate_cpu_kernels
+    bare = DtypePolicy(
+        approximate_kernels=True, approximate_accelerators=frozenset({"npu"})
+    )
+    assert bare.consents_on("npu", False, "ascend910_93") is True
+    assert bare.consents_on("npu", False) is True
+    assert bare.consents_on("cuda", False, "sm_90") is False
+
+
 def test_third_party_entry_points_are_loaded(monkeypatch):
     class FakeEntry:
         def __init__(self, name, value):
@@ -127,7 +149,7 @@ def test_conflicting_names_are_refused(monkeypatch):
 
 def test_unknown_plugin_lists_alternatives():
     with pytest.raises(KeyError, match="available"):
-        registry.plugin("engines", "llamacpp")
+        registry.plugin("engines", "missing-engine")
 
 
 def test_kernel_registry_prefers_exact_kernels():
@@ -141,3 +163,25 @@ def test_kernel_registry_prefers_exact_kernels():
     assert kernels.select("sdpa").source == "fast-but-approximate"
     with pytest.raises(KeyError):
         KernelSet("cpu").select("missing")
+
+
+def test_batch_invariant_kernels_run_where_a_device_registers_them():
+    kernels = reference_kernels("cpu")
+    for name in ("linear", "varlen_attention"):
+        kernels.register(
+            Kernel(name, lambda *a, **k: None, "invariant", True, INVARIANT)
+        )
+    kernels.register(Kernel("varlen_attention", lambda *a, **k: None, "fast", False))
+    assert kernels.select("linear").source == "torch-reference"
+    assert kernels.preferred_source("varlen_attention") == "fast"
+    assert kernels.use_invariant() == (
+        "causal_conv1d",
+        "chunk_gated_delta_rule",
+        "geglu",
+        "rms_norm",
+        "rotary_half",
+        "sdpa",
+    )
+    assert kernels.select("linear").source == "invariant"
+    assert kernels.preferred_source("varlen_attention") == "invariant"
+    assert kernels.select("sdpa").source == "torch-reference"

@@ -59,10 +59,17 @@ const LossyFieldStore = "store"
 // the model answers without searching.
 const LossyFieldWebSearchTool = "tools.web_search"
 
+// LossyFieldCustomToolFormat names the grammar of a free-form custom tool,
+// such as Codex's apply_patch and code mode's exec. A Messages backend takes a
+// custom tool as a function with one string input and cannot hold that input
+// to the grammar. Accepting the loss sends the grammar in the input's
+// description instead.
+const LossyFieldCustomToolFormat = "tools.custom.format"
+
 // OptInLossyFields lists the losses an operator may accept while every other
 // lossy translation keeps failing closed.
 func OptInLossyFields() []string {
-	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool}
+	return []string{LossyFieldToolResultError, LossyFieldSystemMessageRole, LossyFieldUnreadableFile, LossyFieldToolDeferLoading, LossyFieldReasoningSignature, LossyFieldReasoningBudget, LossyFieldStore, LossyFieldWebSearchTool, LossyFieldCustomToolFormat}
 }
 
 // OptInHint is what a refusal of field adds when an operator may accept that
@@ -136,6 +143,10 @@ type Policy struct {
 	// none. A reply that stopped for its tool calls once its output reached
 	// the limit decodes as stopped at the limit (ToolCallStopAtOutputLimit).
 	RequestOutputLimit int64
+	// SummarizedThinking says that the request whose reply this policy decodes
+	// asked a Messages backend for a summary, so that is what a thinking block
+	// holds, and not the model's own words.
+	SummarizedThinking bool
 	// AllowedLossyFields are translated with a diagnostic even under
 	// LossyReject. Entries come from OptInLossyFields.
 	AllowedLossyFields []string
@@ -241,6 +252,10 @@ type Diagnostic struct {
 	Reason string
 }
 
+// Diagnostics say what a client or a provider does not get of what the other
+// sent, or gets changed. A member that is null or empty was not there, and one
+// that only describes a reply is not missed: who served it and how fast, what
+// the request had set, how its usage splits.
 type Diagnostics []Diagnostic
 
 // ResponseRenderContext is bounded request context that a response wire
@@ -262,8 +277,12 @@ type Envelope struct {
 	Request                  []byte
 	Response                 []byte
 	ResponseReencodeRequired bool // Provider decorations must not be replayed to a same-format client.
-	SourceStop               string
-	ResponseRender           ResponseRenderContext
+	// UndeclaredMembers says that the reply carries values in members its wire
+	// contract does not declare. Its bytes are then not canonical: a caller that
+	// keeps the reply for other clients stores the canonical encoding instead.
+	UndeclaredMembers bool
+	SourceStop        string
+	ResponseRender    ResponseRenderContext
 	// OutputLimitField is the member a Chat request set its output limit with,
 	// max_tokens or max_completion_tokens, so an error about the limit names
 	// the one the client sent.

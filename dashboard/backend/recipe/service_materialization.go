@@ -59,6 +59,10 @@ func materializeEvalRequestWithLimit(probe ProbeDetail, limit int) (EvalRequest,
 		Tools:      cloneObjects(probe.Tools),
 		ToolChoice: cloneJSONValue(probe.ToolChoice),
 	}
+	if probe.Agent != nil {
+		agent := *probe.Agent
+		request.PreviewContext = &EvalPreviewContext{Agent: &agent}
+	}
 	if len(probe.Messages) > 0 {
 		messageLimit, err := requestValueByteLimit(
 			"messages", probe.Model, request.Tools, request.ToolChoice, []any{}, limit,

@@ -78,38 +78,15 @@ def test_plan_accepts_the_v3_multi_workload_contract(tmp_path, capsys):
 def test_observe_lanes_keeps_separate_configs_for_splits_and_retries(
     tmp_path, monkeypatch
 ):
-    from recipe_lab import cli
     from recipe_lab.run import observe_lanes
 
     spec_path = Path(_write_workloads_spec(tmp_path))
     spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
-    spec["template"] = {"bundle": "mom-v1", "recipe": "balance"}
+    spec["template"] = {"recipe": "software-engineering"}
     spec["models"] = [{"name": "test-model", "endpoint": "http://127.0.0.1:8001/v1"}]
     spec["providers_config"] = "providers.yaml"
     (tmp_path / "providers.yaml").write_text("version: v0.5\n", encoding="utf-8")
     spec_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
-    template = {
-        "bundle": "mom-v1",
-        "recipe": "balance",
-        "sha256": "abc",
-        "catalog_version": "latest",
-        "lanes": {"fast": {"immediate": False, "minimum_candidates": 1}},
-    }
-    monkeypatch.setattr(cli, "template_info", lambda **kwargs: template)
-
-    def exclusive_init(argv, **kwargs):
-        output = Path(argv[argv.index("--output") + 1])
-        with output.open("x", encoding="utf-8") as f:
-            f.write("version: v0.5\n")
-        return {}
-
-    monkeypatch.setattr(
-        cli,
-        "build_observation_config",
-        lambda **kwargs: observe_lanes.build_observation_config(
-            **kwargs, run_json=exclusive_init
-        ),
-    )
     monkeypatch.setattr(
         observe_lanes, "probe_records", lambda *args, **kwargs: ([], {}, {})
     )

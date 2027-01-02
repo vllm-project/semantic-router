@@ -1603,36 +1603,46 @@ class ModelCapabilities:
 
 @dataclass(frozen=True)
 class TemplateConfig:
-    """Cold start (C2/C4): the built-in recipe template the config is
-    generated from (sub-issue-8 §2.1 `template`).
+    """Cold start (C2/C4): the routing recipe the config is generated from
+    (sub-issue-8 §2.1 `template`).
 
-    `bundle` is a built-in model-bundle name (e.g. `mom-v1`) and `recipe`
-    the recipe inside it (e.g. `balance`); both are validated against
-    `vllm-sr recipe builtin list` at runtime, and the bundle's sha256 is
-    written into the provenance.
+    `recipe` is a routing recipe's id (recipes/routing/<id>, e.g.
+    `software-engineering`) and `style` one of its recommendation styles,
+    its default when omitted. Both are checked against the recipes tree when
+    a command reads the template, and the recipe's digest goes into the
+    provenance.
     """
 
-    bundle: str
     recipe: str
+    style: str | None = None
 
     @classmethod
     def from_dict(cls, raw: dict) -> TemplateConfig:
-        unknown = sorted(set(raw) - {"bundle", "recipe"})
-        _require(not unknown, f"template has unknown keys: {', '.join(unknown)}")
-        bundle = raw.get("bundle")
-        recipe = raw.get("recipe")
         _require(
-            isinstance(bundle, str) and bundle.strip(),
-            "template.bundle must be a non-empty string",
+            "bundle" not in raw,
+            "template.bundle named a MoM built-in bundle, removed with the old "
+            "built-in recipes; the template is now a routing recipe, such as "
+            "template: {recipe: software-engineering}",
         )
+        unknown = sorted(set(raw) - {"recipe", "style"})
+        _require(not unknown, f"template has unknown keys: {', '.join(unknown)}")
+        recipe = raw.get("recipe")
+        style = raw.get("style")
         _require(
             isinstance(recipe, str) and recipe.strip(),
             "template.recipe must be a non-empty string",
         )
-        return cls(bundle=bundle, recipe=recipe)
+        _require(
+            style is None or (isinstance(style, str) and style.strip()),
+            "template.style must be a non-empty string when set",
+        )
+        return cls(recipe=recipe, style=style)
 
     def to_dict(self) -> dict:
-        return {"bundle": self.bundle, "recipe": self.recipe}
+        out = {"recipe": self.recipe}
+        if self.style is not None:
+            out["style"] = self.style
+        return out
 
 
 @dataclass(frozen=True)
@@ -1879,9 +1889,9 @@ class ExperimentSpec:
     models: tuple[ModelEntry, ...] = field(default=())
     generation: dict[str, Any] | None = None
     profile_config: ProfileConfig = field(default_factory=ProfileConfig)
-    # Cold start (C2/C4, sub-issue-8 §2.1): the built-in template the config
-    # is generated from, the provider config `recipe builtin init --config`
-    # consumes (endpoints/credentials come only from there), and the
+    # Cold start (C2/C4, sub-issue-8 §2.1): the routing recipe the config
+    # is generated from, the provider config its bound models come from
+    # (endpoints/credentials come only from there), and the
     # generation-side bootstrap settings. All three are lane-mode only; the
     # legacy domain-template path ignores them.
     template: TemplateConfig | None = None
@@ -2022,12 +2032,12 @@ class ExperimentSpec:
             _require(
                 bool(models),
                 "template requires the models section (the template path binds "
-                "its lanes from the declared candidates)",
+                "its model groups from the declared candidates)",
             )
             _require(
                 providers_config is not None,
-                "template requires providers_config (recipe builtin init consumes "
-                "it; endpoints and credentials come only from there)",
+                "template requires providers_config (the bound models' endpoints "
+                "and credentials come only from there)",
             )
         # M4: a benefit constraint (cost bounded against a reference arm)
         # is meaningless without a declared cost basis - refuse it; a ref

@@ -1,6 +1,7 @@
 ---
 is_mtpe: false
 title: Agent 路由保护基线
+description: 一个可独立运行的基线，用版本化的单请求和多轮 fixture 测试会话保护和 progress gate 的行为。
 sidebar_position: 8
 translation:
   source_commit: "bc5c6bfb747ffe9c5f35d98b203427dada8c4c56"
@@ -77,7 +78,7 @@ Runner 使用生产消息事实提取、保护 preflight、切换保护、回放
 - 绑定到 provider 的响应状态，以及带可移植历史的释放。
 - 小的分数优势被保持，明显优势允许切换。
 - 热缓存采样抑制。
-- 候选集变化阻止恢复不合格的先前模型；所有者被排除的硬绑定延续会被拒绝，而不是改路由。
+- 候选集变化阻止恢复不合格的先前模型：工具循环会用另一个候选继续，而所有者被排除的提供方绑定状态会被拒绝，而不是改路由。
 - 会话范围连续性和对话范围隔离。
 - 缺失身份、observe 模式和 bypass 模式保留其当前语义。
 - 冷启动和证据不足时抑制模型切换。

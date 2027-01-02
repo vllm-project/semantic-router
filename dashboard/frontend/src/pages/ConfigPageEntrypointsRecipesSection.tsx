@@ -51,7 +51,6 @@ import {
   publicModelCards,
   recipeRows,
   type EntrypointSheetView,
-  type BuiltInRecipeRow,
   type ConfigRecipeRow,
   type PackageRecipeRow,
   type PublicModelCard,
@@ -246,11 +245,23 @@ export default function ConfigPageEntrypointsRecipesSection({
           if (index < 0) throw new Error(`Recipe "${originalName}" no longer exists.`)
           nextRecipes[index] = normalized
           if (normalized.name !== originalName) {
-            nextConfig.entrypoints = (nextConfig.entrypoints ?? []).map((entrypoint) =>
-              entrypoint.recipe === originalName
+            nextConfig.entrypoints = (nextConfig.entrypoints ?? []).map((entrypoint) => {
+              if (entrypoint.targets?.length) {
+                return entrypoint.targets.some((target) => target.recipe === originalName)
+                  ? {
+                      ...entrypoint,
+                      targets: entrypoint.targets.map((target) =>
+                        target.recipe === originalName
+                          ? { ...target, recipe: normalized.name }
+                          : target,
+                      ),
+                    }
+                  : entrypoint
+              }
+              return entrypoint.recipe === originalName
                 ? { ...entrypoint, recipe: normalized.name }
-                : entrypoint,
-            )
+                : entrypoint
+            })
           }
         }
         nextConfig.recipes = nextRecipes
@@ -349,9 +360,9 @@ export default function ConfigPageEntrypointsRecipesSection({
     })
   }
 
-  const handleNewPublicModel = (row: ConfigRecipeRow | BuiltInRecipeRow) => {
+  const handleNewPublicModel = (row: ConfigRecipeRow) => {
     update({ recipe: null, view: null })
-    startCreate(row.kind === 'builtin' ? { bundle: row.bundle, name: row.name } : { name: row.id })
+    startCreate({ name: row.id })
   }
 
   const pendingNames = rows
@@ -440,8 +451,7 @@ export default function ConfigPageEntrypointsRecipesSection({
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  copy('vllm-sr serve')
-                  toast.success('Command copied')
+                  void copy('vllm-sr serve', { success: 'Command copied' })
                 }}
               >
                 <Copy />
@@ -578,7 +588,6 @@ export default function ConfigPageEntrypointsRecipesSection({
         <ConfigPageMixtureDialog
           config={config}
           models={models}
-          builtInRecipes={builtInRecipes.data}
           initialRecipe={mixture.recipe}
           entrypoint={mixture.entrypoint}
           entrypointIndex={mixture.index}

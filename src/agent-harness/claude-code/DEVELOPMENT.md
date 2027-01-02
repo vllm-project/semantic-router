@@ -56,4 +56,4 @@ first, so its edges stay straight.
   tested against.
 - The setup installs `vllm-srun` from a pinned commit of this repository (`COMMIT` in
   `skills/setup/scripts/local.py`, with that commit's `requirements-lock.txt` as constraints on Python
-  3.12+); bump it with the runtime it was tested against.
+  3.12+ and `tokenizers<1` on older ones); bump it with the runtime it was tested against.

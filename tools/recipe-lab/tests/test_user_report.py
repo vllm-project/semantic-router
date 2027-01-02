@@ -5,16 +5,12 @@ from recipe_lab.report.user_report import render_report
 
 CONFIG = "4" * 64
 DRAFT = {
-    "schema": "recipe-lab-v05-speed-draft-v1",
+    "schema": "recipe-lab-recipe-draft-v1",
     "status": "statically_validated",
-    "template": {"bundle": "mom-v1", "recipe": "speed"},
+    "template": {"recipe": "software-engineering", "style": "open-weights"},
     "public_model": "lab/router",
     "router_warning_count": 1,
-    "bindings": {
-        "fast": [{"model": "tiny"}, {"model": "large"}],
-        "reasoning": [{"model": "large"}],
-        "tools": [{"model": "large"}],
-    },
+    "bindings": {"fast": ["tiny", "large"], "strong": ["large"], "vision": ["large"]},
     "sha256": {"config.yaml": CONFIG},
     "gateway_started": False,
     "business_quality_measured": False,
@@ -288,7 +284,8 @@ def test_inconclusive_error_does_not_export_private_fields_or_errors():
         [{**RUN, "verdict": "PASS", "metrics": None}],
         [{**RUN, "candidate_sha256": "../bad"}],
         [{**DRAFT, "sha256": {"config.yaml": "../bad"}}],
-        [{**DRAFT, "bindings": {"fast": [], "reasoning": [], "tools": []}}],
+        [{**DRAFT, "bindings": {"fast": [], "strong": ["large"]}}],
+        [{**DRAFT, "bindings": {}}],
     ],
 )
 def test_rejects_empty_unknown_and_malformed_evidence(evidence):

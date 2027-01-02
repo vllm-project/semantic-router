@@ -39,10 +39,11 @@ class Provider(BaseHTTPRequestHandler):
                     "object": "chat.completion",
                     "choices": [
                         {
-                            "index": 0,
+                            "index": index,
                             "message": {"role": "assistant", "content": "4"},
                             "finish_reason": "stop",
                         }
+                        for index in range(body.get("n", 1))
                     ],
                     "usage": {
                         "prompt_tokens": 8,
@@ -81,7 +82,7 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
         "model": "fixed",
         "messages": [{"role": "user", "content": "What is 2 + 2?"}],
     }
-    expected_calls = 4
+    expected_calls = 5
     url = f"http://127.0.0.1:{provider.server_port}/v1"
     try:
         sr_eval.init(
@@ -96,6 +97,7 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
                 client.chat.completions.create(**kwargs).choices[0].message.content
                 == "4"
             )
+            assert len(client.chat.completions.create(**kwargs, n=2).choices) == 2
             with client.chat.completions.create(**kwargs, stream=True) as stream:
                 assert "".join(c.choices[0].delta.content or "" for c in stream) == "4"
 
@@ -117,7 +119,9 @@ def test_real_sdk_sync_async_stream_capture(tmp_path):
         assert sr_eval.status()["delivered"] == expected_calls, sr_eval.status()
         assert sr_eval.status()["dropped"] == 0
         traces = store.traces(owner, project["id"])["traces"]
-        assert len(traces) == expected_calls and all(t["replayable"] for t in traces)
+        assert len(traces) == expected_calls
+        assert sum(t["replayable"] for t in traces) == expected_calls - 1
+        assert any("unsupported_request_options" in t["reasons"] for t in traces)
         assert "not-captured" not in json.dumps(traces)
     finally:
         sr_eval.close()

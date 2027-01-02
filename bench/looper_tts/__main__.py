@@ -1,4 +1,4 @@
-"""Offline validate and plan commands for the Looper benchmark contract."""
+"""Validate, plan and report on Looper benchmarks offline."""
 
 import argparse
 import json
@@ -7,7 +7,17 @@ from pathlib import Path
 
 from .config import validate_config
 from .plan import build_plan
+from .report import DEFAULT_RESAMPLES, DEFAULT_SEED, build_report
 from .validation import ContractError, load_json, write_json
+
+
+def _write(directory, filename, value):
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / filename
+    if destination.exists():
+        raise ContractError(f"refusing to overwrite {destination}")
+    write_json(destination, value, exclusive=True)
+    return str(destination)
 
 
 def main(argv=None):
@@ -23,8 +33,28 @@ def main(argv=None):
     plan.add_argument(
         "--code-revision", required=True, help="revision of the evaluated code"
     )
+    report = subparsers.add_parser("report", help="compare arms in a frozen experiment")
+    report.add_argument("--manifest", required=True, type=Path)
+    report.add_argument("--records", required=True, type=Path)
+    report.add_argument("--baseline", required=True, help="reference arm ID")
+    report.add_argument("--seed", type=int, default=DEFAULT_SEED, help="bootstrap seed")
+    report.add_argument("--resamples", type=int, default=DEFAULT_RESAMPLES)
+    report.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.action == "report":
+            result = build_report(
+                load_json(args.manifest),
+                load_json(args.records),
+                args.baseline,
+                seed=args.seed,
+                resamples=args.resamples,
+            )
+            path = _write(args.output, "report.json", result)
+            print(
+                json.dumps({"report": path, "evidence_kind": result["evidence_kind"]})
+            )
+            return 0
         config = validate_config(load_json(args.config))
         if args.action == "validate":
             print(json.dumps({"id": config["id"], "valid": True}))
@@ -36,16 +66,10 @@ def main(argv=None):
             *(sys.argv[1:] if argv is None else argv),
         ]
         manifest = build_plan(config, args.code_revision, command)
-        args.output.mkdir(parents=True, exist_ok=True)
-        destination = args.output / "manifest.json"
-        if destination.exists():
-            raise ContractError(f"refusing to overwrite {destination}")
-        write_json(destination, manifest, exclusive=True)
-        print(
-            json.dumps({"manifest": str(destination), "cells": len(manifest["matrix"])})
-        )
+        path = _write(args.output, "manifest.json", manifest)
+        print(json.dumps({"manifest": path, "cells": len(manifest["matrix"])}))
         return 0
-    except (ContractError, OSError, ValueError) as error:
+    except (OSError, ValueError, OverflowError) as error:
         print(f"looper-tts: {error}", file=sys.stderr)
         return 2
 

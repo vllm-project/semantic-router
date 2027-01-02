@@ -543,3 +543,123 @@ def test_invalid_span_questions_fail_alone(runtime) -> None:
     assert body["answers"]["bad"]["error"] == "invalid_question"
     assert "bad" not in body.get("spans", {})
     assert "ok" in body["spans"]
+
+
+def test_batched_span_windows_match_single_window_logits(model, monkeypatch) -> None:
+    seen: list[tuple[AdapterGate | None, bool]] = []
+    forward = model.engine_model.forward
+
+    def spy(batch):
+        seen.append((batch.adapter, batch.noncausal))
+        return forward(batch)
+
+    monkeypatch.setattr(model.engine_model, "forward", spy)
+    questions = {
+        "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"], "over": "user"},
+        "ner": {"type": "span", "criteria": {"drug": "a medicine"}},
+        "rel": {
+            "type": "span",
+            "criteria": ["dose"],
+            "instructions": "Which spans are the dose of the drug?",
+        },
+    }
+    plan = model.plan(STATE, questions)
+    items = list(plan.items)
+    # Verify different prompt lengths are right-padded together without shifting logits.
+    lengths = [len(item.windows[0].ids) for item in items]
+    assert len(set(lengths)) > 1
+    batched = model.spans.reader.logits_batch(items, batch_windows=True)
+    assert len(seen) == 1
+    gate, flag = seen[0]
+    assert flag is True
+    assert gate is not None
+    assert sorted(gate.per_row or ()) == ["ner", "relation", "span"]
+    for item, (got_offsets, got_logits) in zip(items, batched, strict=True):
+        want_offsets, want_logits = model.spans.reader.logits(item)
+        assert np.array_equal(got_offsets, want_offsets)
+        assert np.allclose(got_logits, want_logits, atol=1e-5)
+
+
+def test_span_and_decision_planning_share_state_prefix_tokenization(
+    model, monkeypatch
+) -> None:
+    renderer = model.spans.renderer
+    # 1. Multiple span questions over a multi-part state share read() and prefix tokenization.
+    span_questions = {
+        "dose": {"type": "span", "criteria": {"dose": "an amount"}},
+        "drug": {"type": "span", "criteria": {"drug": "a medicine"}},
+        "all": {"type": "span", "criteria": ["dose", "drug"]},
+    }
+    uncached = {
+        qid: model.spans.plan(qid, q, STATE, model.length_error)
+        for qid, q in span_questions.items()
+    }
+    reads = 0
+    encodes: list[list[str]] = []
+    real_read = renderer.read
+    real_encode = model.prompts.encode
+
+    def spy_read(text, budget):
+        nonlocal reads
+        reads += 1
+        return real_read(text, budget)
+
+    def spy_encode(parts):
+        encodes.append(list(parts))
+        return real_encode(parts)
+
+    monkeypatch.setattr(renderer, "read", spy_read)
+    monkeypatch.setattr(model.prompts, "encode", spy_encode)
+    plan = model.plan(STATE, span_questions)
+    assert reads == 1
+    # 1 shared prefix encode + 3 question-suffix encodes.
+    assert len(encodes) == 1 + len(span_questions)
+    assert sum("State:\n" in "".join(parts) for parts in encodes) == 1
+    for item in plan.items:
+        assert item.windows == uncached[item.question_id].windows
+
+    # 2. Mixed decision + span request on a plain text state reuses Decision3Model's encoded state_block.
+    plain_state = "Contact Tom Baker at tom.baker@example.com for a 500mg dose."
+    mixed_questions = {
+        "attack": {"type": "noul", "instructions": "Is this an attack?"},
+        "pii": {"type": "span", "criteria": ["EMAIL", "PERSON"]},
+        "dose": {"type": "span", "criteria": {"dose": "an amount"}},
+    }
+    uncached_plain = {
+        qid: model.spans.plan(
+            qid, mixed_questions[qid], plain_state, model.length_error
+        )
+        for qid in ("pii", "dose")
+    }
+    reads = 0
+    encodes.clear()
+    mixed_plan = model.plan(plain_state, mixed_questions)
+    assert reads == 1
+    # Zero prefix encodes in Renderer.window: reused from Decision3Model._plan's read_batch.
+    assert len(encodes) == 2
+    assert all("State:\n" not in "".join(parts) for parts in encodes)
+    by_id = {item.question_id: item for item in mixed_plan.items}
+    for qid in ("pii", "dose"):
+        assert by_id[qid].windows == uncached_plain[qid].windows
+    assert getattr(model._plan_cache_tls, "cache", None) is None
+
+    # 3. Multi-window (> MAX_TARGET) span questions share read(), window slices, and per-window prefixes.
+    long_text = " ".join(f"w{i}" for i in range(3000))
+    long_questions = {
+        "s1": {"type": "span", "criteria": ["x"]},
+        "s2": {"type": "span", "criteria": ["y"]},
+    }
+    uncached_long = {
+        qid: model.spans.plan(qid, q, long_text, model.length_error)
+        for qid, q in long_questions.items()
+    }
+    reads = 0
+    encodes.clear()
+    long_plan = model.plan(long_text, long_questions)
+    n_windows = len(uncached_long["s1"].windows)
+    assert n_windows > 1
+    assert reads == 1
+    # n_windows prefix encodes (once per unique window) + 2 * n_windows suffix encodes.
+    assert len(encodes) == n_windows + 2 * n_windows
+    for item in long_plan.items:
+        assert item.windows == uncached_long[item.question_id].windows
