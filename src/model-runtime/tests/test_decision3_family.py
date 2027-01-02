@@ -758,16 +758,22 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         "cpu:x86_64:avx2:bf16_emulated",
     }
     if model.repo_id == "vllm-sr/d3.1-nano":
-        expected, bf16 = {"cpu", "rocm:gfx942"}, set()
+        expected, bf16 = {"cpu", "cuda:sm_89", "rocm:gfx942"}, set()
+        devices.add("cuda:sm_89")
     elif model.repo_id == "vllm-sr/d3.1-nano-FP8":
         expected, devices, bf16 = {"cuda:sm_90"}, {"cuda:sm_90"}, set()
-    elif model.repo_id == "vllm-sr/d3-edge":
+    elif model.repo_id in {
+        "vllm-sr/d3-edge",
+        "vllm-sr/d3-lite",
+        "vllm-sr/d3-nano",
+    }:
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")
     elif model.repo_id == "vllm-sr/d3-ultra":
         expected.add("rocm:gfx942")
     elif model.repo_id == "vllm-sr/d3-mini":
-        expected.update({"npu", "npu:Ascend950DT"})
+        expected.update({"cuda:sm_89", "npu", "npu:Ascend950DT"})
+        devices.add("cuda:sm_89")
     if model.repo_id in {
         "vllm-sr/d3-lite",
         "vllm-sr/d3-mini",

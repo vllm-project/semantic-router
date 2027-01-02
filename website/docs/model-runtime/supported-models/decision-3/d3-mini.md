@@ -59,6 +59,7 @@ answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
 - NVIDIA GB10 (sm_121) (`cuda:sm_121`)
+- NVIDIA Ada (sm_89) (`cuda:sm_89`)
 - Ascend NPU (`npu`)
 - Ascend 950DT (`npu:Ascend950DT`)
 - AMD GPU (ROCm) (`rocm`)
@@ -172,4 +173,5 @@ Then set `endpoint: http://<host>:8100` and
 - [Model card](https://huggingface.co/vllm-sr/d3-mini) on Hugging Face
 - [decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md) record
 - [npu-bf16-ascend950dt](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/npu-bf16-ascend950dt.md) record
+- [cuda-rtx4090-decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-rtx4090-decision3-parity.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

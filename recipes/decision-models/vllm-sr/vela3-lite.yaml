@@ -47,6 +47,7 @@ serving:
     replicas: true
     validated_on:
     - dgx_spark_gb10
+    - rtx_4090
 variants:
   default:
     precision: bf16
@@ -61,3 +62,8 @@ records:
   - cpu
   hardware:
   - cpu
+- source: src/model-runtime/docs/records/cuda-rtx4090-vela3-d3-parity.md
+  platforms:
+  - nvidia
+  hardware:
+  - rtx_4090
