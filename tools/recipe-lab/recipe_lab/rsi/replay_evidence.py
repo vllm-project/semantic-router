@@ -30,6 +30,7 @@ from recipe_lab.rsi.models import EvidenceBundle, ResolvedGoal
 
 _RIGHT = {"good_fit", "overprovisioned"}
 _WRONG = {"underpowered", "failed"}
+SERVER_ERROR = 500
 
 
 def _domain(rec: dict[str, Any]) -> str:
@@ -48,11 +49,27 @@ def _matching_currency(record_currency: Any, cost_currency: Any) -> bool:
     return not record_code or not cost_code or record_code == cost_code
 
 
+def _failed(rec: dict[str, Any]) -> bool:
+    return int(rec.get("response_status") or 0) >= SERVER_ERROR
+
+
+def served_error(rec: dict[str, Any]) -> dict[str, Any] | None:
+    """Whether the answering model's request failed, for any record that carries a
+    status. Only some answers are graded, so an error rate over graded items would
+    grow as grading gets rarer."""
+    served = str(rec.get("selected_model") or "")
+    if not served or not rec.get("response_status"):
+        return None
+    return {"model": served, "domain": _domain(rec), "error": float(_failed(rec))}
+
+
 def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
     served = str(rec.get("selected_model") or "")
     if not served:
         return []
     cid, dom, dec = str(rec.get("id")), _domain(rec), _decision(rec)
+    # a 5xx served no answer to grade; served_error counts it
+    failed = _failed(rec)
     record_currency = rec.get("currency")
     shadow_costs: dict[str, Any] = {}
     for o in rec.get("outcomes") or []:
@@ -80,6 +97,8 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         model = str(o.get("target_ref") or served)
         is_served = model == served
+        if is_served and failed:
+            continue
         cost = rec.get("actual_cost") if is_served else None
         if cost is None:
             meta = o.get("metadata") or {}
@@ -100,6 +119,9 @@ def record_items(rec: dict[str, Any]) -> list[dict[str, Any]]:
         }
         if is_served:
             item["outcome"] = verdict
+            # what the answering model's record measured
+            if rec.get("duration_ms"):
+                item["latency_ms"] = float(rec["duration_ms"])
         items.append(item)
     return items
 
@@ -133,6 +155,9 @@ class ReplayEvidence:
 
     def query(self, window: str, goal: ResolvedGoal) -> EvidenceBundle:
         items: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
         for rec in self.records():
             items.extend(record_items(rec))
-        return EvidenceBundle(window=window, items=items)
+            if (error := served_error(rec)) is not None:
+                errors.append(error)
+        return EvidenceBundle(window=window, items=items, errors=errors)

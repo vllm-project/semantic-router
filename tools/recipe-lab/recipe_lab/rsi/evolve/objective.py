@@ -19,7 +19,7 @@ def summarize(results: Sequence[CaseResult]) -> dict[str, float]:
         "quality": sum(r.correct for r in results) / n,
         "cost": sum(r.cost for r in results) / n,
         "p95_ms": lat[min(n - 1, int(0.95 * n))],
-        "error_rate": 0.0,
+        "error_rate": sum(r.error for r in results) / n,
         "n": float(n),
     }
 

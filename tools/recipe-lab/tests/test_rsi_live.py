@@ -564,6 +564,196 @@ def test_feasible_best_ignores_inconclusive():
     assert feasible_best([c], vs_fail, goal) is None
 
 
+def test_a_validate_pass_alone_is_not_feasible():
+    """Replay could not tell, so nothing measured the candidate: its validate
+    PASS checks the document's shape and leaves every metric unchecked."""
+    from recipe_lab.rsi.models import (
+        AutonomyMode,
+        Candidate,
+        ResolvedGoal,
+        Verdict,
+        VerdictResult,
+    )
+    from recipe_lab.rsi.registry import feasible_best
+
+    goal = ResolvedGoal(
+        intent_name="t",
+        profile="cost_saver",
+        autonomy=AutonomyMode.AUTO,
+        constraints={},
+        objectives={},
+        inventory_digest="",
+    )
+    c = Candidate(
+        id="c1",
+        parent_version="v0",
+        proposer="x",
+        change_summary="x",
+        config_digest="d",
+    )
+    vs = [
+        Verdict(id="v1", candidate_id="c1", tier="validate", result=VerdictResult.PASS),
+        Verdict(
+            id="v2", candidate_id="c1", tier="replay", result=VerdictResult.INCONCLUSIVE
+        ),
+    ]
+    assert feasible_best([c], vs, goal) is None
+    # a canary that measured no error rate leaves replay's 25 % of 5xx standing
+    failing = {"quality": 0.9, "cost": 0.1, "error_rate": 0.25, "improvement": 1.0}
+    vs = [
+        Verdict(
+            id="v3",
+            candidate_id="c1",
+            tier="replay",
+            result=VerdictResult.PASS,
+            metrics=failing,
+        ),
+        Verdict(
+            id="v4",
+            candidate_id="c1",
+            tier="canary",
+            result=VerdictResult.PASS,
+            metrics={"quality": 0.9, "improvement": 1.0},
+        ),
+    ]
+    assert feasible_best([c], vs, goal) is None
+    # a shadow tier that could not tell still measured 30 % of 5xx
+    clean = {"quality": 0.9, "cost": 0.1, "error_rate": 0.0, "improvement": 1.0}
+
+    def with_shadow(error_rate):
+        return [
+            Verdict(
+                id="v5",
+                candidate_id="c1",
+                tier="replay",
+                result=VerdictResult.PASS,
+                metrics=clean,
+            ),
+            Verdict(
+                id="v6",
+                candidate_id="c1",
+                tier="shadow",
+                result=VerdictResult.INCONCLUSIVE,
+                metrics={**clean, "error_rate": error_rate},
+            ),
+        ]
+
+    assert feasible_best([c], with_shadow(0.30), goal) is None
+    assert feasible_best([c], with_shadow(0.01), goal) is not None
+
+
+def _error_and_quality(recs):
+    from recipe_lab.rsi.evolve.objective import summarize
+    from recipe_lab.rsi.realdata.backend import RouterBenchBackend
+    from recipe_lab.rsi.replay_evidence import ReplayEvidence
+
+    bundle = ReplayEvidence(lambda: recs).query("latest", None)
+    uni = build_records_universe(bundle.items + bundle.errors, ["cheap"])
+    backend = RouterBenchBackend(uni, n_calib=20, n_dev=20, n_live=20)
+    decision = {"name": "default", "modelRefs": [{"model": "cheap"}]}
+    doc = {"recipes": [{"name": "rsi", "decisions": [decision]}]}
+    return bundle, summarize(backend.run(doc, "dev"))
+
+
+@pytest.mark.parametrize("graded_every", [1, 2, 10])
+def test_the_error_rate_covers_every_served_record(graded_every):
+    """2 % of requests end in a 502, which the Router neither prices nor grades.
+    The error rate stays 2 % however few of the other answers are graded, and the
+    502s lower neither the quality nor the latency."""
+    good = {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
+    recs = []
+    for i in range(1000):
+        rec = {
+            "id": f"r{i}",
+            "decision": "default",
+            "selected_model": "cheap",
+            "signals": {"domain": ["math"]},
+        }
+        if i % 50 == 0:
+            rec |= {"response_status": 502, "duration_ms": 5}
+        else:
+            rec |= {"response_status": 200, "actual_cost": 0.001, "duration_ms": 1200}
+            if i % graded_every == graded_every - 1:
+                rec["outcomes"] = [good]
+        recs.append(rec)
+    bundle, m = _error_and_quality(recs)
+    assert len(bundle.errors) == 1000
+    assert m["error_rate"] == pytest.approx(0.02)
+    assert m["quality"] == 1.0 and m["p95_ms"] == 1200.0
+
+
+def test_an_error_rate_belongs_to_the_domain_it_was_measured_in():
+    """A model that fails only on code keeps its clean rate on math, also where no
+    code answer was graded; a graded 502 is no answer."""
+    good = {"target": "model", "target_ref": "cheap", "verdict": "good_fit"}
+    recs = [
+        {
+            "id": f"{dom}{i}",
+            "decision": "default",
+            "selected_model": "cheap",
+            "actual_cost": 0.001,
+            "response_status": 502 if dom == "code" else 200,
+            "signals": {"domain": [dom]},
+            "outcomes": [good],
+        }
+        for dom in ("math", "code")
+        for i in range(200)
+    ]
+    bundle, m = _error_and_quality(recs)
+    assert {it["domain"] for it in bundle.items} == {"math"}
+    assert m["error_rate"] == 0.0
+
+
+def test_the_live_loop_counts_errors_nobody_graded(tmp_path):
+    """build_orchestrator hands the replay tier the errors of ungraded records."""
+    replay, config = tmp_path / "replay.jsonl", tmp_path / "active.yaml"
+    _write_replay(replay)
+    with open(replay, "a") as fh:
+        for i, dom in enumerate(DOMAIN_NAMES * 4):
+            rec = {
+                "id": f"e{i}",
+                "decision": "default",
+                "selected_model": "cheap",
+                "response_status": 502 if i < len(DOMAIN_NAMES) else 200,
+                "signals": {"domain": [dom]},
+            }
+            fh.write(json.dumps(rec) + "\n")
+    intent = _intent(replay, config)
+    decision = {"name": "default", "modelRefs": [{"model": "cheap"}]}
+    doc = {"recipes": [{"name": "ops", "decisions": [decision]}]}
+    config.write_text(yaml.safe_dump(doc))
+    orch = build_orchestrator(
+        intent,
+        tmp_path / "work",
+        settings=LiveSettings.from_intent(intent),
+        client=ScriptedClient(lambda st, qs: _scripted(st, qs, tol=5)),
+    )
+    cases = orch.telemetry["backend"].run(doc, "dev")
+    assert cases and all(c.error == 0.25 for c in cases)
+
+
+def test_the_archive_keeps_what_the_caps_read():
+    """The live loop reads replay through its archive, which keeps the duration
+    and status of each record. A record without a status measured no error."""
+    from recipe_lab.rsi.live.archive import slim
+    from recipe_lab.rsi.replay_evidence import served_error
+
+    rec = {
+        "id": "r1",
+        "selected_model": "cheap",
+        "actual_cost": 0.001,
+        "duration_ms": 900,
+        "response_status": 200,
+        "outcomes": [{"target": "model", "target_ref": "cheap", "verdict": "good_fit"}],
+    }
+    (item,) = record_items(slim(rec))
+    assert item["latency_ms"] == 900.0
+    assert served_error(slim(rec))["error"] == 0.0
+    failed = slim({**rec, "response_status": 503})
+    assert record_items(failed) == [] and served_error(failed)["error"] == 1.0
+    assert served_error(slim({**rec, "response_status": None})) is None
+
+
 def test_read_only_commands_never_deploy(tmp_path, capsys):
     """status, plan and ledger on a live intent read the workdir: the Router's
     config stays as it is, even on a fresh workdir that has no version yet."""
@@ -804,11 +994,13 @@ def test_management_actuator_canary_renders_weighted_targets_and_restores(monkey
     act = ManagementActuator(
         "http://127.0.0.1:8080",
         token="secret-token-123",
-        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
-            base_router_cfg,
-            d,
-            canary_document=canary_document,
-            canary_percent=canary_percent,
+        render=lambda d, *, canary_document=None, canary_percent=0.0: (
+            render_router_config(
+                base_router_cfg,
+                d,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
+            )
         ),
     )
     assert client_tokens == ["secret-token-123"]
@@ -983,11 +1175,13 @@ def test_live_settings_and_file_actuator_canary_defaults(tmp_path):
     fa = FileActuator(
         active_cfg,
         reload_command=f"echo reloaded >> {marker}",
-        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
-            base_router_cfg,
-            d,
-            canary_document=canary_document,
-            canary_percent=canary_percent,
+        render=lambda d, *, canary_document=None, canary_percent=0.0: (
+            render_router_config(
+                base_router_cfg,
+                d,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
+            )
         ),
     )
     fa.apply(base_doc, mode="full", traffic_percent=100)

@@ -238,6 +238,20 @@ def collect_candidates(
     return out
 
 
+def measured_pass(verdicts: Sequence[Verdict], candidate_id: str) -> Verdict | None:
+    """The candidate's latest PASS on a tier that ran it on traffic, with what it
+    measured. A validate PASS checks only the document's shape."""
+    passes = [
+        v
+        for v in verdicts
+        if v.candidate_id == candidate_id
+        and v.result == VerdictResult.PASS
+        and v.tier != "validate"
+        and v.metrics
+    ]
+    return passes[-1] if passes else None
+
+
 def feasible_best(
     candidates: Sequence[Candidate],
     verdicts: Sequence[Verdict],
@@ -257,11 +271,19 @@ def feasible_best(
         if any(v.result == VerdictResult.FAIL for v in vs):
             continue
         passed = [v for v in vs if v.result == VerdictResult.PASS]
-        if not passed:
+        # a candidate is feasible on what a data tier measured, never on its
+        # validate PASS alone, which would leave every metric unchecked
+        measured = measured_pass(vs, cand.id)
+        if measured is None:
             continue
-        # Prefer metrics from the latest decisive (PASS) tier.
-        metrics = dict(passed[-1].metrics)
-        if metrics.get("error_rate", 0) > goal.max_error_rate:
+        metrics = dict(measured.metrics)
+        # the worst error rate any tier measured, an INCONCLUSIVE one too,
+        # since a later tier (a live canary) may not measure one at all
+        worst = max(
+            (float(v.metrics.get("error_rate", 0.0)) for v in vs if v.metrics),
+            default=0.0,
+        )
+        if worst > goal.max_error_rate:
             continue
         if any(v.metrics.get("improvement", 1.0) < 1.0 for v in passed if v.metrics):
             continue

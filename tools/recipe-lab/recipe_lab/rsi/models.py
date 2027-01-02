@@ -552,6 +552,8 @@ class Version:
 class EvidenceBundle:
     window: str
     items: list[dict[str, Any]] = field(default_factory=list)
+    # one per served record with a status, graded or not: model, domain, error
+    errors: list[dict[str, Any]] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.items)
@@ -567,6 +569,7 @@ class CaseResult:
     latency_ms: float = 0.0
     model: str = ""
     group: str = ""
+    error: float = 0.0  # 1 when the request failed, a rate when estimated
 
 
 @dataclass

@@ -426,13 +426,17 @@ def build_orchestrator(
     def items() -> list[dict]:
         return evidence.query("latest", None).items  # type: ignore[arg-type]
 
+    def measured() -> list[dict]:
+        bundle = evidence.query("latest", None)  # type: ignore[arg-type]
+        return bundle.items + bundle.errors
+
     inventory = ReplayInventory(models, items)
 
     def eligible() -> list[str]:
         return inventory.snapshot(intent).eligible(intent.redlines.never_route)
 
     backend = LiveReplayBackend(
-        items,
+        measured,
         eligible,
         seed=s.seed,
         estimator=s.estimator,
