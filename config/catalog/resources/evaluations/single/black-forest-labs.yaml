@@ -1,0 +1,530 @@
+- id: independent/flux.2-dev-geneval@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: djghosh/geneval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 0.87
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-dpg-bench@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: hu-nlp/dpg-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 0.8757
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-oneig-en@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 0.551
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-oneig-zh@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 0.516
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-longtext-bench-en@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    accuracy: 0.963
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-longtext-bench-zh@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    accuracy: 0.757
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-cvtg-2k@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: textcraft/cvtg-2k@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    word_accuracy: 0.893
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-geneval@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: djghosh/geneval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    overall: 0.83
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-dpg-bench@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: hu-nlp/dpg-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    overall: 0.8553
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-oneig-en@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    overall: 0.5
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-oneig-zh@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    overall: 0.364
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-longtext-bench-en@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    accuracy: 0.649
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-longtext-bench-zh@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    accuracy: 0.068
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-klein-4b-cvtg-2k@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: textcraft/cvtg-2k@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    word_accuracy: 0.628
+  status: available
+  observed_at: 2026-12-17
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://huggingface.co/SceneWorks/Mage-Flow-Base
+    redistributable: true
+- id: independent/flux.2-dev-gedit-en@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    g_o: 7.413
+    g_sc: 7.835
+    g_pq: 8.064
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.2-dev-gedit-cn@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    g_o: 7.278
+    g_sc: 7.697
+    g_pq: 8.046
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.2-dev-imgedit@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: imgedit/imgedit@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-dev
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 4.35
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.2-dev-rededit-en@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2 [Dev]
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 4.07
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/flux.2-dev-rededit-cn@1.0.0
+  model: black-forest-labs/flux.2-dev
+  benchmark: red/rededit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2 [Dev]
+    source_model_slug: flux.2-dev
+    run_kind: independent
+  metrics:
+    overall: 4.05
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://github.com/FireRedTeam/FireRed-Image-Edit/blob/main/docs/benchmark.md
+    redistributable: true
+- id: independent/flux.2-klein-4b-gedit-en@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    g_o: 7.717
+    g_sc: 8.142
+    g_pq: 8.041
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.2-klein-4b-gedit-cn@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: stepfun/gedit-bench@1.0.0
+  benchmark_profile: published-cn
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    g_o: 7.75
+    g_sc: 8.119
+    g_pq: 8.101
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.2-klein-4b-imgedit@1.0.0
+  model: black-forest-labs/flux.2-klein-4b
+  benchmark: imgedit/imgedit@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.2-Klein-4B
+    source_model_slug: flux.2-klein-4b
+    run_kind: independent
+  metrics:
+    overall: 4.01
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.1-dev-geneval@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: djghosh/geneval@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    overall: 0.66
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true
+- id: independent/flux.1-dev-dpg-bench@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: hu-nlp/dpg-bench@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    overall: 0.8384
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true
+- id: independent/flux.1-dev-oneig-en@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    overall: 0.434
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true
+- id: independent/flux.1-dev-oneig-zh@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: oneig-bench/oneig@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1-dev
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    overall: 0.245
+  status: available
+  observed_at: 2026-12-23
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2607.19064v1
+    redistributable: true
+- id: independent/flux.1-dev-longtext-bench-en@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-en
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    accuracy: 0.607
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true
+- id: independent/flux.1-dev-longtext-bench-zh@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: geng-longtext/longtext-bench@1.0.0
+  benchmark_profile: published-zh
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    accuracy: 0.005
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true
+- id: independent/flux.1-dev-cvtg-2k@1.0.0
+  model: black-forest-labs/flux.1-dev
+  benchmark: textcraft/cvtg-2k@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: default
+  subject:
+    source_model: FLUX.1 [dev]
+    source_model_slug: flux.1-dev
+    run_kind: independent
+  metrics:
+    word_accuracy: 0.4965
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://arxiv.org/html/2508.02324v1
+    redistributable: true

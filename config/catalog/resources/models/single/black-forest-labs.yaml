@@ -1,0 +1,111 @@
+- id: black-forest-labs/flux.2-dev
+  display_name: FLUX.2 [dev]
+  description: A 32B rectified flow transformer for high-resolution image generation and multi-reference editing.
+  kind: physical
+  publisher: Black Forest Labs
+  presentation:
+    logo: monogram
+    monogram: B
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/black-forest-labs/FLUX.2-dev
+    license: FLUX Non-Commercial License
+  family: flux
+  parameter_size: 32B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  - vision
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - image
+  verification:
+    authority: Black Forest Labs
+    status: claimed
+    verified_at: 2026-12-17
+    source: https://huggingface.co/black-forest-labs/FLUX.2-dev
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_edit
+  - image_generation
+  - vllm-omni
+  released_at: '2025-11-25'
+- id: black-forest-labs/flux.2-klein-4b
+  display_name: FLUX.2 [klein] 4B
+  description: A 4B distilled model for four-step image generation and multi-reference editing.
+  kind: physical
+  publisher: Black Forest Labs
+  presentation:
+    logo: monogram
+    monogram: B
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+    license: Apache-2.0
+  family: flux
+  parameter_size: 4B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  - vision
+  modalities:
+    input:
+    - text
+    - image
+    output:
+    - image
+  verification:
+    authority: Black Forest Labs
+    status: claimed
+    verified_at: 2026-12-17
+    source: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_edit
+  - image_generation
+  - vllm-omni
+  released_at: '2026-01-15'
+- id: black-forest-labs/flux.1-dev
+  display_name: FLUX.1 [dev]
+  description: A 12B rectified flow transformer for text-to-image generation.
+  kind: physical
+  publisher: Black Forest Labs
+  presentation:
+    logo: monogram
+    monogram: B
+    monochrome: true
+  distribution:
+    type: open_weights
+    source: https://huggingface.co/black-forest-labs/FLUX.1-dev
+    license: FLUX.1 [dev] Non-Commercial License
+  family: flux
+  parameter_size: 12B
+  lifecycle: active
+  capabilities:
+  - image_generation
+  modalities:
+    input:
+    - text
+    output:
+    - image
+  verification:
+    authority: Black Forest Labs
+    status: claimed
+    verified_at: 2026-12-16
+    source: https://huggingface.co/black-forest-labs/FLUX.1-dev
+  tags:
+  - open_weights
+  - multimodal
+  - t2i
+  - image_generation
+  - vllm-omni
+  released_at: '2024-08-01'

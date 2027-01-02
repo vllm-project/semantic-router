@@ -1056,6 +1056,36 @@ models:
     status: claimed
     verified_at: 2026-09-27
     source: https://huggingface.co/tiiuae/Falcon-H1-34B-Instruct
+- catalog: black-forest-labs/flux.2-dev
+  relationship: self_hosted
+  id: black-forest-labs/FLUX.2-dev
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-17
+    source: https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/
+- catalog: black-forest-labs/flux.2-klein-4b
+  relationship: self_hosted
+  id: black-forest-labs/FLUX.2-klein-4B
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-17
+    source: https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/
+- catalog: black-forest-labs/flux.1-dev
+  relationship: self_hosted
+  id: black-forest-labs/FLUX.1-dev
+  protocols:
+  - openai/images@1
+  lifecycle: active
+  verification:
+    status: claimed
+    verified_at: 2026-12-16
+    source: https://docs.vllm.ai/projects/vllm-omni/en/latest/models/supported_models/
 - catalog: qwen/qwen-image
   relationship: self_hosted
   id: Qwen/Qwen-Image
