@@ -29,6 +29,7 @@ var signalRoutingContracts = []struct {
 	{profile: "signal-routing", testCase: "projection-routing"},
 	{profile: "signal-routing", testCase: "projection-failure-routing"},
 	{profile: "signal-routing", testCase: "projection-partition-routing"},
+	{profile: "signal-routing", testCase: "projection-value-source-routing"},
 	{profile: "authz-rbac", testCase: "authz-routing"},
 	{profile: "authz-rbac", testCase: "authz-header-spoofing"},
 	{profile: "envoy-ai-gateway", testCase: "context-safety-overlap"},

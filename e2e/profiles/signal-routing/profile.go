@@ -2,7 +2,7 @@
 // complexity, preference, user_feedback, fact_check, safety, agent and domain
 // signals' rule matching, and projections over signals, end to end. Each has
 // its own recipe behind its own entrypoint, so its decisions never compete for
-// priority space with another's (#3178), and one deployment serves all fourteen
+// priority space with another's (#3178), and one deployment serves all fifteen
 // cases.
 package signalrouting
 
@@ -63,7 +63,7 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 
 // GetTestCases returns the list of test cases for this profile.
 func (p *Profile) GetTestCases() []string {
-	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing", "systemone-text-state-routing", "agent-routing", "domain-scope-routing", "projection-routing", "projection-failure-routing", "projection-partition-routing"}
+	return []string{"structure-routing", "context-routing", "conversation-routing", "complexity-routing", "preference-routing", "user-feedback-routing", "fact-check-routing", "safety-routing", "systemone-text-state-routing", "agent-routing", "domain-scope-routing", "projection-routing", "projection-failure-routing", "projection-partition-routing", "projection-value-source-routing"}
 }
 
 // GetServiceConfig returns the service configuration for accessing the deployed service.
