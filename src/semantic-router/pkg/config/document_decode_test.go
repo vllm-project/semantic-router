@@ -26,17 +26,17 @@ c: {<<: *a, runs: 4}
 	}
 }
 
-// A name such as on stays text, so a caller finds it by name. In a nested map, a
-// key that isn't text keeps its type, so writing the document doesn't make it a
-// setting.
-func TestDecodeDocumentLeavesOtherScalarsAlone(t *testing.T) {
-	got, err := DecodeDocument([]byte("recipes: [{name: on}, {name: \"no\"}]\nnested: {12: a, true: b, on: c}\n"))
+// A plain YAML 1.1 boolean word is the boolean the loader reads, so a recipe named
+// on is found as true; a quoted word stays text. In a nested map, a key that isn't
+// text keeps its type, so writing the document doesn't make it a setting.
+func TestDecodeDocumentReadsLoaderScalars(t *testing.T) {
+	got, err := DecodeDocument([]byte("recipes: [{name: on}, {name: \"no\"}]\nnested: {12: a, on: c}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]interface{}{
-		"recipes": []interface{}{map[string]interface{}{"name": "on"}, map[string]interface{}{"name": "no"}},
-		"nested":  map[interface{}]interface{}{12: "a", true: "b", "on": "c"},
+		"recipes": []interface{}{map[string]interface{}{"name": true}, map[string]interface{}{"name": "no"}},
+		"nested":  map[interface{}]interface{}{12: "a", true: "c"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("decoded document (-want +got):\n%s", diff)

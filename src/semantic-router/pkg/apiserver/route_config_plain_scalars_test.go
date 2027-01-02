@@ -107,7 +107,7 @@ func TestConfigGetReturnsPlainDatesAsText(t *testing.T) {
 }
 
 // The API finds a recipe by its name, also when the name is a word that YAML 1.1
-// reads as a boolean.
+// reads as a boolean, and writes the name the loader reads.
 func TestConfigPatchFindsARecipeNamedOn(t *testing.T) {
 	const document = "version: v0.5\nrecipes: [{name: on, description: old}]\n"
 	_, path := callConfigAPI(t, document, http.MethodPatch, "/api/v1/config",
@@ -117,7 +117,29 @@ func TestConfigPatchFindsARecipeNamedOn(t *testing.T) {
 		t.Fatalf("the Router refuses the written file: %v", err)
 	}
 	recipes := config.CanonicalConfigFromRouterConfig(written).Recipes
-	if len(recipes) != 1 || recipes[0].Name != "on" || recipes[0].Description != "new" {
-		t.Errorf("recipes are %+v, want one updated recipe on", recipes)
+	if len(recipes) != 1 || recipes[0].Name != "true" || recipes[0].Description != "new" {
+		t.Errorf("recipes are %+v, want one updated recipe true", recipes)
+	}
+}
+
+// An entrypoint that references the recipe by the name the loader reads keeps
+// resolving after the recipe is patched.
+func TestConfigPatchKeepsAReferencedRecipeNamedOnReachable(t *testing.T) {
+	const document = "version: v0.5\n" +
+		"recipes:\n - name: on\n   description: old\n" +
+		"entrypoints:\n - model_names: [\"auto\"]\n   recipe: \"true\"\n   default: true\n"
+	_, path := callConfigAPI(t, document, http.MethodPatch, "/api/v1/config",
+		map[string]any{"yaml": "recipes: [{name: on, description: new}]"})
+	written, err := config.Parse(path)
+	if err != nil {
+		t.Fatalf("the Router refuses the written file: %v", err)
+	}
+	canonical := config.CanonicalConfigFromRouterConfig(written)
+	if len(canonical.Recipes) != 1 || canonical.Recipes[0].Name != "true" ||
+		canonical.Recipes[0].Description != "new" {
+		t.Errorf("recipes are %+v, want one updated recipe true", canonical.Recipes)
+	}
+	if len(canonical.Entrypoints) != 1 || canonical.Entrypoints[0].Recipe != "true" {
+		t.Errorf("entrypoints are %+v, want one on recipe true", canonical.Entrypoints)
 	}
 }

@@ -542,8 +542,14 @@ func mergeRecipes(base any, patch []any) []any {
 
 func recipeNameOf(recipe any) string {
 	mapping, _ := recipe.(map[string]any)
-	name, _ := mapping["name"].(string)
-	return name
+	switch name := mapping["name"].(type) {
+	case string:
+		return name
+	case bool:
+		// A plain YAML 1.1 boolean word is the loader's name true or false.
+		return fmt.Sprint(name)
+	}
+	return ""
 }
 
 func mergeYAMLValue(base any, patch any) any {
