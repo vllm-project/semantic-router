@@ -428,6 +428,12 @@ entrypoints:
     recipe: privacy-first
     # Clients of this entrypoint keep the reasoning effort they set.
     reasoning_effort_policy: when_client_unset
+  - model_names: ["vllm-sr/exhaustive-canary"]
+    targets:
+      - recipe: default
+        weight: 90
+      - recipe: privacy-first
+        weight: 10
   - api: systemone
     model_names: ["vllm-sr/auto"]
     recipe: native-handwritten
@@ -710,7 +716,12 @@ recipes:
             history: true
             tool_results: false
           deployment: primary
-          timeout_ms: 300
+          # How long the rule waits for its call. A rule sharing the call that
+          # waits longer, such as a question rule without a timeout, extends
+          # it. On the CPU reference host one short prompt takes p99 482 ms
+          # (vela3-jailbreak-8061); longer prompts and concurrent requests can
+          # still run out of time, which on_unknown decides.
+          timeout_ms: 600
           # A long input is read in windows. When the time runs out before
           # every window is read, best_effort (the default) decides on the
           # windows read; match matches the request (strict), and unknown
@@ -799,6 +810,29 @@ recipes:
             type: count
             source:
               type: tool_definition
+          predicate:
+            gte: 1
+        - name: last_turn_read_only
+          description: The latest assistant turn called a read-only tool.
+          feature:
+            type: count
+            source:
+              type: last_tool_call
+              tools: [Read, Grep, Glob]
+          predicate:
+            gte: 1
+        - name: last_turn_changed_something
+          description: The latest assistant turn made a call that is not a read, judged by tool name and, for shell tools, by the command.
+          feature:
+            type: count
+            source:
+              type: last_tool_call
+              calls:
+                - tools: [Read, Grep, Glob]
+                - tools: [Bash]
+                  argument: command
+                  pattern: '^[ \t]*(ls|cat|head|tail|wc|file|stat|rg|grep|tree|pwd|git (status|log|show))([ \t][^;&|<>\n`$]*)?$'
+              match: no_match
           predicate:
             gte: 1
         - name: requires_tool_execution
@@ -2453,6 +2487,11 @@ recipes:
     # binding for the same signal type.
     model_bindings:
       pii: primary
+    # A turn is refused once the prompt and completion tokens of its session
+    # would pass the limit. A recipe without this block sets no limit.
+    session_token_budget:
+      limit: 5000000
+      on_exhausted: refuse
     # Overrides global.plugins for this recipe, field by field: its requests
     # keep the shared capture defaults but leave request and response bodies out.
     plugins:
@@ -3424,6 +3463,7 @@ global:
         dtype: auto
         enable_shared_context: true
         max_model_len: 4096
+        batch_invariant: false
       # An attached model runtime: endpoint connects to a runtime started
       # elsewhere (`vllm-srun serve <hf-model>`) instead of starting one, and
       # model selects its served model. An attached runtime takes the

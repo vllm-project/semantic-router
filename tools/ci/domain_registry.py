@@ -97,11 +97,15 @@ def any_matches(paths: Iterable[str], patterns: Iterable[str]) -> bool:
 def matching_domains(
     paths: Iterable[str], registry: dict[str, Any] | None = None
 ) -> tuple[str, ...]:
+    """The domains whose ``paths`` the change touches, and for one with ``alongside``, those paths as well."""
     path_list = tuple(paths)
     return tuple(
         name
         for name, data in domain_records(registry).items()
         if any_matches(path_list, data.get("paths", []))
+        and (
+            "alongside" not in data or any_matches(path_list, data.get("alongside", []))
+        )
     )
 
 
@@ -158,6 +162,7 @@ def registry_schema_errors(
             if field not in domain:
                 errors.append(f"domain {name!r} is missing {field!r}")
         _validate_string_list(domain, "paths", f"domain {name!r}", errors)
+        _validate_string_list(domain, "alongside", f"domain {name!r}", errors)
         _validate_string_list(domain, "checks", f"domain {name!r}", errors)
         _validate_string_list(domain, "verify", f"domain {name!r}", errors)
         if domain.get("e2e_scope", "p0") != "p0":

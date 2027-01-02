@@ -84,3 +84,59 @@ func TestChatAndSystemOneEntrypointsMayShareAnAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestWeightedEntrypointRouteCompilesAllProgramRefsAndTargetsHash(t *testing.T) {
+	weightedDoc := `
+version: v0.5
+providers:
+  models:
+    - name: model-a
+      backend_refs: [{provider: vllm, endpoint: "127.0.0.1:8000"}]
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    default: true
+    targets:
+      - recipe: default
+        weight: 85
+      - recipe: canary
+        weight: 15
+recipes:
+  - name: default
+  - name: canary
+`
+	resources := compileTest(t, parseTestConfig(t, weightedDoc))
+	route := mustGet(t, resources, KindRoute, "chat/vllm-sr/auto")
+	spec := route.Spec.(RouteSpec)
+	if spec.Program != "default" {
+		t.Fatalf("RouteSpec.Program = %q, want primary recipe default", spec.Program)
+	}
+	wantRefs := []string{"program/default", "program/canary"}
+	if got := refNames(route.Refs); !reflect.DeepEqual(got, wantRefs) {
+		t.Fatalf("route.Refs = %v, want %v", got, wantRefs)
+	}
+
+	// Changing target weights changes route.Hash.
+	shiftedDoc := `
+version: v0.5
+providers:
+  models:
+    - name: model-a
+      backend_refs: [{provider: vllm, endpoint: "127.0.0.1:8000"}]
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    default: true
+    targets:
+      - recipe: default
+        weight: 70
+      - recipe: canary
+        weight: 30
+recipes:
+  - name: default
+  - name: canary
+`
+	shifted := compileTest(t, parseTestConfig(t, shiftedDoc))
+	shiftedRoute := mustGet(t, shifted, KindRoute, "chat/vllm-sr/auto")
+	if route.Hash == shiftedRoute.Hash {
+		t.Fatalf("expected changing target weights to change route.Hash, stayed %q", route.Hash)
+	}
+}
