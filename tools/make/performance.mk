@@ -33,7 +33,7 @@ perf-lint: ## Run golangci-lint for the perf Go module
 	@$(LOG_TARGET)
 	@echo "Running golangci-lint for perf..."
 	@cd perf && \
-		export GOROOT=$$(dirname $$(dirname $$(readlink -f $$(which go)))) && \
+		export GOROOT=$$(go env GOROOT) && \
 		export GOPATH=$$(go env GOPATH 2>/dev/null || echo "$$HOME/go") && \
 		export PATH="$$GOPATH/bin:$$PATH" && \
 		golangci-lint run ./... --config $(GOLANGCI_LINT_CONFIG)

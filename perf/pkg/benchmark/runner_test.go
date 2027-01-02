@@ -2,6 +2,7 @@ package benchmark
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,8 +40,8 @@ func TestRunnerRunBenchmarksProfilesAndHonorsCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runner.RunBenchmarks(ctx, []string{"suite-b"}); err == nil {
-		t.Fatal("expected error for canceled context")
+	if _, err := runner.RunBenchmarks(ctx, []string{"suite-b"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled for canceled context, got %v", err)
 	}
 
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
