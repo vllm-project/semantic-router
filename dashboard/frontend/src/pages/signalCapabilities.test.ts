@@ -142,7 +142,11 @@ describe('signal capability admission', () => {
     expect(check(names[2], { image: true }).supported).toBe(false)
     expect(check(names[2], {}).supported).toBe(true)
     expect(check('external').supported).toBe(true)
-    expect(check('external', { audio: true }).reason).toContain('audio')
+    expect(check('external', { audio: true }).reason).toContain('Turn off audio')
+    const external = data.deployments.find((item) => item.deployment === 'external')!
+    external.schema_excludes_video = true
+    expect(check('external').reason).toContain('video')
+    expect(check('external', { image: true }).supported).toBe(true)
     expect(
       signalAvailability(data, { recipe: 'default', defaultDeployment: names[2] }, 'systemone', {
         ...fields,

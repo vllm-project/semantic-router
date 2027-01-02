@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/systemonecodec"
 )
 
 type TaskCatalogDefinition struct {
@@ -22,16 +23,33 @@ type TaskCatalogModel struct {
 
 type TaskCatalogDeployment struct {
 	TaskCatalogModel
-	Deployment              string                          `json:"deployment"`
-	Ready                   bool                            `json:"ready"`
-	Modalities              []string                        `json:"modalities"`
-	TaskCapabilitiesUnknown bool                            `json:"task_capabilities_unknown,omitempty"`
-	FallbackModalities      []TaskCatalogFallbackModalities `json:"fallback_modalities,omitempty"`
+	TaskCatalogAnswerer
+	Ready                   bool                  `json:"ready"`
+	TaskCapabilitiesUnknown bool                  `json:"task_capabilities_unknown,omitempty"`
+	FallbackModalities      []TaskCatalogAnswerer `json:"fallback_modalities,omitempty"`
 }
 
-type TaskCatalogFallbackModalities struct {
-	Deployment string   `json:"deployment"`
-	Modalities []string `json:"modalities"`
+type TaskCatalogAnswerer struct {
+	Deployment          string   `json:"deployment"`
+	Modalities          []string `json:"modalities"`
+	SchemaExcludesVideo bool     `json:"schema_excludes_video,omitempty"`
+}
+
+func taskCatalogAnswerer(cfg *config.RouterConfig, name string, status DeploymentStatus) TaskCatalogAnswerer {
+	answerer := TaskCatalogAnswerer{Deployment: name}
+	if cfg == nil {
+		return answerer
+	}
+	answerer.Modalities = cfg.DeploymentModalities(name)
+	resource := cfg.ModelDeployments[name]
+	if resource.IsSystemOne() {
+		// A schema can rule out video even when the model declares no modalities.
+		capabilities, known := resource.SchemaCapabilities()
+		answerer.SchemaExcludesVideo = known && !capabilities.Has(systemonecodec.CapabilityVideos)
+	} else if answerer.Modalities == nil && resource.IsModelRuntime() && status.Ready && status.Card != nil && status.Card.Serves("decisions") {
+		answerer.Modalities = status.Card.ReadModalities()
+	}
+	return answerer
 }
 
 type TaskCatalogBinding struct {
@@ -92,7 +110,7 @@ func ProjectTaskCatalog(cfg *config.RouterConfig, statuses []DeploymentStatus) T
 			artifact = cfg.ModelDeployments[status.Name].Artifact
 		}
 		model.Model = taskCatalogModelName(status, artifact)
-		response.Deployments = append(response.Deployments, TaskCatalogDeployment{TaskCatalogModel: model, Deployment: status.Name, Ready: status.Ready})
+		response.Deployments = append(response.Deployments, TaskCatalogDeployment{TaskCatalogModel: model, TaskCatalogAnswerer: taskCatalogAnswerer(cfg, status.Name, status), Ready: status.Ready})
 	}
 	if cfg == nil {
 		sort.Slice(response.Deployments, func(i, j int) bool { return response.Deployments[i].Deployment < response.Deployments[j].Deployment })
@@ -117,13 +135,12 @@ func ProjectTaskCatalog(cfg *config.RouterConfig, statuses []DeploymentStatus) T
 		if !known {
 			card.ID = resource.Artifact
 		}
-		response.Deployments = append(response.Deployments, TaskCatalogDeployment{TaskCatalogModel: projectTaskModel(card, definitions), Deployment: name, Ready: false})
+		response.Deployments = append(response.Deployments, TaskCatalogDeployment{TaskCatalogModel: projectTaskModel(card, definitions), TaskCatalogAnswerer: taskCatalogAnswerer(cfg, name, observed[name])})
 	}
 	for index := range response.Deployments {
 		deployment := &response.Deployments[index]
-		deployment.Modalities = cfg.DeploymentModalities(deployment.Deployment)
 		for _, name := range cfg.DecisionDeploymentChain(deployment.Deployment)[1:] {
-			deployment.FallbackModalities = append(deployment.FallbackModalities, TaskCatalogFallbackModalities{Deployment: name, Modalities: cfg.DeploymentModalities(name)})
+			deployment.FallbackModalities = append(deployment.FallbackModalities, taskCatalogAnswerer(cfg, name, observed[name]))
 		}
 		if cfg.ModelDeployments[deployment.Deployment].IsSystemOne() {
 			status := observed[deployment.Deployment]

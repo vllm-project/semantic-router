@@ -1,6 +1,7 @@
 package modelservice
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -10,21 +11,28 @@ import (
 func TestTaskCatalogProjectsDeploymentModalities(t *testing.T) {
 	cfg := config.DefaultGlobalConfig()
 	cfg.ModelDeployments["video"] = config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/mobius-1-flash", Fallbacks: []string{"vision"}}
-	cfg.ModelDeployments["vision"] = config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast-vision", Fallbacks: []string{"primary"}}
+	cfg.ModelDeployments["vision"] = config.ModelDeployment{Provider: config.ModelRuntimeProvider, Artifact: "vllm-sr/vela3-fast-vision", Fallbacks: []string{"attached", "unknown"}}
 	cfg.ModelDeployments["external"] = config.ModelDeployment{Provider: config.SystemOneProvider, Capabilities: &config.DeploymentCapabilities{Modalities: []string{"text", "image"}}}
 	cfg.ModelDeployments["unknown"] = config.ModelDeployment{Provider: config.SystemOneProvider}
-	response := ProjectTaskCatalog(&cfg, []DeploymentStatus{{Name: "external"}})
+	cfg.ModelDeployments["attached"] = config.ModelDeployment{Provider: config.ModelRuntimeProvider, Endpoint: "http://localhost:8100"}
+	card := ModelCard{Surfaces: []string{"decisions"}, Modalities: []string{"text", "image"}}
+	response := ProjectTaskCatalog(&cfg, []DeploymentStatus{{Name: "external"}, {Name: "attached", Ready: true, Card: &card}})
+	wantFallbacks := []TaskCatalogAnswerer{
+		{Deployment: "vision", Modalities: []string{"text", "image"}},
+		{Deployment: "attached", Modalities: []string{"text", "image"}},
+		{Deployment: "unknown", SchemaExcludesVideo: true},
+	}
 	got := map[string][]string{}
 	for _, deployment := range response.Deployments {
 		got[deployment.Deployment] = deployment.Modalities
 		if (deployment.Deployment == "external" || deployment.Deployment == "unknown") && !deployment.TaskCapabilitiesUnknown {
 			t.Errorf("%s should have unknown task capabilities", deployment.Deployment)
 		}
-		if deployment.Deployment == "video" && (len(deployment.FallbackModalities) != 2 || deployment.FallbackModalities[0].Deployment != "vision" || !slices.Equal(deployment.FallbackModalities[0].Modalities, []string{"text", "image"}) || deployment.FallbackModalities[1].Deployment != "primary") {
-			t.Fatalf("fallback capabilities: %+v", deployment.FallbackModalities)
+		if deployment.Deployment == "video" && !reflect.DeepEqual(deployment.FallbackModalities, wantFallbacks) {
+			t.Errorf("fallback capabilities: got %+v, want %+v", deployment.FallbackModalities, wantFallbacks)
 		}
 	}
-	for name, want := range map[string][]string{"primary": {"text"}, "video": {"text", "image", "video"}, "vision": {"text", "image"}, "external": {"text", "image"}, "unknown": nil} {
+	for name, want := range map[string][]string{"primary": {"text"}, "video": {"text", "image", "video"}, "vision": {"text", "image"}, "external": {"text", "image"}, "unknown": nil, "attached": {"text", "image"}} {
 		value, ok := got[name]
 		if !ok || !slices.Equal(value, want) {
 			t.Errorf("%s modalities = %v (present %v), want %v", name, value, ok, want)
