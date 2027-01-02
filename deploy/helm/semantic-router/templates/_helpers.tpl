@@ -208,6 +208,39 @@ Get the PVC name
 {{- end }}
 
 {{/*
+On create, Kubernetes records Helm's submitted fields before admitting the
+default StorageClass. A later revision can explicitly render that same class
+without sending a patch, so field ownership alone cannot identify its manifest.
+*/}}
+{{- define "semantic-router.legacyModelClassSource" -}}
+{{- $claim := .claim -}}
+{{- $owner := $claim.metadata.annotations | default (dict) -}}
+{{- $ours := and (eq (get $owner "meta.helm.sh/release-name") .release.Name) (eq (get $owner "meta.helm.sh/release-namespace") .release.Namespace) -}}
+{{- if not (hasKey $claim.spec "storageClassName") -}}
+{{- ternary "cluster-default" "unspecified" $ours -}}
+{{- else if eq $claim.spec.storageClassName "" -}}
+explicit
+{{- else -}}
+{{- $ownsSpec := false -}}
+{{- $ownsClass := false -}}
+{{- range $claim.metadata.managedFields -}}
+{{- if and (eq .manager "helm") (eq .fieldsType "FieldsV1") (not .subresource) -}}
+{{- $spec := get (.fieldsV1 | default (dict)) "f:spec" | default (dict) -}}
+{{- $ownsSpec = or $ownsSpec (hasKey $spec "f:accessModes") -}}
+{{- $ownsClass = or $ownsClass (hasKey $spec "f:storageClassName") -}}
+{{- end -}}
+{{- end -}}
+{{- if and $ours $ownsClass -}}
+explicit
+{{- else if and $ours $ownsSpec (eq (int .release.Revision) 2) -}}
+cluster-default
+{{- else -}}
+{{- fail (printf "Cannot determine the previous storageClassName for model PVC %s/%s. Check its spec in 'helm get manifest %s -n %s'. If omitted, set semantic-router.vllm.ai/storage-class-source: cluster-default in persistence.annotations; otherwise set persistence.storageClassName to the recorded class ('-' for an empty class)." $claim.metadata.namespace $claim.metadata.name .release.Name .release.Namespace) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Get the Router data directory PVC name
 */}}
 {{- define "semantic-router.dataPvcName" -}}
