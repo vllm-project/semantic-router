@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import torch
 
     from ..plugins.base import EngineModel
+    from .planned import LocalSteps
 
 
 T = TypeVar("T")
@@ -30,8 +31,15 @@ class LocalExecutor(Generic[ItemT, ResultT]):
         self,
         model: LoadedModel[ItemT, ResultT],
         execute: _DeviceExecute,
+        *,
+        steps: LocalSteps[ItemT, ResultT, Any, Any] | None = None,
     ):
+        if steps is not None and steps.model is not model:
+            raise ValueError(
+                "Local steps and executor must use the same model instance"
+            )
         self._model = model
+        self._steps = steps
         self.execute = execute
 
     @property
@@ -45,7 +53,9 @@ class LocalExecutor(Generic[ItemT, ResultT]):
         return engine.stop_points() if engine is not None else ()
 
     def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[ResultT]:
-        if batch.shared_prefix:
+        if self._steps is not None:
+            work = partial(self._steps.run, batch)
+        elif batch.shared_prefix:
             work = partial(self._model.run_shared, batch.items, batch.shared_prefix)
         elif not batch.exact:
             work = partial(self._model.run_approximate, batch.items)
@@ -77,8 +87,9 @@ class ManagedLocalExecutor(LocalExecutor[ItemT, ResultT]):
             ],
             bool,
         ],
+        steps: LocalSteps[ItemT, ResultT, Any, Any] | None = None,
     ):
-        super().__init__(model, batch_dispatch or _inline)
+        super().__init__(model, batch_dispatch or _inline, steps=steps)
         self._dispatch = dispatch
         self._compare = compare
         self._closed = False
@@ -101,11 +112,33 @@ class ManagedLocalExecutor(LocalExecutor[ItemT, ResultT]):
             supports_shared_context=self.model.engine_model.supports_shared_context,
         )
 
+    def _startup_forward(
+        self, *, exact: bool
+    ) -> Callable[[list[ItemT]], list[ResultT]]:
+        """Probes and calibration run inside _dispatch, outside the scheduler."""
+        steps = self._steps
+        if steps is None:
+            return self.model.run if exact else self.model.run_approximate
+
+        def forward(items: list[ItemT]) -> list[ResultT]:
+            return steps.run(
+                BatchInput(
+                    items, exact=exact, shared_prefix=0, lane="text", reference=False
+                )
+            )
+
+        return forward
+
     def probe_invariance(self, items: list[ItemT]) -> bool:
         model = self.model
         model.batch_invariant = bool(items) and bool(
             self._dispatch(
-                partial(self._compare, items, model.run, model.run_approximate)
+                partial(
+                    self._compare,
+                    items,
+                    self._startup_forward(exact=True),
+                    self._startup_forward(exact=False),
+                )
             )
         )
         return model.batch_invariant
@@ -122,7 +155,7 @@ class ManagedLocalExecutor(LocalExecutor[ItemT, ResultT]):
         return self.model.engine_model.approximate_kernels
 
     def run_calibration(self, items: list[ItemT]) -> None:
-        self._dispatch(partial(self.model.run_approximate, items))
+        self._dispatch(partial(self._startup_forward(exact=False), items))
 
     def begin_traffic(self) -> None:
         self.model.engine_model.begin_traffic()

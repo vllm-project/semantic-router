@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { configFile, decisionModelFor, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
+import { configFile, decisionModelFor, eligibleDecisionModels, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
 import { exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
-import { engineSelection, routerSelection } from "../../src/lib/selection.js";
+import { engineSelection, fitReplicas, routerSelection } from "../../src/lib/selection.js";
 import { contractOf, harnessOrder, supportOf, testPath } from "../../src/lib/support.js";
 import { byBrand, hardwareOption, hardwareState, runsOn } from "../../src/lib/hardware.js";
 import { groupOf, ruleText } from "../../src/lib/rules.js";
@@ -105,6 +105,46 @@ test("new hardware moves the selection to a decision model that fits it", () => 
   const withDefaults = { ...sized, recipe: { ...sized.recipe, decisionModelDefaults: { cpu: "vllm-sr/vela3-fast", gpu: "vllm-sr/d3-turbo" } } };
   assert.equal(decisionModelFor(withDefaults, "cpu"), "vllm-sr/vela3-fast");
   assert.equal(routerSelection(sized, { decision_model: "d3-turbo" }).hw, "mi300x");
+});
+
+test("links, hardware changes and commands use only models the picker offers", () => {
+  const amd = {
+    id: "test/amd", slug: "amd", title: "AMD only", memoryGib: 32, platforms: { amd: "verified" },
+    serving: { amd: { validatedOn: ["mi300x"] } }, testedOn: ["mi300x"],
+  };
+  const gpu = { id: "test/gpu", slug: "gpu", memoryGib: 16, serving: { nvidia: {}, amd: {} } };
+  const fixture = {
+    ...data,
+    recipe: { ...data.recipe, defaultDecisionModel: amd.id, decisionModelDefaults: { gpu: amd.id } },
+    hardware: {
+      ...data.hardware,
+      h100: { id: "h100", platform: "nvidia", perGpuGb: 80 },
+      mi350x: { id: "mi350x", platform: "amd", perGpuGb: 288 },
+    },
+    decisionModels: { [amd.id]: amd, [gpu.id]: gpu },
+  };
+  assert.equal(memoryFit(amd, fixture.hardware.h100).ok, true);
+  assert.deepEqual(eligibleDecisionModels(fixture, "h100"), [gpu]);
+  const opened = routerSelection(fixture, { decision_model: amd.slug, hardware: "h100" });
+  assert.equal(opened.switchedFrom, amd.id);
+  assert.equal(opened.dm, gpu.id);
+  assert.equal(decisionModelFor(fixture, "h100", amd.id), opened.dm);
+  const steps = routerSteps(fixture, opened);
+  for (const text of [steps.link, steps.docker.find((s) => s.id === "serve").code, steps.kubernetes.find((s) => s.id === "export").code]) {
+    assert.match(text, /decision_model=gpu&hardware=h100/);
+  }
+
+  // Preserve explicit choices on both verified and unverified hardware, even over a default.
+  assert.equal(hardwareState(amd, fixture.hardware.mi350x).state, "unverified");
+  for (const hardware of ["mi300x", "mi350x"]) {
+    assert.equal(routerSelection(fixture, { decision_model: amd.slug, hardware }).dm, amd.id);
+    assert.equal(decisionModelFor(fixture, hardware, gpu.id), gpu.id);
+  }
+
+  const empty = routerSelection(fixture, { decision_model: amd.slug, hardware: "cpu" });
+  assert.equal(empty.dm, null);
+  assert.equal(routerSteps(fixture, empty), null);
+  assert.equal(decisionModelFor(fixture, "mi300x", empty.dm), amd.id);
 });
 
 test("a page opens on the link's keys, else the recipe's defaults on verified hardware", () => {
@@ -299,6 +339,21 @@ test("an Engine link's hardware is kept only where the model runs", () => {
   const data = { dm: { ...flash, formats: [{ id: "bf16", modelId: "vllm-sr/d3-flash", ...flash }] }, hardware: HW };
   assert.equal(engineSelection(data, { hardware: "mi355x" }).hw, "mi355x");
   assert.equal(engineSelection(data, { hardware: "rtx_4090" }).hw, "cpu");
+});
+
+test("an Engine link and a hardware change never ask for more replicas than the node has GPUs", () => {
+  const hardware = { cpu: { id: "cpu", platform: "cpu" }, one: { id: "one", platform: "nvidia", gpuCount: 1, perGpuGb: 80 }, eight: { id: "eight", platform: "amd", gpuCount: 8, perGpuGb: 256 } };
+  const dm = { ...flash, formats: [{ id: "bf16", modelId: "vllm-sr/d3-flash", ...flash }] };
+  const open = (hw) => engineSelection({ dm, hardware }, { hardware: hw, replicas: "8" });
+  assert.equal(open("one").hw, "one");
+  assert.equal(open("one").replicas, 1);
+  assert.equal(open("one").loweredFrom, 8);
+  assert.match(serveCommand(dm, "nvidia", { replicas: open("one").replicas }), /--device-ids 0$/);
+  assert.equal(open("eight").replicas, 8);
+  assert.equal(open("cpu").replicas, 8);
+  assert.equal(open("eight").loweredFrom, undefined);
+  assert.deepEqual(fitReplicas(8, hardware.one), { replicas: 1, loweredFrom: 8 });
+  assert.deepEqual(fitReplicas(1, hardware.one), { replicas: 1 });
 });
 
 const signals = {

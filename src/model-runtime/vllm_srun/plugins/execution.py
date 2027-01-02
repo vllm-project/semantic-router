@@ -11,6 +11,14 @@ from .base import ItemT, ResultT
 T = TypeVar("T")
 
 
+class BatchRejectedError(RuntimeError):
+    """Execution declined cleanly. Only a hard limit can rule out a job alone."""
+
+    def __init__(self, message: str, *, exceeds_limit: bool = False):
+        super().__init__(message)
+        self.exceeds_limit = exceeds_limit
+
+
 class BatchPolicy(Protocol[ItemT]):
     """Live planning decisions borrowed from the family.
 

@@ -167,6 +167,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 		r.updateResponseCache(ctx, delivered)
 	}
 	r.finishNativeFallbackResponse(ctx, "")
+	// The refusal of a fallback candidate hands on the session the candidate
+	// has taken over by now, and Replay's last word on the answer names it.
+	r.noteStreamedRefusal(ctx)
 	plan.commit()
 	response := heldStreamPart(frames)
 	if options := plan.headerOptions(); len(options) > 0 {
@@ -174,6 +177,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	}
 	if warnings, ok := bufferedWarnings(ctx); ok {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
+	}
+	if reason := refusalFinishReason(ctx); reason != "" {
+		setResponseBodyHeaderOverwrite(response, headers.VSRFinishReason, reason)
 	}
 	return response
 }

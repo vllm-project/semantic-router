@@ -58,6 +58,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
 - AMD GPU (ROCm) (`rocm`)
 
 Served with `--dtype bfloat16`, it compares them with the BF16
@@ -73,9 +74,6 @@ in BF16 and compares them with its own BF16 reference.
 
 Where a hardware reference and its device class's are both recorded, the
 hardware one is checked.
-
-On an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.

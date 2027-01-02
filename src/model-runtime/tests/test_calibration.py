@@ -116,6 +116,19 @@ def test_a_cost_per_token_that_rises_stops_at_the_knee():
     assert chosen.max_num_batched_tokens == chosen.knee == 8192
 
 
+@pytest.mark.parametrize("integrated, smallest", [(True, 1024), (False, 2048)])
+def test_an_integrated_gpu_is_timed_from_the_smallest_budget(integrated, smallest):
+    clock = Clock()
+    # Each doubling costs more per token (2,048 tokens 7 % more than 1,024), and an eighth of
+    # the class's budget is 2,048 tokens.
+    model = TimedModel(clock, overhead=0.0, per_token=3.4e-5, growth=2.5e-9)
+    chosen = calibration.calibrate(
+        model, lambda work: work(), 16_384, None, clock, integrated
+    )
+    assert chosen.forwards[0].tokens == smallest
+    assert chosen.max_num_batched_tokens == chosen.knee == smallest
+
+
 def test_a_slow_model_caps_one_forward_at_the_latency_target():
     clock = Clock()
     model = TimedModel(clock, overhead=0.0, per_token=4e-5)
