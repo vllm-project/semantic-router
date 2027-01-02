@@ -155,8 +155,14 @@ func DeploymentsInUse(cfg *RouterConfig) map[string]ModelDeployment {
 	}
 	for _, scoped := range cfg.consumerScopes() {
 		for _, rule := range scoped.ApplicationRules() {
-			if scoped.AsksApplicationRule(rule) {
-				mark(rule.Rule.Deployment)
+			if !scoped.AsksApplicationRule(rule) {
+				continue
+			}
+			mark(rule.Rule.Deployment)
+			if rule.FailsOver {
+				for _, deployment := range scoped.DecisionDeploymentChain(scoped.SystemOneRuleDeployment(rule.Rule)) {
+					mark(deployment)
+				}
 			}
 		}
 		if _, grounds := scoped.GroundingFusionDecision(); grounds {
@@ -294,7 +300,7 @@ func validateModelRuntimeEndpoint(endpoint string) error {
 
 // HasEngineArgs reports whether the deployment sets any engine argument.
 func (d ModelDeployment) HasEngineArgs() bool {
-	return d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil
+	return d.MaxNumSeqs != nil || d.MaxNumBatchedTokens != nil || d.BatchWindowMS != nil || d.Dtype != "" || d.EnableSharedContext != nil || d.MaxModelLen != nil || d.BatchInvariant != nil
 }
 
 func (d ModelDeployment) validateEngineArgs() error {
@@ -315,6 +321,14 @@ func (d ModelDeployment) validateEngineArgs() error {
 	}
 	if d.MaxModelLen != nil && (d.Endpoint != "" || len(d.Replicas) > 0) {
 		return fmt.Errorf("max_model_len applies only to a managed worker, not to an attached endpoint or replicas")
+	}
+	if d.BatchInvariant != nil && *d.BatchInvariant {
+		if d.EnableSharedContext != nil && *d.EnableSharedContext {
+			return fmt.Errorf("batch_invariant runs without enable_shared_context")
+		}
+		if d.Dtype != "" && d.Dtype != "auto" {
+			return fmt.Errorf("batch_invariant runs at dtype auto only")
+		}
 	}
 	return nil
 }

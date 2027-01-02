@@ -150,6 +150,7 @@ func TestCodexsOwnUserMessagesReadAsTheHarnessWroteThem(t *testing.T) {
 		{"a shell command the user ran", []map[string]any{codexMessage("user", codexUserShellCommand)}, headers.TurnKindCommand},
 		{"an aborted turn", []map[string]any{codexMessage("user", codexTurnAborted)}, headers.TurnKindInterrupt},
 		{"a subagent's notification", []map[string]any{codexMessage("user", codexSubagentNotification)}, headers.TurnKindAgentMessage},
+		{"the summary of a compaction", []map[string]any{codexMessage("user", codexSummary)}, headers.TurnKindContext},
 		{"the instruction after them", []map[string]any{
 			codexMessage("user", codexAgentsInstructions), codexMessage("user", codexEnvironmentContext), codexMessage("user", "Plan the cache migration."),
 		}, headers.TurnKindInstruction},
@@ -337,8 +338,7 @@ func TestToolTurnGuardReadsATurnTheHarnessWrote(t *testing.T) {
 }
 
 // withConversationHold protects under scope conversation and holds the
-// decision of a conversation's instruction on its tool turns, as AutoMix runs
-// protection.
+// decision of a conversation's instruction on its tool turns.
 func withConversationHold(cfg string) string {
 	return strings.Replace(cfg, "protection: {enabled: true, scope: session}", "protection: "+conversationHold, 1)
 }

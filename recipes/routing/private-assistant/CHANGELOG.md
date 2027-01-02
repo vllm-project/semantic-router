@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 - 2026-12-28
+
+- The example prompts are the recipe's own, a household's and an assistant's: photos to back up, a move abroad, a home's
+  energy. They were Software Engineering's. Routing is unchanged.
+
 ## 1.0.0 - 2026-12-21
 
 - First release of the Private Assistant routing recipe: everyday and private work on the free, fast and general

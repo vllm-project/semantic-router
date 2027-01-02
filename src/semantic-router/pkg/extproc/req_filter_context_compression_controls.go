@@ -29,6 +29,24 @@ func applyContextCompressionRequestControls(
 	}
 }
 
+// decisionCompressesRequest reports that decision's context compression runs on
+// the request: the plugin compresses, and the request does not bypass it with
+// the controls the plugin allows. They are applied to a context of their own,
+// since the request may still be dispatched by another decision, which need not
+// allow them.
+func decisionCompressesRequest(ctx *RequestContext, decision *config.Decision) bool {
+	if ctx == nil || decision == nil {
+		return false
+	}
+	plugin := contextCompression(decision.Plugins)
+	if plugin == nil {
+		return false
+	}
+	controlled := &RequestContext{Headers: ctx.Headers}
+	applyContextCompressionRequestControls(controlled, plugin.Compress)
+	return controlled.ContextCompressionSkipReason != "request_bypass"
+}
+
 func contextCompressionControlHeader(
 	controls *config.ContextCompressionRequestControlsConfig,
 ) string {

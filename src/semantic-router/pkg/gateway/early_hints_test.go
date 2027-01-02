@@ -67,3 +67,39 @@ func TestEarlyHintsGoOutBeforeTheResponse(t *testing.T) {
 		t.Fatalf("a plan without hints sent %d early hints", len(hints))
 	}
 }
+
+// The access log records the response's status, not the 103 that carries the
+// plan's hints.
+func TestEarlyHintsDoNotBecomeTheAccessLogStatus(t *testing.T) {
+	p := &fakeProcessor{effects: map[routing.Phase][]*routing.Effect{}, hints: routing.Header{{Name: "x-vsr-selected-model", Value: "planned-model"}}}
+	u := &fakeUpstream{resp: okUpstream(`{"ok":true}`, http.Header{"Content-Type": {"application/json"}})}
+	var records []AccessRecord
+	h, err := NewHandler(Options{
+		Serving:   Static(Serving{Engine: routing.NewEngine(p, routing.DefaultOptions), Upstream: u}),
+		Listener:  "http-8899",
+		AccessLog: func(record AccessRecord) { records = append(records, record) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if len(records) != 1 {
+		t.Fatalf("access records = %d, want 1", len(records))
+	}
+	if records[0].Status != http.StatusOK {
+		t.Fatalf("access log recorded status %d for the %d response", records[0].Status, response.StatusCode)
+	}
+}

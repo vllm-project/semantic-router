@@ -71,6 +71,13 @@
       "also": "the same file the vLLM-SR agent-native routing film used (its SOURCES.json)",
       "sha256": "8cdc48e35113d2f76f602fc93977ce8b8eebe41bc66a65f532ed9c89f6a68e2d"
     },
+    "githubcopilot.svg": {
+      "name": "GitHub Copilot",
+      "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/githubcopilot.svg)",
+      "license": "MIT (lobehub/lobe-icons); the mark is its owner's trademark",
+      "homepage": "https://github.com/lobehub/lobe-icons",
+      "sha256": "bbc7fddc13448236e5edea8c399d2072dc40aa5da5bca07f7a2f412405c500a3"
+    },
     "google-color.svg": {
       "name": "Google",
       "source": "@lobehub/icons-static-svg@1.107.0 (npm tarball, icons/google-color.svg)",

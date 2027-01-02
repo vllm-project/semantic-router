@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import binascii
 import ctypes
+import functools
 import io
 import json
 import math
@@ -328,12 +329,14 @@ def prepare(
     control_tokens: Iterable[str] = (),
     local: bool = False,
     max_image_pixels: int | None = None,
+    max_questions: int = MAX_QUESTIONS,
 ) -> Prepared:
     """Check a request and read its assets (the module docstring). ``control_tokens``: the
     model's control-token strings (its tokenizer's added tokens), refused in the caller's text.
     ``local``: also take Python assets (a list, paths, ``bytes``, PIL images), for the remote
     code only; a server leaves it off, so a request can never name a file on the server.
     ``max_image_pixels``: ``options.max_image_pixels``, a lower image cap (not measured).
+    ``max_questions``: the most questions this server reads in a request.
     """
     tokens = frozenset(control_tokens)
     pixels = _image_pixels(max_image_pixels)
@@ -341,11 +344,11 @@ def prepare(
         state, assets = _listed(state, assets)
     _check_state(state, tokens)
     known_roles = _check_roles(roles, state)
-    if not isinstance(questions, Mapping) or not 1 <= len(questions) <= MAX_QUESTIONS:
+    if not isinstance(questions, Mapping) or not 1 <= len(questions) <= max_questions:
         raise _invalid(
             "questions_invalid",
-            f"questions is an object of 1 to {MAX_QUESTIONS} named questions",
-            MAX_QUESTIONS,
+            f"questions is an object of 1 to {max_questions:,} named questions",
+            max_questions,
         )
     if not all(isinstance(name, str) and name.strip() for name in questions):
         raise _invalid("question_name", "question names are non-blank strings")
@@ -511,10 +514,13 @@ def _control_tokens(text: str, tokens: frozenset[str]) -> list[str]:
     if not tokens or not text:
         return []
     found = [m.group(0) for m in _CANDIDATE.finditer(text) if m.group(0) in tokens]
-    for token in tokens:
-        if not _CANDIDATE.fullmatch(token) and token in text:
-            found.append(token)
-    return found
+    return found + [token for token in _irregular(tokens) if token in text]
+
+
+@functools.lru_cache(maxsize=8)
+def _irregular(tokens: frozenset[str]) -> tuple[str, ...]:
+    """The control tokens ``_CANDIDATE`` does not find, looked for one by one."""
+    return tuple(token for token in tokens if not _CANDIDATE.fullmatch(token))
 
 
 # ------------------------------------------------------------------------------ questions

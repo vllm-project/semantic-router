@@ -34,12 +34,9 @@ type RequestFacts struct {
 	// request-envelope estimate used by the context signal. They account for
 	// prompt-bearing request components that are intentionally absent from the
 	// semantic signal text, such as prior user turns, tool schemas/results, and
-	// image reserves. ContextTextBytes remains separate so non-text equivalent
-	// bytes can never train the prose token calibrator.
+	// image reserves.
 	ContextTokenFloor      int
-	ContextTextBytes       int
 	ContextEquivalentBytes int
-	ContextHasNonText      bool
 	ContextReserveTokens   int
 
 	// InputModality carries structural input-modality presence counts for the

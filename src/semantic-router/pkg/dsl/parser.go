@@ -102,12 +102,22 @@ func Parse(input string) (*Program, []error) {
 	prog := &Program{}
 	var allErrors []error
 	parsedAny := false
+	// Each block is parsed on its own, so pad it with the blank lines that
+	// precede it: a position participle reports is then the file's line.
+	cursor := 0
 	for _, block := range blocks {
-		block = strings.TrimSpace(block)
-		if block == "" {
+		trimmed := strings.TrimSpace(block)
+		if trimmed == "" {
+			cursor += len(block)
 			continue
 		}
-		r, e := rawParser.ParseString("", block)
+		start := strings.Index(input[cursor:], trimmed)
+		if start < 0 {
+			start = 0
+		}
+		padding := strings.Count(input[:cursor+start], "\n")
+		cursor += start + len(trimmed)
+		r, e := rawParser.ParseString("", strings.Repeat("\n", padding)+trimmed)
 		if e != nil {
 			allErrors = append(allErrors, e)
 			continue
@@ -192,6 +202,89 @@ func splitTopLevelBlocks(input string) []string {
 
 // ---------- Raw → Resolved Conversion ----------
 
+// optionShape says whether a modifier's value has the shape its key is read
+// in: the compiler reads a model's reasoning as true/false, its text options
+// as quoted strings, and its numbers as numbers. A value of any other shape is
+// a typo, and silently dropping it would let Format delete it.
+func optionShape(v *Val, key string) bool {
+	if v == nil {
+		return false
+	}
+	switch key {
+	case "reasoning":
+		return v.Bool != nil
+	case "effort", "mode", "reasoning_description", "lora", "param_size":
+		return v.Str != nil
+	case "weight":
+		return v.Int != nil || v.Float != nil
+	case "rung":
+		return v.Int != nil
+	}
+	return false
+}
+
+var routeOptionKeys = map[string]bool{"description": true, "on_unknown": true}
+
+var modelOptionKeys = map[string]bool{
+	"reasoning": true, "effort": true, "mode": true, "reasoning_description": true,
+	"lora": true, "param_size": true, "weight": true, "rung": true,
+}
+
+// optionErrors reports a modifier whose key is not read or whose value cannot
+// be read, instead of letting rawToRoute and rawToModelRef drop it silently.
+func optionErrors(route *rawRouteDecl) []error {
+	var errs []error
+	for _, opt := range route.Opts {
+		switch {
+		case !routeOptionKeys[opt.Key]:
+			errs = append(errs, fmt.Errorf("%s: unknown route option %q", opt.Pos, opt.Key))
+		case opt.Value == nil || opt.Value.Str == nil:
+			errs = append(errs, fmt.Errorf("%s: route option %q expects a quoted string", opt.Pos, opt.Key))
+		}
+	}
+	for _, item := range route.Body {
+		errs = append(errs, modelOptionErrors(item.Model)...)
+		errs = append(errs, candidateIterationOptionErrors(item.CandidateFor)...)
+	}
+	return errs
+}
+
+// candidateIterationOptionErrors validates MODEL references before conversion,
+// both in the explicit source list and in the iteration's MODEL outputs.
+func candidateIterationOptionErrors(iter *rawCandidateForDecl) []error {
+	if iter == nil {
+		return nil
+	}
+	var errs []error
+	if iter.Source != nil {
+		errs = append(errs, modelOptionErrors(iter.Source.Models)...)
+	}
+	for _, item := range iter.Body {
+		errs = append(errs, modelOptionErrors(item.Model)...)
+	}
+	return errs
+}
+
+// modelOptionErrors applies the same MODEL option contract wherever references appear.
+func modelOptionErrors(models *rawModelList) []error {
+	if models == nil {
+		return nil
+	}
+	var errs []error
+	for _, ref := range models.Models {
+		name := unquote(ref.Model)
+		for _, opt := range ref.Options {
+			switch {
+			case !modelOptionKeys[opt.Key]:
+				errs = append(errs, fmt.Errorf("%s: unknown model option %q for %q", opt.Pos, opt.Key, name))
+			case !optionShape(opt.Value, opt.Key):
+				errs = append(errs, fmt.Errorf("%s: model option %q for %q cannot be read from this value", opt.Pos, opt.Key, name))
+			}
+		}
+	}
+	return errs
+}
+
 func rawToProgram(raw *rawProgram) (*Program, []error) {
 	prog := &Program{}
 	var errs []error
@@ -222,6 +315,7 @@ func rawToProgram(raw *rawProgram) (*Program, []error) {
 			}
 		case entry.Route != nil:
 			hasDirectRoutes = true
+			errs = append(errs, optionErrors(entry.Route)...)
 			prog.Routes = append(prog.Routes, rawToRoute(entry.Route))
 		case entry.DecisionTree != nil:
 			treeCount++
@@ -254,6 +348,9 @@ func mergeProgram(dst, src *Program) {
 	}
 	if src.CandidateRequirements != nil {
 		dst.CandidateRequirements = src.CandidateRequirements.Clone()
+	}
+	if src.SessionNamespace != "" {
+		dst.SessionNamespace = src.SessionNamespace
 	}
 	if src.Strategy != "" {
 		dst.Strategy = src.Strategy
@@ -639,6 +736,16 @@ func entriesToMap(entries []*FieldEntry) map[string]Value {
 	return result
 }
 
+func objectEntriesToMap(entries []*ObjectEntry) map[string]Value {
+	result := make(map[string]Value, len(entries))
+	for _, e := range entries {
+		if e != nil && e.Value != nil {
+			result[unquoteIdent(e.Key)] = valToValue(e.Value)
+		}
+	}
+	return result
+}
+
 func valToValue(v *Val) Value {
 	if v == nil {
 		return nil
@@ -659,7 +766,7 @@ func valToValue(v *Val) Value {
 		}
 		return ArrayValue{Items: items}
 	case v.Object != nil:
-		return ObjectValue{Fields: entriesToMap(v.Object.Fields)}
+		return ObjectValue{Fields: objectEntriesToMap(v.Object.Fields)}
 	case v.BareStr != nil:
 		return StringValue{V: *v.BareStr}
 	}

@@ -3,6 +3,7 @@ import type * as Preset from '@docusaurus/preset-classic'
 import type { PrismTheme } from 'prism-react-renderer'
 import { SITE_SOCIAL_PREVIEW_IMAGE } from './src/data/socialPreview'
 import blogSearchIndexPlugin from './src/plugins/blogSearchIndex'
+import configSchemaPlugin from './src/plugins/configSchema'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 
@@ -495,6 +496,8 @@ const config: Config = {
     // Publishes every published blog post as global data so the blog list page can
     // search the whole archive instead of just the posts on the current page.
     blogSearchIndexPlugin,
+    // Serves the router configuration schema at the address its `$id` names.
+    configSchemaPlugin,
     [
       '@docusaurus/plugin-client-redirects',
       {
@@ -625,24 +628,12 @@ const config: Config = {
               href: 'https://recipes.vllm-sr.ai',
             },
             {
-              label: 'Model Hub',
-              to: '/models',
-            },
-            {
-              label: 'Leaderboard',
-              to: '/community/contributors',
-            },
-            {
               label: 'GitHub',
               href: 'https://github.com/vllm-project/semantic-router',
             },
             {
               label: 'Hugging Face',
               href: 'https://huggingface.co/vllm-sr',
-            },
-            {
-              label: 'Discussions',
-              href: 'https://github.com/vllm-project/semantic-router/discussions',
             },
             // The locale dropdown above gives up its place from 997px to
             // 1339px; shell.css shows these links only in that range.
@@ -651,12 +642,6 @@ const config: Config = {
               className: 'nav-locale-more',
             },
           ],
-        },
-        {
-          label: 'System Duo',
-          href: 'https://app.vllm-sr.ai/',
-          className: 'nav-dashboard-cta',
-          position: 'right',
         },
       ],
     },

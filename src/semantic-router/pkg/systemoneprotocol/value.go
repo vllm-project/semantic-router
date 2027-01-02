@@ -188,6 +188,28 @@ func (v Value) Without(keys ...string) Value {
 	return Value{kind: KindObject, members: members}
 }
 
+// MapStrings is the value with each string in it as write returns it. The keys
+// of its objects stay.
+func (v Value) MapStrings(write func(string) string) Value {
+	switch v.kind {
+	case KindString:
+		return String(write(v.text))
+	case KindArray:
+		items := make([]Value, len(v.items))
+		for index, item := range v.items {
+			items[index] = item.MapStrings(write)
+		}
+		v.items = items
+	case KindObject:
+		members := make([]Member, len(v.members))
+		for index, member := range v.members {
+			members[index] = Member{Key: member.Key, Value: member.Value.MapStrings(write)}
+		}
+		v.members = members
+	}
+	return v
+}
+
 // Equal reports whether two values are the same JSON value: the same members
 // in the same order, and numbers with equal literals.
 func (v Value) Equal(other Value) bool {

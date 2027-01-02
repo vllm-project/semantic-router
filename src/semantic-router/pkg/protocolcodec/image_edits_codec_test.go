@@ -213,6 +213,50 @@ func TestImageEditsMultipartDecodesThroughTheRegisteredEngine(t *testing.T) {
 	}
 }
 
+func TestImageEditsRejectMaskLoss(t *testing.T) {
+	engine := NewBuiltinEngine()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	_ = w.WriteField("model", "editor")
+	_ = w.WriteField("prompt", "Make it blue")
+	_ = w.WriteField("image", "data:image/png;base64,AQ==")
+	part, err := w.CreateFormFile("mask", "mask.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte{1})
+	_ = w.Close()
+	jsonEdit := []byte(`{"model":"editor","image":"data:image/png;base64,AQ==","prompt":"Make it blue","mask":"data:image/png;base64,Ag=="}`)
+	for _, body := range [][]byte{buf.Bytes(), jsonEdit} {
+		_, _, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIImageEditsV1, body)
+		requireProtocolErrorCode(t, err, "invalid_images_request")
+		if !strings.Contains(err.Error(), "mask") {
+			t.Errorf("error does not identify the unsupported mask: %v", err)
+		}
+	}
+}
+
+func TestResponsesMaskCannotBeDroppedOnImageEditsDispatch(t *testing.T) {
+	engine := NewBuiltinEngine()
+	body := []byte(`{
+		"model":"editor",
+		"input":[{"role":"user","content":[
+			{"type":"input_image","image_url":"data:image/png;base64,AQ=="},
+			{"type":"input_text","text":"Make it blue"}
+		]}],
+		"tools":[{"type":"image_generation","action":"edit","input_image_mask":{"image_url":"data:image/png;base64,Ag=="}}]
+	}`)
+	req, env, _, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := engine.EncodeRequest(llmprotocol.OpenAIImageEditsV1, req, env)
+	requireProtocolErrorCode(t, err, "unsupported_downstream_translation")
+	if !strings.Contains(err.Error(), "input_image_mask") || len(out.Body) != 0 {
+		t.Errorf("masked Responses edit produced %d bytes, err = %v", len(out.Body), err)
+	}
+}
+
 // A JSON-framed edit carries the input image as a data URL; the neutral
 // request keeps it as inline media that ValidateRequest accepts.
 func TestImageEditsCodecDecodesJSONDataURL(t *testing.T) {

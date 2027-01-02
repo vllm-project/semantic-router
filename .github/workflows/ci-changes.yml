@@ -50,6 +50,8 @@ on:
         value: ${{ jobs.plan.outputs.publish_python }}
       component_batches:
         value: ${{ jobs.plan.outputs.component_batches }}
+      model_runtime_receipt_sha256:
+        value: ${{ jobs.plan.outputs.model_runtime_receipt_sha256 }}
       quality:
         value: ${{ jobs.plan.outputs.quality }}
       generated:
@@ -111,6 +113,7 @@ jobs:
       publish_helm: ${{ steps.plan.outputs.publish_helm }}
       publish_python: ${{ steps.plan.outputs.publish_python }}
       component_batches: ${{ steps.plan.outputs.component_batches }}
+      model_runtime_receipt_sha256: ${{ steps.model_runtime.outcome == 'success' && steps.plan.outputs.model_runtime_receipt_sha256 || '' }}
       quality: ${{ steps.plan.outputs.quality }}
       generated: ${{ steps.plan.outputs.generated }}
       security: ${{ steps.plan.outputs.security }}
@@ -200,6 +203,10 @@ jobs:
             --base "$BASE_SHA" --head "$GITHUB_SHA" "${flags[@]}" \
             --output .agent-harness/ci/plan.json --github-output "$GITHUB_OUTPUT"
           printf 'plan_run=%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Summarize Python dependency compatibility
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 -I tools/ci/check_dependency_contracts.py .agent-harness/ci/plan.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           overwrite: true
@@ -207,6 +214,17 @@ jobs:
           path: .agent-harness/ci/plan.json
           include-hidden-files: true
           if-no-files-found: error
+      - name: Pass validated test evidence to the Model Runtime worker
+        id: model_runtime
+        if: steps.plan.outputs.model_runtime_receipt_sha256 != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-model-runtime-input-${{ github.run_attempt }}
+          path: .agent-harness/ci/reused/model-runtime/evidence.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - name: Preserve validated automatic receipts for the gate
         if: github.event_name == 'pull_request' && github.run_attempt > 1
         uses: actions/upload-artifact@v4

@@ -277,6 +277,35 @@ def test_the_unscaled_fp8_product_stays_within_a_few_bf16_ulps(device):
         assert torch.equal(product(few, True), product(few, False))
 
 
+def test_compute_capability_12_1_never_takes_the_per_row_fp8_product(
+    device, monkeypatch
+):
+    from vllm_srun.engines.native.quantized import Float8Linear
+
+    if torch.version.hip or torch.cuda.get_device_capability(device) != (12, 1):
+        pytest.skip("only compute capability 12.1 takes every FP8 product unscaled")
+    torch.manual_seed(0)
+    module = Float8Linear(nn.Linear(256, 128, bias=False)).to(device)
+    module.weight = (torch.randn(128, 256, device=device) * 30).to(torch.float8_e4m3fn)
+    module.weight_scale = torch.rand(128, 1, device=device) * 0.01
+    module.prepare()
+    x = torch.randn(300, 256, device=device, dtype=torch.bfloat16)
+    scaled_mm, calls = torch._scaled_mm, []
+
+    def spy(*args, **kwargs):
+        calls.append((kwargs["scale_a"].numel(), kwargs["out_dtype"]))
+        return scaled_mm(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "_scaled_mm", spy)
+    # approximate kernels write BF16, exact kernels (the engine clears unscaled_product) FP32
+    for unscaled, dtype in ((True, torch.bfloat16), (False, torch.float32)):
+        module.unscaled_product = unscaled
+        for rows in (1, 300):
+            calls.clear()
+            assert module(x[:rows]).isfinite().all()
+            assert calls == [(1, dtype)]
+
+
 def test_only_approximate_kernels_take_the_unscaled_fp8_product(
     device, tmp_path, d3_text_package
 ):
@@ -284,8 +313,11 @@ def test_only_approximate_kernels_take_the_unscaled_fp8_product(
     from vllm_srun.engines.native import quantized
     from vllm_srun.runtime import Runtime
 
-    if torch.version.hip or torch.cuda.get_device_capability(device) != (8, 9):
-        pytest.skip("only Ada takes the FP8 product unscaled")
+    capability = torch.cuda.get_device_capability(device)
+    if torch.version.hip or capability not in ((8, 9), (12, 1)):
+        pytest.skip(
+            "only Ada and compute capability 12.1 take the FP8 product unscaled"
+        )
     packed = write_quantized_fixture(d3_text_package, tmp_path / "fp8", scheme="float8")
     # an explicit --dtype other than the published one runs exact kernels only
     for dtype, unscaled in (("auto", True), ("float16", False)):
