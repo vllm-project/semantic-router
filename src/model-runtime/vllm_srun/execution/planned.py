@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from functools import partial
+from dataclasses import dataclass
 from typing import Generic, TypeVar
 
-from ..plugins.base import ItemT, ResultT
-from ..plugins.execution import BatchInput, RunControl
+from ..plugins.base import ItemT, LoadedModel, ResultT
+from ..plugins.execution import BatchInput
 from .local import LocalExecutor
 from .steps import Feedback, Step, StepResult, execute_steps
 
 Payload = TypeVar("Payload")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalSteps(Generic[ItemT, ResultT, Payload, Feedback]):
+    """Batch computation for a single load. The owner supplies the device context."""
+
+    model: LoadedModel[ItemT, ResultT]
+    plan: Callable[[BatchInput[ItemT]], Generator[Step[Payload], Feedback, None]]
+    run_step: Callable[[Payload], StepResult[ResultT, Feedback]]
+
+    def run(self, batch: BatchInput[ItemT]) -> list[ResultT]:
+        return execute_steps(len(batch.items), self.plan(batch), self.run_step)
 
 
 class PlannedExecutor(
@@ -29,13 +41,6 @@ class PlannedExecutor(
         plan: Callable[[BatchInput[ItemT]], Generator[Step[Payload], Feedback, None]],
         run_step: Callable[[Payload], StepResult[ResultT, Feedback]],
     ) -> None:
-        super().__init__(local.model, local.execute)
-        self._plan = plan
-        self._run_step = run_step
-
-    def run(self, batch: BatchInput[ItemT], control: RunControl) -> list[ResultT]:
-        work = control.wrap(partial(self._run_plan, batch))
-        return work() if control.nested else self.execute(work)
-
-    def _run_plan(self, batch: BatchInput[ItemT]) -> list[ResultT]:
-        return execute_steps(len(batch.items), self._plan(batch), self._run_step)
+        super().__init__(
+            local.model, local.execute, steps=LocalSteps(local.model, plan, run_step)
+        )

@@ -1233,6 +1233,9 @@
             "pass",
             "switch_vendor"
           ]
+        },
+        "session_token_budget": {
+          "$ref": "#/$defs/SessionTokenBudget"
         }
       },
       "additionalProperties": false,
@@ -7485,6 +7488,25 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "SessionTokenBudget": {
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "on_exhausted": {
+          "type": "string",
+          "enum": [
+            "refuse"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "limit"
+      ]
     },
     "ShadowBudgetConfig": {
       "properties": {

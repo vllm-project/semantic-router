@@ -12,6 +12,19 @@ def no_batch_dispatch(work):
     pytest.fail("startup work entered the batch callback")
 
 
+@pytest.mark.parametrize("single", [True, False])
+@pytest.mark.parametrize("extra", [True, False])
+def test_invariance_probe_rejects_missing_and_extra_rows(single, extra):
+    def forward(items):
+        if (len(items) == 1) == single:
+            # The batch is passed in reverse order. Keep the compared prefix
+            # identical, so a truncated comparison would miss the extra row.
+            return [items[-1], *items] if extra else items[1:]
+        return items
+
+    assert not answers_alike([1, 2], forward, forward)
+
+
 def test_invariance_probe_dispatches_once_and_updates_the_live_policy():
     calls = []
 

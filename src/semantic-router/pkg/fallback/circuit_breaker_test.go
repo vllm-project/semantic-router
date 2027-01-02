@@ -313,3 +313,63 @@ func TestBackendCircuitBreakerPrimarySuccessAfterCooldownClosesOpenCircuit(t *te
 		t.Fatalf("a request that started after the cool-down must close the breaker, got %s", cb.GetState(backend))
 	}
 }
+
+// TestBackendCircuitBreakerReleasedProbeGoesToTheNextCaller covers an attempt
+// admitted as the half-open probe that never reaches the backend: once its token
+// is released, the next caller is the probe at once, or a request that starts
+// then closes the breaker, as before the probe was admitted.
+func TestBackendCircuitBreakerReleasedProbeGoesToTheNextCaller(t *testing.T) {
+	const backend = "released-probe"
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	ready := func(probes int) *BackendCircuitBreaker {
+		cb := NewBackendCircuitBreaker(CircuitBreakerConfig{ConsecutiveFailures: 1, CooldownPeriod: 10 * time.Second, HalfOpenProbes: probes})
+		cb.nowFunc = func() time.Time { return now }
+		cb.RecordFailure(backend)
+		now = now.Add(10 * time.Second)
+		return cb
+	}
+	probe := func(cb *BackendCircuitBreaker, want bool) uint64 {
+		t.Helper()
+		allowed, token := cb.AllowToken(backend)
+		if allowed != want {
+			t.Fatalf("allowed = %v, want %v", allowed, want)
+		}
+		return token
+	}
+	state := func(cb *BackendCircuitBreaker, want CircuitState) {
+		t.Helper()
+		if got := cb.GetState(backend); got != want {
+			t.Fatalf("state = %s, want %s", got, want)
+		}
+	}
+
+	cb := ready(1)
+	unused := probe(cb, true)
+	probe(cb, false)
+	cb.ReleaseToken(backend, unused)
+	next := probe(cb, true)
+	// The released token is worth nothing by now: it neither frees nor settles
+	// the probe that took its place.
+	cb.ReleaseToken(backend, unused)
+	probe(cb, false)
+	cb.RecordSuccessToken(backend, unused)
+	state(cb, StateHalfOpen)
+	cb.RecordSuccessToken(backend, next)
+	state(cb, StateClosed)
+
+	cb = ready(1)
+	cb.ReleaseToken(backend, probe(cb, true))
+	cb.RecordSuccessAt(backend, now)
+	state(cb, StateClosed)
+
+	cb = ready(2)
+	first, second := probe(cb, true), probe(cb, true)
+	cb.ReleaseToken(backend, second)
+	state(cb, StateHalfOpen)
+	probe(cb, true)
+	probe(cb, false)
+	cb.RecordSuccessToken(backend, first)
+	state(cb, StateClosed)
+
+	cb.ReleaseToken("never-called", 1)
+}

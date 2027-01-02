@@ -7,9 +7,15 @@ from dataclasses import replace
 
 import pytest
 import torch
-from vllm_srun.families.mobius.execution import planned_executor, run_planned
+from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.families.mobius.execution import (
+    local_steps,
+    planned_executor,
+    run_planned,
+)
 from vllm_srun.families.mobius.images import lanczos_available
 from vllm_srun.plugins.base import SurfaceRequest
+from vllm_srun.runtime import Runtime
 from vllm_srun.testing.mobius import (
     write_extensions,
     write_fixture,
@@ -44,6 +50,88 @@ def _plan(model, questions):
     body = {"state": STATE, "roles": ROLES, "questions": questions}
     request = SurfaceRequest("decisions", body, None, False, 0.0)
     return model.plan_surface("decisions", request)
+
+
+def test_local_steps_selected_before_golden_and_only_for_one_label(tmp_path):
+    package = write_segment_extensions(write_qwen_fixture(tmp_path))
+    default = ModelConfig(model=str(package), name="direct", device="cpu")
+    selected = replace(default, name="steps")
+    calls = []
+
+    def bind(model):
+        steps = local_steps(model)
+
+        def observed(batch):
+            calls.append((model, batch.reference))
+            return steps.plan(batch)
+
+        return replace(steps, plan=observed)
+
+    factories = {"steps": bind}
+    runtime = Runtime(
+        ServeConfig(models=(default, selected), result_cache_entries=0),
+        local_steps=factories,
+    )
+    factories.clear()
+    try:
+        runtime.start(background=False)
+        served = runtime.lookup("steps")
+        assert served.scheduler._executor is served.binding.executor
+        assert calls and all(model is served.model and ref for model, ref in calls)
+        calls.clear()
+        body = {"state": STATE, "roles": ROLES, "questions": QUESTIONS}
+        expected = call(runtime, dict(body, model="direct"))
+        assert not calls
+        actual = call(runtime, dict(body, model="steps"))
+        assert calls and all(model is served.model and not ref for model, ref in calls)
+        for key in ("answers", "thresholds", "usage"):
+            assert actual[key] == expected[key]
+    finally:
+        assert not runtime.stop()
+
+
+def test_failed_step_binding_closes_once_and_retry_binds_a_fresh_model(
+    tmp_path, monkeypatch
+):
+    package = write_fixture(tmp_path)
+    config = ModelConfig(model=str(package), device="cpu", name="steps")
+    loaded = []
+    closed = []
+
+    def bind(model):
+        loaded.append(model)
+        close = model.close
+
+        def tracked_close():
+            closed.append(model)
+            close()
+
+        monkeypatch.setattr(model, "close", tracked_close)
+        if len(loaded) == 1:
+            raise RuntimeError("step binding failed")
+        return local_steps(model)
+
+    runtime = Runtime(ServeConfig(models=(config,)), local_steps={"steps": bind})
+    served = runtime.lookup(None)
+    try:
+        with pytest.raises(RuntimeError, match="step binding failed"):
+            runtime.load()
+        assert served.binding is served.model is served.scheduler is None
+        assert not served.health.ready and closed == loaded
+        runtime.load()
+        assert served.health.ready and len(loaded) == 2
+        assert loaded[0] is not loaded[1] and served.model is loaded[1]
+        assert closed == loaded[:1]
+    finally:
+        assert not runtime.stop()
+        assert not runtime.stop()
+    assert closed == loaded
+
+
+def test_unknown_local_steps_label_does_not_silently_select_default():
+    config = ServeConfig(models=(ModelConfig(model="test", name="direct"),))
+    with pytest.raises(ValueError, match="unknown model for local steps"):
+        Runtime(config, local_steps={"typo": local_steps})
 
 
 def test_scheduler_can_borrow_steps_without_replacing_the_binding(
@@ -276,3 +364,36 @@ def test_reject_extra_engine_rows_before_readout(models, monkeypatch):
         monkeypatch.setattr(engine, "branch_reads", extra_block)
     with pytest.raises(ValueError, match="unexpected number of MOBIUS"):
         run_planned(model, items)
+
+
+@pytest.mark.parametrize("fault", ["missing", "short", "extra"])
+def test_pointer_readouts_match_each_state_or_segment(models, monkeypatch, fault):
+    model = models[1]
+    engine = model.engine_model
+    items = _plan(model, {"grounded": QUESTIONS["grounded"]}).items
+    (step,) = model.forwards(items)
+    if model.segmented:
+        index = next(text for item, _, text in step.reads if item.pointer)
+        rows = engine.segments(step.batch)
+    else:
+        index = next(i for i, wanted in enumerate(step.batch.state_reads) if wanted)
+        result = engine.branch_reads(step.batch)
+        rows = result.states
+
+    # Keep the outer list and every block intact. Only one pointer is wrong.
+    original = rows[index]
+    assert original.shape[0] > 0
+    if fault == "missing":
+        rows[index] = None
+    elif fault == "short":
+        rows[index] = original[:-1]
+    else:
+        rows[index] = torch.cat([original, original[:1]])
+    if model.segmented:
+        monkeypatch.setattr(engine, "segments", lambda batch: rows)
+    else:
+        monkeypatch.setattr(engine, "branch_reads", lambda batch: result)
+
+    for run in (model.run, lambda batch: run_planned(model, batch)):
+        with pytest.raises(ValueError, match="unexpected number of MOBIUS"):
+            run(items)

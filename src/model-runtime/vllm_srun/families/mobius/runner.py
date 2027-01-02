@@ -20,6 +20,25 @@ from .planning import Readout
 Read = list[float] | tuple[list[float], list[float] | None] | list[torch.Tensor] | None
 
 
+def _check_readouts(
+    positions: Sequence[tuple[int, ...] | None],
+    rows: Sequence[torch.Tensor | None],
+    kind: str,
+) -> None:
+    """A missing pointer read must not turn into a valid answer with no spans."""
+    if len(rows) != len(positions):
+        raise ValueError(f"unexpected number of MOBIUS {kind} readouts")
+    for index, (wanted, found) in enumerate(zip(positions, rows, strict=True)):
+        # A state with no requested positions may have no tensor or zero rows.
+        expected = len(wanted or ())
+        actual = 0 if found is None else found.shape[0]
+        if actual != expected:
+            raise ValueError(
+                f"unexpected number of MOBIUS {kind} readouts at {index}: "
+                f"expected {expected}, got {actual}"
+            )
+
+
 @dataclass(slots=True)
 class MobiusRunner:
     """Borrow the loaded engine and heads. No tokenizer, requests or cache policy."""
@@ -47,6 +66,8 @@ class MobiusRunner:
             hidden, reads = got.blocks, got.states
             if len(reads) != len(batch.states):
                 raise ValueError("unexpected number of MOBIUS state readouts")
+            if batch.state_reads is not None:
+                _check_readouts(batch.state_reads, reads, "state")
         else:
             hidden = self.engine_model.branch(batch)
         edges = hidden
@@ -88,19 +109,10 @@ class MobiusRunner:
     ) -> None:
         found = self.engine_model.segments(step.batch)
         self.engine_model.release(step.release)
-        if len(found) != len(step.batch.reads):
-            raise ValueError("unexpected number of MOBIUS segments")
+        _check_readouts(step.batch.reads, found, "segment")
         by_kind: dict[str, list[tuple[Readout, int, int | None]]] = {}
         for entry in step.reads:
-            item, own, text = entry
-            if found[own].shape[0] != len(step.batch.reads[own]):
-                raise ValueError("unexpected number of MOBIUS segment readouts")
-            if (
-                item.pointer
-                and text is not None
-                and found[text].shape[0] != len(step.batch.reads[text])
-            ):
-                raise ValueError("unexpected number of MOBIUS pointer readouts")
+            item = entry[0]
             assert item.extension is not None
             by_kind.setdefault(item.extension, []).append(entry)
         for kind, entries in by_kind.items():

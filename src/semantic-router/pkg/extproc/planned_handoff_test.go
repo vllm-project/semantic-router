@@ -121,6 +121,8 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 	}{
 		"too few turns":              {testHandoff, []step{edit(), bash("sed -i s/a/b/ a.go && go test ./...")}, "strong strong strong"},
 		"nothing edited":             {testHandoff, []step{bash("ls"), bash("cat a.go"), bash("go test ./..."), bash("rg x")}, "strong strong strong strong strong"},
+		"patch previews":             {testHandoff, []step{bash("git apply --check fix.patch"), bash("patch --dry-run <fix.patch"), bash("go test ./...")}, "strong strong strong strong"},
+		"patches applied":            {testHandoff, []step{bash("git apply a.patch"), bash("patch <b.patch"), bash("go test ./...")}, "strong strong strong fast(handoff)"},
 		"a branch, then the change":  {testHandoff, []step{bash("cat a.go && git checkout -b feat/x"), bash("go test ./..."), edit(), edit(), bash("go test ./...")}, "strong strong strong strong strong fast(handoff)"},
 		"one edit":                   {testHandoff, []step{edit(), bash("go test ./..."), bash("go test ./..."), bash("cat a.go")}, "strong strong strong strong strong"},
 		"both edits failed":          {testHandoff, []step{failing(edit()), failing(edit()), bash("go test ./...")}, "strong strong strong strong"},
