@@ -78,6 +78,36 @@ func TestHealthChecksStartFailedAndWarmOnTheFirstPass(t *testing.T) {
 	}
 }
 
+func TestHealthCheckTruncatedBody(t *testing.T) {
+	for _, tt := range []struct {
+		status  int
+		outcome string
+	}{
+		{http.StatusOK, "network"},
+		{http.StatusServiceUnavailable, "status"},
+	} {
+		t.Run(tt.outcome, func(t *testing.T) {
+			a := endpointOf(t, "a", backend(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "4")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte("x"))
+			}))
+			b := endpointOf(t, "b", backend(t, newSwitchable(200).handler))
+			clock := newManualClock()
+			spec := healthChecked("hc-truncated-"+tt.outcome, a, b)
+			set := newSet(t, Options{Clock: clock}, spec)
+			clock.Advance(0)
+
+			if got := inRotation(set.clusters[spec.Name]); got != "b" {
+				t.Errorf("rotation = %s, want only b", got)
+			}
+			if got := testutil.ToFloat64(metrics.UpstreamHealthChecksTotal.WithLabelValues(spec.Name, "a", tt.outcome)); got != 1 {
+				t.Errorf("%s checks = %v, want 1", tt.outcome, got)
+			}
+		})
+	}
+}
+
 func TestHealthCheckThresholdsFollowEnvoy(t *testing.T) {
 	flaky, steady := newSwitchable(200), newSwitchable(200)
 	a := endpointOf(t, "a", backend(t, flaky.handler))

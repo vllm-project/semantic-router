@@ -112,7 +112,11 @@ func (c *cluster) probe(ep *endpoint) (int, error) {
 		return 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, healthCheckBodyDrainLimit))
+	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, healthCheckBodyDrainLimit))
+	// A non-200 status already fails the check without waiting for the network failure threshold.
+	if err != nil && resp.StatusCode == healthCheckExpectedResponse {
+		return 0, err
+	}
 	return resp.StatusCode, nil
 }
 
