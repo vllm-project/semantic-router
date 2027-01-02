@@ -37,9 +37,9 @@ vllm-sr serve vllm-sr/mobius-1 -e --platform rocm
 **mobius-1** holds BF16 weights and an FP32 readout. It is built in: the
 runtime pins its revision and the SHA-256 of every file it loads, including
 the vision pack and the extension packages, and checks its answers against
-reference answers recorded for AMD Instinct MI300X and MI325X (gfx942) at
-every load. The runtime agrees with the model's own code as closely as that
-code agrees with itself across its kernel settings and batch sizes
+reference answers recorded for AMD Instinct MI300X and MI325X (gfx942) and
+MI350X (gfx950) at every load. The runtime agrees with the model's own code as
+closely as that code agrees with itself across its kernel settings and batch sizes
 ([parity record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-parity.md)).
 
 **mobius-1-FP8** and **mobius-1-INT4** are the same model on a smaller GPU, with

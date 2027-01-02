@@ -156,8 +156,8 @@ hardware each needs and how to serve one.
   which emulates BF16, it is the faster one. `--dtype bfloat16` runs BF16 on a
   CPU, checked against the BF16 reference of its CPU class
   ([Engine arguments](../../deploy/engine-args.md#precision)).
-- It is validated on AMD Instinct MI300X and MI325X; the model pages list the
-  devices whose reference answers are recorded for each revision.
+- It is validated on AMD Instinct MI300X, MI325X and MI350X; the model pages
+  list the devices whose reference answers are recorded for each revision.
 - The ROCm image's PyTorch has no CPU LAPACK, which the Qwen3.5 backbone needs
   on a CPU: serve d3 on the GPU, or on a CPU from the CPU image.
 - On a GPU, d3 batches text rows and image or video rows in separate lanes, and

@@ -235,7 +235,7 @@ def test_the_facts_hold_each_format_of_a_model():
 
 def test_a_format_is_tested_where_a_record_of_it_ran(tree):
     doc = tree().decision_models["mobius-1"]
-    assert build.tested_on(doc, "default") == ["mi300x", "mi325x"]
+    assert build.tested_on(doc, "default") == ["mi300x", "mi325x", "mi350x"]
     assert build.tested_on(doc, "fp8") == build.tested_on(doc, "int4") == ["mi325x"]
     del doc["records"][-1]["variants"]
     assert build.tested_on(doc, "fp8") == []

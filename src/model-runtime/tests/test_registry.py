@@ -109,7 +109,7 @@ def test_every_builtin_model_has_cpu_rocm_and_cuda_golden_answers():
 def test_the_pico_models_have_cpu_and_gpu_golden_answers():
     for model in builtin.all_models("vela3_pico"):
         cpu = model.golden_answers["cpu"]
-        for device in ("cuda:sm_90", "rocm:gfx942"):
+        for device in ("cuda:sm_90", "rocm:gfx942", "rocm:gfx950"):
             gpu = model.golden_answers[device]
             assert set(gpu) == set(cpu), model.repo_id
             assert compare_answers(gpu, cpu, GPU_TOLERANCE) == (len(cpu), len(cpu))
@@ -126,6 +126,12 @@ def test_mobius_has_its_mi300x_golden_answers():
         answers = model.golden_answers["rocm:gfx942"]
         assert set(answers) == {"domain", "reasoning", "difficulty"}, model.repo_id
         assert all(well_formed(answer) for answer in answers.values())
+
+
+def test_mobius_1_answers_on_the_mi350x_as_on_the_mi300x():
+    answers = builtin.lookup("vllm-sr/mobius-1").golden_answers
+    mi350x, mi300x = answers["rocm:gfx950"], answers["rocm:gfx942"]
+    assert compare_answers(mi350x, mi300x, GPU_TOLERANCE) == (3, 3)
 
 
 def test_a_later_revision_with_the_same_identity_gets_the_table_references(tmp_path):

@@ -13,12 +13,12 @@ meta:
   description: 'Vela 3.0 on d3-lite: trained adapters for the built-in questions, spans, and image input, with lower latency
     on a small GPU.'
   date_added: '2026-10-17'
-  date_updated: '2026-12-25'
+  date_updated: '2026-12-27'
   tasks:
   - decision
   hardware:
     cpu: unverified
-    amd: unverified
+    amd: verified
     nvidia: verified
 model:
   model_id: vllm-sr/vela3-lite
@@ -39,6 +39,8 @@ serving:
     - rocm
     device: rocm:0
     replicas: true
+    validated_on:
+    - mi350x
   nvidia:
     args:
     - --platform
@@ -61,3 +63,8 @@ records:
   - cpu
   hardware:
   - cpu
+- source: src/model-runtime/docs/records/rocm-mi350x-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi350x

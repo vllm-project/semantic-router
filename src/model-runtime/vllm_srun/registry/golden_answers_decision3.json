@@ -2854,13 +2854,60 @@
      "noul": 0.14598798751831055,
      "type": "noul"
     }
+   },
+   "rocm:gfx950": {
+    "difficulty": {
+     "confidence": 0.4804822205267556,
+     "legend": {
+      "0": "Trivial",
+      "1": "Moderate",
+      "2": "Hard"
+     },
+     "probabilities": {
+      "0": 0.66356972464085,
+      "1": 0.3265153644028037,
+      "2": 0.009914910956346277
+     },
+     "score": 0.34634518631549627,
+     "type": "score"
+    },
+    "domain": {
+     "choice": "code",
+     "confidence": 0.9816823789352,
+     "probabilities": {
+      "code": 0.9877882526234667,
+      "math": 0.0069091040126301045,
+      "other": 0.0053026433639031395
+     },
+     "type": "choice"
+    },
+    "image_colour": {
+     "choice": "other",
+     "confidence": 0.6447149584600033,
+     "probabilities": {
+      "blue": 0.021704028564183946,
+      "green": 0.20698095164139357,
+      "other": 0.7335362188450024,
+      "red": 0.03777880094942
+     },
+     "type": "choice"
+    },
+    "image_photo": {
+     "noul": 0.007104611235179442,
+     "type": "noul"
+    },
+    "reasoning": {
+     "noul": 0.1449873447418213,
+     "type": "noul"
+    }
    }
   },
   "revision": "2235850e24a41221d669e87578e87f845dd3388b",
   "torch": {
    "cpu": "2.14.1+cpu",
    "cuda:sm_121": "2.10.0+cu128",
-   "rocm:gfx942": "2.14.0+rocm10.1.0"
+   "rocm:gfx942": "2.14.0+rocm10.1.0",
+   "rocm:gfx950": "2.12.0+git6bbd260"
   }
  },
  "vllm-sr/d3.1-nano-FP8": {

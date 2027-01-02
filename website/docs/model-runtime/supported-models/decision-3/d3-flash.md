@@ -169,4 +169,5 @@ Then set `endpoint: http://<host>:8100` and
 
 - [Model card](https://huggingface.co/vllm-sr/d3-flash) on Hugging Face
 - [decision3-parity](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/decision3-parity.md) record
+- [rocm-mi350x-golden-answers](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mi350x-golden-answers.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

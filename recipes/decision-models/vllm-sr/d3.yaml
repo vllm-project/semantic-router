@@ -13,7 +13,7 @@ meta:
   description: The 27B Decision 3.0 model, the family's largest, for your own questions about text, images and video. Its
     quantized packages hold it in a third to three fifths of the memory.
   date_added: '2026-10-10'
-  date_updated: '2026-12-20'
+  date_updated: '2026-12-27'
   tasks:
   - decision
   hardware:
@@ -42,6 +42,7 @@ serving:
     validated_on:
     - mi300x
     - mi325x
+    - mi350x
   nvidia:
     args:
     - --platform
@@ -69,3 +70,8 @@ records:
   - amd
   hardware:
   - mi325x
+- source: src/model-runtime/docs/records/rocm-mi350x-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi350x

@@ -42,6 +42,7 @@ serving:
     validated_on:
     - mi300x
     - mi325x
+    - mi350x
   nvidia:
     args:
     - --platform
@@ -71,3 +72,8 @@ records:
   - nvidia
   hardware:
   - cpu
+- source: src/model-runtime/docs/records/rocm-mi350x-golden-answers.md
+  platforms:
+  - amd
+  hardware:
+  - mi350x
