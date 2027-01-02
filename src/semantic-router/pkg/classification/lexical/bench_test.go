@@ -40,5 +40,26 @@ func benchmarkRules(b *testing.B, ngram bool, text string) {
 
 var longEnglish = strings.Repeat("Please help me debug this function because the deployment is urgent and the service keeps failing. ", 20)
 
-func BenchmarkBM25ThirtyRulesLongEnglish(b *testing.B)  { benchmarkRules(b, false, longEnglish) }
-func BenchmarkNgramThirtyRulesLongEnglish(b *testing.B) { benchmarkRules(b, true, longEnglish) }
+// distinctProse is a non-repetitive technical prompt with ~180 distinct words
+// so benchmarks measure both repeated-phrase and high-cardinality inputs.
+const distinctProse = "During yesterday afternoon canary rollout across our primary inference cluster, " +
+	"latency percentiles spiked sharply after Envoy refreshed dynamic upstream endpoints. " +
+	"Operators inspected Prometheus histograms, Grafana dashboards, distributed Jaeger spans, " +
+	"and kernel socket counters before isolating a subtle connection pool exhaustion condition " +
+	"triggered whenever streaming clients disconnect mid-generation. " +
+	"Meanwhile, background batch workers queued thousands of embedding payloads against regional " +
+	"object storage buckets while autoscaler controllers awaited metric stabilization windows. " +
+	"Please outline systematic diagnostic commands using kubectl, ss, tcpdump, and pprof profiles " +
+	"to confirm whether keepalive timeouts, TLS handshake retries, DNS caching TTLs, or Go garbage " +
+	"collection pauses amplify tail jitter under bursty multi-tenant traffic. " +
+	"Also recommend safe mitigation parameters such as circuit breakers, hedge budgets, graceful " +
+	"drain intervals, priority shedding thresholds, and canary rollback guardrails that preserve " +
+	"availability without retraining downstream routing classifiers or modifying client SDK contracts."
+
+const shortEnglish = "What is the time complexity of binary search?"
+
+func BenchmarkBM25ThirtyRulesLongEnglish(b *testing.B)    { benchmarkRules(b, false, longEnglish) }
+func BenchmarkNgramThirtyRulesLongEnglish(b *testing.B)   { benchmarkRules(b, true, longEnglish) }
+func BenchmarkBM25ThirtyRulesDistinctProse(b *testing.B)  { benchmarkRules(b, false, distinctProse) }
+func BenchmarkNgramThirtyRulesDistinctProse(b *testing.B) { benchmarkRules(b, true, distinctProse) }
+func BenchmarkNgramThirtyRulesShortEnglish(b *testing.B)  { benchmarkRules(b, true, shortEnglish) }

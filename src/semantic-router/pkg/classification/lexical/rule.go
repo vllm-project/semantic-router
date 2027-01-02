@@ -8,11 +8,7 @@
 // from the binding check the equivalence.
 package lexical
 
-import (
-	"fmt"
-	"strings"
-	"unicode/utf8"
-)
+import "fmt"
 
 // Rule is one keyword rule.
 type Rule struct {
@@ -75,21 +71,14 @@ type Text struct {
 	raw   string
 	lower *string
 	// [0] case-insensitive, [1] case-sensitive
-	tokens [2]*[]string
-	words  [2]*[]string
-	grams  map[gramsKey]paddedGrams
+	bm25     [2]*bm25Query
+	words    [2]*[]string
+	ngramIdx [2][]*ngramArityIndex
 }
 
-type gramsKey struct {
-	arity int
-	text  string
-}
-
-// paddedGrams are the distinct n-grams of a space-padded text and the
-// padded text's length in characters.
-type paddedGrams struct {
-	grams  []gramCount
-	length int
+type bm25Query struct {
+	tokens []string
+	counts map[string]int
 }
 
 // NewText prepares text for matching.
@@ -114,39 +103,32 @@ func (t *Text) input(caseSensitive bool) string {
 	return *t.lower
 }
 
-func (t *Text) bm25Tokens(caseSensitive bool) []string {
-	slot := &t.tokens[variant(caseSensitive)]
+func (t *Text) bm25Query(caseSensitive bool) *bm25Query {
+	slot := &t.bm25[variant(caseSensitive)]
 	if *slot == nil {
-		tokens := tokenize(t.input(caseSensitive))
-		*slot = &tokens
+		q := tokenizeWithCounts(t.input(caseSensitive))
+		*slot = &q
 	}
-	return **slot
+	return *slot
 }
 
-// ngrams returns the n-grams of text padded for arity, computed once per text
-// and arity however many rules search it.
-func (t *Text) ngrams(text string, arity int) paddedGrams {
-	key := gramsKey{arity: arity, text: text}
-	if cached, ok := t.grams[key]; ok {
-		return cached
-	}
-	if t.grams == nil {
-		t.grams = make(map[gramsKey]paddedGrams)
-	}
-	pad := strings.Repeat(" ", arity-1)
-	padded := pad + text + pad
-	computed := paddedGrams{grams: countGrams(padded, arity), length: utf8.RuneCountInString(padded)}
-	t.grams[key] = computed
-	return computed
-}
-
-func (t *Text) ngramWords(caseSensitive bool) []string {
+func (t *Text) uniqueNgramWords(caseSensitive bool) []string {
 	slot := &t.words[variant(caseSensitive)]
 	if *slot == nil {
-		words := strings.FieldsFunc(t.input(caseSensitive), func(r rune) bool {
-			return !isAlphanumericRust(r) && r != '_' && r != '-'
-		})
+		words := extractUniqueNgramWords(t.input(caseSensitive))
 		*slot = &words
 	}
 	return **slot
+}
+
+func (t *Text) ngramIndex(caseSensitive bool, arity int) *ngramArityIndex {
+	v := variant(caseSensitive)
+	for _, idx := range t.ngramIdx[v] {
+		if idx.arity == arity {
+			return idx
+		}
+	}
+	idx := buildNgramArityIndex(t.input(caseSensitive), t.uniqueNgramWords(caseSensitive), arity)
+	t.ngramIdx[v] = append(t.ngramIdx[v], idx)
+	return idx
 }
