@@ -41,6 +41,7 @@ translation:
 | [MOBIUS-1 Flash](./mobius/mobius-1-flash) | 8.39B | choice, noul, score, set | — | text, image, video | 24 GiB |
 | [MOBIUS-1 Flash FP8](./mobius/mobius-1-flash-fp8) | 8.39B | choice, noul, score, set | — | text, image, video | 16 GiB |
 | [MOBIUS-1 Flash INT4](./mobius/mobius-1-flash-int4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
+| [MOBIUS-1 Flash NVFP4](./mobius/mobius-1-flash-nvfp4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
 | [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
 | [MOBIUS-1 (30B) FP8](./mobius/mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
 | [MOBIUS-1 (30B) INT4](./mobius/mobius-1-int4) | 28.4B | choice, noul, score, set | — | text, image, video | 32 GiB |
@@ -53,6 +54,7 @@ translation:
 | [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3.1-nano](./decision-3/d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano-FP8](./decision-3/d3-1-nano-fp8) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |

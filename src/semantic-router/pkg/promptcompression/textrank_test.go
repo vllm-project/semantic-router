@@ -3,6 +3,7 @@ package promptcompression
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -147,6 +148,9 @@ func TestTextRankMatchesPairwiseReference(t *testing.T) {
 		{"two_identical", []map[string]float64{{"a": 0.5, "b": 0.5}, {"a": 0.5, "b": 0.5}}},
 		{"two_disjoint", []map[string]float64{{"a": 1.0}, {"b": 1.0}}},
 		{"zero_and_empty", []map[string]float64{{}, {"zero": 0.0}, {"a": 0.6, "b": 0.4, "z": 0.0}, {"b": 0.5, "c": 0.5}, {"a": 0.25, "c": 0.75}, {}}},
+		// The shared coordinate in the first row swamps the other two.
+		// Summing all postings and subtracting self would give it degree zero.
+		{"weak_edges", []map[string]float64{{"a": 1}, {"a": 1e-18, "b": 1}, {"a": 2e-18, "c": 1}, {}}},
 		{"all_singletons", []map[string]float64{{"u0": 1}, {"u1": 1}, {"u2": 1}, {"u3": 1}}},
 		{"disconnected", []map[string]float64{{"a": 0.5, "b": 0.5}, {"b": 0.5, "c": 0.5}, {"a": 0.5, "c": 0.5}, {"x": 0.5, "y": 0.5}, {"y": 0.5, "z": 0.5}}},
 		{"cjk_mixed", textToTFVecs("机器学习算法高效处理训练数据。深度学习神经网络处理大规模训练数据。今天天气很好适合散步。机器学习和深度学习都依赖训练数据。")},
@@ -170,6 +174,71 @@ func TestTextRankMatchesPairwiseReference(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTextRankRandomizedReference(t *testing.T) {
+	rng := rand.New(rand.NewPCG(2992, 9752))
+	for trial := range 64 {
+		n := 2 + rng.IntN(48)
+		vocab := 1 + rng.IntN(2*n)
+		tokens := make([][]string, n)
+		tf := make([]map[string]float64, n)
+		for i := range tokens {
+			for range rng.IntN(20) {
+				tokens[i] = append(tokens[i], fmt.Sprintf("word%d", rng.IntN(vocab)))
+			}
+			tf[i] = termFrequency(tokens[i])
+		}
+		tr := NewTextRankScorer()
+		tr.maxIterations = []int{1, 2, 7, 100}[trial%4]
+		want := referenceScoreSentencesWithTF(tr, tf)
+		for _, got := range [][]float64{tr.ScoreSentences(tokens), tr.ScoreSentencesWithTF(tf)} {
+			if len(got) != n {
+				t.Fatalf("trial %d: got %d scores, want %d", trial, len(got), n)
+			}
+			for i, score := range got {
+				if !(score >= 0 && score <= 1 && math.Abs(score-want[i]) <= 1e-12) {
+					t.Fatalf("trial %d sentence %d: got %.17g, want %.17g", trial, i, score, want[i])
+				}
+			}
+		}
+	}
+}
+
+func TestTextRankCompressionSelection(t *testing.T) {
+	const text = "Apple apple pear. Apple orange. Pear peach. Plum. Apple pear peach. Kiwi banana. Banana pear."
+	for _, tc := range []struct {
+		cfg  Config
+		kept []int
+		text string
+	}{
+		{Config{MaxTokens: 6, TextRankWeight: 1}, []int{0, 4}, "Apple apple pear. Apple pear peach."},
+		{DefaultConfig(10), []int{0, 1, 2, 3, 5}, "Apple apple pear. Apple orange. Pear peach. Plum. Kiwi banana."},
+	} {
+		got := Compress(text, tc.cfg)
+		if !slices.Equal(got.KeptIndices, tc.kept) || got.Compressed != tc.text {
+			t.Fatalf("budget %d: kept %v, text %q", tc.cfg.MaxTokens, got.KeptIndices, got.Compressed)
+		}
+	}
+}
+
+// Use a fixed number of iterations and a fixed number of terms per sentence
+// to expose scaling independently of convergence and tokenization.
+func BenchmarkTextRankIterations(b *testing.B) {
+	for _, n := range []int{128, 500, 2000} {
+		tf := make([]map[string]float64, n)
+		for i := range tf {
+			tf[i] = map[string]float64{"common": 1, fmt.Sprintf("group%d", i%8): 1, fmt.Sprintf("id%d", i): 1}
+		}
+		tr := NewTextRankScorer()
+		tr.maxIterations, tr.convergence = 10, 0
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				tr.ScoreSentencesWithTF(tf)
+			}
+		})
 	}
 }
 
@@ -204,5 +273,46 @@ func BenchmarkCompressWorkloads(b *testing.B) {
 				Compress(text, cfg)
 			}
 		})
+	}
+}
+
+func TestTextRankBudgetTie(t *testing.T) {
+	// Sentences 0 and 4 have the same mathematical score. The original
+	// sentence-order sums put 4 just ahead of 0.
+	const text = "Apple berry. Berry cherry. Berry cherry. Apple. Apple cherry."
+	got := Compress(text, Config{MaxTokens: 2, TextRankWeight: 1})
+	if !slices.Equal(got.KeptIndices, []int{4}) || got.Compressed != "Apple cherry." {
+		t.Fatalf("kept %v, text %q", got.KeptIndices, got.Compressed)
+	}
+}
+
+func TestTextRankBudgetBoundary(t *testing.T) {
+	scored := []ScoredSentence{{Composite: 1}, {Composite: 1 - 1e-15}, {Composite: 0.5}}
+	for _, tc := range []struct {
+		budget    int
+		ambiguous bool
+	}{{1, false}, {2, false}, {3, true}, {4, true}, {5, false}, {6, false}} {
+		_, got := selectSentences(scored, []int{2, 3, 1}, Config{MaxTokens: tc.budget, TextRankWeight: 1})
+		if got != tc.ambiguous {
+			t.Fatalf("budget %d: ambiguous=%v, want %v", tc.budget, got, tc.ambiguous)
+		}
+	}
+}
+
+// The first maximum delta rounds to opposite sides of 1e-5 when the
+// multiplication is factored. One extra update changes the score by 1.2e-5.
+func TestTextRankConvergenceBoundary(t *testing.T) {
+	tf := []map[string]float64{
+		{"shared": 1, "private": 0.013284985225007033},
+		{"shared": 1},
+		{"shared": 1},
+		{"shared": 1},
+		{"shared": 1},
+		{"shared": 1},
+	}
+	got := NewTextRankScorer().ScoreSentencesWithTF(tf)
+	const want = 0.9999280008639897 // sentence-order accumulation
+	if !(math.Abs(got[0]-want) <= 1e-12) {
+		t.Fatalf("score %.17g, want %.17g", got[0], want)
 	}
 }

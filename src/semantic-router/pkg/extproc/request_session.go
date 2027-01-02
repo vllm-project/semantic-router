@@ -23,8 +23,8 @@ import (
 func namedSession(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) (string, string) {
 	if cfg.HeaderName("session") == "" {
 		if sessionID, header := pinnedSessionID(ctx); sessionID != "" {
-			if parent, _, _ := openCodeSubagentSessions(ctx); parent != "" && header != headers.VSRSessionID {
-				return parent, headers.XParentSessionID
+			if parent, parentHeader, _, _ := openCodeSubagentSessions(ctx); parent != "" && header != headers.VSRSessionID {
+				return parent, parentHeader
 			}
 			return sessionID, header
 		}
@@ -84,7 +84,8 @@ func settleSession(ctx *RequestContext) {
 
 // pinnedSessionID is the session id a request pins and the header that
 // carries it: x-vsr-session-id, else the first client header
-// global.router.headers.session_id_headers accepts.
+// global.router.headers.session_id_headers accepts. For OpenCode that header
+// is x-session-id, read as x-opencode-session-id when the call sends it.
 func pinnedSessionID(ctx *RequestContext) (string, string) {
 	names := ctx.sessionIDHeaders
 	if len(names) == 0 {
@@ -92,6 +93,12 @@ func pinnedSessionID(ctx *RequestContext) (string, string) {
 	}
 	for _, name := range names {
 		if sid := strings.TrimSpace(headerValueCI(ctx, name)); sid != "" {
+			if name == headers.XSessionID {
+				// OpenCode 2.0.19+ sends its cache-sharing session there.
+				if own, header := openCodeSession(ctx); own != "" {
+					return own, header
+				}
+			}
 			return sid, name
 		}
 	}

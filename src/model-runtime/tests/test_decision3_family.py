@@ -759,6 +759,8 @@ def test_every_model_records_goldens_and_kernel_choices(model):
     }
     if model.repo_id == "vllm-sr/d3.1-nano":
         expected, bf16 = {"cpu", "rocm:gfx942", "rocm:gfx950"}, set()
+    elif model.repo_id == "vllm-sr/d3.1-nano-FP8":
+        expected, devices, bf16 = {"cuda:sm_90"}, {"cuda:sm_90"}, set()
     elif model.repo_id == "vllm-sr/d3-edge":
         expected.add("cuda:sm_89")
         devices.add("cuda:sm_89")

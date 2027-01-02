@@ -1606,9 +1606,9 @@ model may use lacks a capability, the failure is final instead of retried.
 Per model: `loading` (resolve, verify, load, identity) → `warming` (golden
 answers) → `ready`, or `failed` with a reason. Readiness is gated on golden
 answers per surface: every built-in revision carries golden requests with
-reference answers per device class (1e-3 on CPU, 0.02 on GPUs; encoder
-embeddings compare by cosine). A recorded hardware-qualified key takes
-precedence over the device-class reference; otherwise the existing device-class
+reference answers per device class, unless its record says why it has none
+(1e-3 on CPU, 0.02 on GPUs; encoder embeddings compare by cosine). A recorded
+hardware-qualified key takes precedence over the device-class reference; otherwise the existing device-class
 reference is used. A selected reference that fails is never replaced by another
 candidate. The tolerance is selected by device class, not reference key.
 Every golden request runs through its
