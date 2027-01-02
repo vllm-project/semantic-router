@@ -102,31 +102,30 @@ func firstYAMLBlock(t *testing.T, path string) string {
 // pages must include the same standalone listener as their English sources
 // and pass standalone validation (#10953).
 func TestValidateConfigTranslatedModelExamplesPassStandalone(t *testing.T) {
-	repoRoot := filepath.Join("..", "..", "..")
 	for _, tc := range []struct {
 		name      string
-		docPath   string
+		enPath    string
+		zhPath    string
 		wantModel string
 	}{
 		{
 			name:      "zh-Hans model-configuration local-chat",
-			docPath:   filepath.Join("installation", "model-configuration.md"),
+			enPath:    filepath.Join("..", "..", "..", "website", "docs", "installation", "model-configuration.md"),
+			zhPath:    filepath.Join("..", "..", "..", "website", "i18n", "zh-Hans", "docusaurus-plugin-content-docs", "current", "installation", "model-configuration.md"),
 			wantModel: "local-chat",
 		},
 		{
 			name:      "zh-Hans custom-models private-chat",
-			docPath:   filepath.Join("installation", "custom-models.md"),
+			enPath:    filepath.Join("..", "..", "..", "website", "docs", "installation", "custom-models.md"),
+			zhPath:    filepath.Join("..", "..", "..", "website", "i18n", "zh-Hans", "docusaurus-plugin-content-docs", "current", "installation", "custom-models.md"),
 			wantModel: "private-chat",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			enPath := filepath.Join(repoRoot, "website", "docs", tc.docPath)
-			zhPath := filepath.Join(repoRoot, "website", "i18n", "zh-Hans", "docusaurus-plugin-content-docs", "current", tc.docPath)
-
-			enExample := firstYAMLBlock(t, enPath)
-			zhExample := firstYAMLBlock(t, zhPath)
+			enExample := firstYAMLBlock(t, tc.enPath)
+			zhExample := firstYAMLBlock(t, tc.zhPath)
 			if !strings.Contains(zhExample, tc.wantModel) {
-				t.Fatalf("first YAML block in %s does not define %q:\n%s", zhPath, tc.wantModel, zhExample)
+				t.Fatalf("first YAML block in %s does not define %q:\n%s", tc.zhPath, tc.wantModel, zhExample)
 			}
 
 			path := filepath.Join(t.TempDir(), "config.yaml")
@@ -143,7 +142,7 @@ func TestValidateConfigTranslatedModelExamplesPassStandalone(t *testing.T) {
 				t.Fatalf("status %d, report %+v: translated example must pass standalone validation", status, report)
 			}
 			if zhExample != enExample {
-				t.Fatalf("first YAML block in %s drifted from %s:\n--- zh-Hans ---\n%s\n--- en ---\n%s", zhPath, enPath, zhExample, enExample)
+				t.Fatalf("first YAML block in %s drifted from %s:\n--- zh-Hans ---\n%s\n--- en ---\n%s", tc.zhPath, tc.enPath, zhExample, enExample)
 			}
 		})
 	}
