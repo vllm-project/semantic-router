@@ -238,28 +238,93 @@ func ProjectCitationHistory(request Request, target WireFormat) (Request, Diagno
 // DropTranslatedSearches leaves out of a request's history the searches the
 // Router translated for its client, which neither vendor's backend can take:
 // OpenAI does not know the call, and Anthropic needs the encrypted results
-// only its own search returns. The answers that used them stay.
+// only its own search returns. The answers that used them stay, without the
+// citations the Router wrote for such a search in the same message.
 func DropTranslatedSearches(request *Request) Diagnostics {
 	holds := func(message Message) bool { return slices.ContainsFunc(message.Content, isTranslatedSearch) }
 	if !slices.ContainsFunc(request.Messages, holds) {
 		return nil
 	}
+	uncited := false
 	messages := make([]Message, 0, len(request.Messages))
 	for _, message := range request.Messages {
 		if holds(message) {
-			message.Content = slices.DeleteFunc(slices.Clone(message.Content), isTranslatedSearch)
+			// translated: the message holds a search the Router wrote in
+			// Anthropic's form, the only one it writes citations beside.
+			translated := false
+			message.Content = slices.DeleteFunc(slices.Clone(message.Content), func(content Content) bool {
+				drop := isTranslatedSearch(content)
+				translated = translated || drop && content.ServerToolFormat() == AnthropicMessagesV1
+				return drop
+			})
 			if len(message.Content) == 0 {
 				continue
+			}
+			if translated {
+				for index := range message.Content {
+					if message.Content[index].Kind != ContentText {
+						continue
+					}
+					var removed bool
+					message.Content[index].Raw, removed = withoutTranslatedCitations(message.Content[index])
+					uncited = uncited || removed
+				}
 			}
 		}
 		messages = append(messages, message)
 	}
 	request.Messages = messages
 	request.Generation++ // The source bytes still carry the searches.
-	return Diagnostics{{
+	diagnostics := Diagnostics{{
 		Source: request.Trusted.SourceFormat, Field: "content.server_tool", Action: DiagnosticDropped,
 		Reason: "searches the Router translated from another vendor's are left out of the history, as no backend can take them",
 	}}
+	if uncited {
+		diagnostics = append(diagnostics, Diagnostic{
+			Source: request.Trusted.SourceFormat, Field: "content.citations", Action: DiagnosticDropped,
+			Reason: "citations the Router wrote for a translated search are left out with it; the cited text stays",
+		})
+	}
+	return diagnostics
+}
+
+// withoutTranslatedCitations takes out of a text block's Anthropic citations
+// those the Router writes for a translated search: a
+// web_search_result_location with no encrypted_index, as only Anthropic can
+// index its own results. The Router writes the index as the empty string; a
+// client may send it back as null or leave it out. It keeps every other
+// citation, and reports whether it took any out.
+func withoutTranslatedCitations(content Content) (json.RawMessage, bool) {
+	if len(content.Raw) == 0 || content.ServerToolFormat() != AnthropicMessagesV1 {
+		return content.Raw, false
+	}
+	var citations []json.RawMessage
+	if json.Unmarshal(content.Raw, &citations) != nil {
+		return content.Raw, false
+	}
+	kept := make([]json.RawMessage, 0, len(citations))
+	for _, citation := range citations {
+		var location struct {
+			Type           string `json:"type"`
+			EncryptedIndex string `json:"encrypted_index"`
+		}
+		if json.Unmarshal(citation, &location) == nil && location.Type == "web_search_result_location" &&
+			location.EncryptedIndex == "" {
+			continue
+		}
+		kept = append(kept, citation)
+	}
+	switch {
+	case len(kept) == len(citations):
+		return content.Raw, false
+	case len(kept) == 0:
+		return nil, true
+	}
+	encoded, err := json.Marshal(kept)
+	if err != nil {
+		return content.Raw, false
+	}
+	return encoded, true
 }
 
 func isTranslatedSearch(content Content) bool {

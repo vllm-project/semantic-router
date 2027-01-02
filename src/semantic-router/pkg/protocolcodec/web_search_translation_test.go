@@ -125,3 +125,70 @@ func TestTranslatedSearchesSentBackAreDropped(t *testing.T) {
 		}
 	}
 }
+
+// The citations the Router wrote for a translated search go with it when a
+// Messages client sends the reply back. A Messages backend gets the answer
+// without them, a Responses backend as before, and a Chat backend, which
+// takes no server tool content, is no longer refused for what they left on
+// the text.
+func TestTranslatedSearchCitationsSentBackAreDropped(t *testing.T) {
+	engine := NewBuiltinEngine()
+	gpt := `{"id":"resp_1","object":"response","created_at":1,"model":"m","status":"completed","output":[` +
+		`{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"go release"}},` +
+		`{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Go 1.27.4 is current.",` +
+		`"annotations":[{"type":"url_citation","url":"https://go.dev/","title":"Go","start_index":0,"end_index":9}]}]}],` +
+		`"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}`
+	reply, err := engine.TranslateResponse(llmprotocol.OpenAIResponsesV1, llmprotocol.AnthropicMessagesV1, []byte(gpt), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if err = json.Unmarshal(reply.Body, &message); err != nil {
+		t.Fatal(err)
+	}
+	if blocks := string(message.Content); !strings.Contains(blocks, `"id":"`+llmprotocol.TranslatedAnthropicSearchPrefix) ||
+		!strings.Contains(blocks, `"encrypted_index":""`) {
+		t.Fatalf("the reply carries no translated search with a citation: %s", blocks)
+	}
+	sentBack := `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"Which Go release is current?"},` +
+		`{"role":"assistant","content":` + string(message.Content) + `},{"role":"user","content":"And before it?"}]}`
+	for _, backend := range []struct {
+		format        llmprotocol.WireFormat
+		turns, answer string
+	}{
+		{llmprotocol.AnthropicMessagesV1, "messages", `{"role":"assistant","content":[{"type":"text","text":"Go 1.27.4 is current."}]}`},
+		{llmprotocol.OpenAIResponsesV1, "input", `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Go 1.27.4 is current.","annotations":[]}]}`},
+		{llmprotocol.OpenAIChatV1, "messages", `{"role":"assistant","content":"Go 1.27.4 is current."}`},
+	} {
+		result, err := engine.TranslateRequest(llmprotocol.AnthropicMessagesV1, backend.format, []byte(sentBack), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", backend.format, err)
+		}
+		var body map[string]json.RawMessage
+		var turns []json.RawMessage
+		if err = json.Unmarshal(result.Body, &body); err == nil {
+			err = json.Unmarshal(body[backend.turns], &turns)
+		}
+		if err != nil || len(turns) != 3 {
+			t.Fatalf("%s: backend body %s: %v", backend.format, result.Body, err)
+		}
+		requireJSONEqual(t, string(backend.format)+" answer", turns[1], backend.answer)
+		searches, citations := 0, 0
+		for _, diagnostic := range result.Diagnostics {
+			if diagnostic.Action != llmprotocol.DiagnosticDropped {
+				continue
+			}
+			switch diagnostic.Field {
+			case "content.server_tool":
+				searches++
+			case "content.citations":
+				citations++
+			}
+		}
+		if searches != 1 || citations != 1 {
+			t.Fatalf("%s: %d search drops and %d citation drops reported, want one of each: %+v", backend.format, searches, citations, result.Diagnostics)
+		}
+	}
+}
