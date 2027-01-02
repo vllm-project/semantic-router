@@ -24,9 +24,10 @@ func (r *OpenAIRouter) projectRequestForBackend(
 }
 
 // projectionGuard gets each request before its projections, and what it returns is
-// called after them. What a projection leaves as it is, it shares with everybody
-// who reads the request, so none may write into what it was given. The tests hold
-// every projection to that.
+// called after them: once for those here, and once for those that the encoder runs
+// itself. What a projection leaves as it is, it shares with everybody who reads the
+// request, so none may write into what it was given. The tests hold every
+// projection to that.
 var projectionGuard = func(llmprotocol.Request) (after func()) { return func() {} }
 
 func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
@@ -86,11 +87,12 @@ func (r *OpenAIRouter) projectRequestForBackendWithDiagnostics(
 	projected, bindingDiagnostics := r.projectBlockBinding(projected, model, target)
 	projected = r.projectControlTokens(projected, model)
 	projected, extraContentDiagnostics := r.projectToolCallExtraContent(ctx, projected, model, target)
+	projected, messageExtraDiagnostics := r.projectMessageExtraContent(projected, model, target)
 	projected = r.projectToolCallIDs(ctx, projected, model)
 	projected = r.projectReasoningSigners(ctx, projected, model, target)
 	return projected, slices.Concat(budgetDiagnostics, thinkingDiagnostics, changeDiagnostics, systemDiagnostics, signatureDiagnostics, reasoningDiagnostics, historyDiagnostics, verbosityDiagnostics,
 		metadataDiagnostics, samplingDiagnostics, toolChoiceDiagnostics, fileDiagnostics, imageDiagnostics, storeDiagnostics, capabilityDiagnostics, serverToolDiagnostics,
-		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics), err
+		customToolDiagnostics, cacheDiagnostics, displayDiagnostics, bindingDiagnostics, otherDiagnostics, extraContentDiagnostics, messageExtraDiagnostics), err
 }
 
 // projectConversationChanges sends the changes a Messages client made in the

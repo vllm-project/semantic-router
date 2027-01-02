@@ -349,6 +349,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
+	// The outcome of a call settles its circuit breaker's probe; one that is
+	// left was the probe of a candidate dropped before its call.
+	defer orch.ReleaseUncalled(ctx.FallbackRecord)
 	attemptCtx := callCtx
 	if orch != nil {
 		var cancel context.CancelFunc
@@ -371,6 +374,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origRateLimitCtx := ctx.RateLimitCtx
 	origDiags, origReplyLosses := ctx.ProtocolDiagnostics, ctx.replyLosses
 	origTargetFormat := ctx.TargetFormat
+	origRefusal := ctx.providerRefusal
 	var candidateSucceeded bool
 	defer func() {
 		ctx.TraceContext = origTraceContext
@@ -380,6 +384,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
 			ctx.ProtocolDiagnostics, ctx.replyLosses = origDiags, origReplyLosses
+			ctx.providerRefusal = origRefusal
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -517,6 +522,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 {
 		// A streaming client's answer is rendered from this response.
 		candidateResponse = protocolcodec.AnthropicReplyIdentifiers(dispatch.targetFormat, candidateResponse)
+	}
+
+	before := dispatchState{rateLimit: origRateLimitCtx, diagnostics: origDiags}
+	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, &attemptOutcome, commit, before); retried != nil {
+		candidateSucceeded = true
+		return retried, evalResult, nil
 	}
 
 	var responseBody []byte
@@ -925,6 +936,7 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
 	r.keepPromptCached(&projected, ctx, dispatch.targetFormat, model)
+	defer projectionGuard(projected)()
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err

@@ -74,6 +74,7 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr connect antigravity`](#vllm-sr-connect-antigravity) | Route Antigravity's model calls through the gateway, in the gateway mode of |
 | [`vllm-sr connect claude-code`](#vllm-sr-connect-claude-code) | Route Claude Code's model calls through the gateway. |
 | [`vllm-sr connect codex`](#vllm-sr-connect-codex) | Route Codex through the gateway, with a profile or (--app) as its default. |
+| [`vllm-sr connect copilot-cli`](#vllm-sr-connect-copilot-cli) | Route Copilot CLI's model calls through the gateway, as its |
 | [`vllm-sr connect deepseek-harness`](#vllm-sr-connect-deepseek-harness) | Route DeepSeek Harness's model calls through the gateway, as a provider in |
 | [`vllm-sr connect openclaw`](#vllm-sr-connect-openclaw) | Route OpenClaw's model calls through the gateway, as a provider in its |
 | [`vllm-sr connect opencode`](#vllm-sr-connect-opencode) | Route OpenCode's model calls through the gateway, as a provider in its |
@@ -1039,7 +1040,7 @@ its user configuration, ~/.gemini/config/config.json.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
 | `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
@@ -1063,7 +1064,7 @@ Route Claude Code's model calls through the gateway.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--vsr / --no-vsr` | Also set up vSR (System One) beside the agent when the listener publishes a System One model: install its plugin and point it there. Default: true. |
 | `--vsr-source TEXT` | Where the vSR plugin installs from: a marketplace's owner/repo, Git URL, or a local checkout.  [default: vllm-project/semantic-router] |
 | `--yes` | Write without asking. Default: false. |
@@ -1098,7 +1099,7 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--vsr / --no-vsr` | Also set up vSR (System One) beside the agent when the listener publishes a System One model: install its plugin and point it there. Default: true. |
 | `--vsr-source TEXT` | Where the vSR plugin installs from: a marketplace's owner/repo, Git URL, or a local checkout.  [default: vllm-project/semantic-router] |
 | `--yes` | Write without asking. Default: false. |
@@ -1112,6 +1113,31 @@ The default is what the Codex app reads, and the Codex CLI without --profile.
 | `--app` | Write the gateway as the default of Codex's shared config.toml in place of a profile, since the Codex app reads that file and no profile. This changes the default for the Codex CLI too; --undo takes it back. Default: false. |
 | `--delegate CHOICE` | Also let Codex ask Claude Code, read-only, through Claude Code's own MCP server, which answers on Claude Code's own login or key. Choices: claude-code. |
 | `--delegate-edits` | With --delegate claude-code, also add a skill that hands Claude Code one task that may edit files: claude -p, which Codex asks to run outside its sandbox. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr connect copilot-cli` {#vllm-sr-connect-copilot-cli}
+
+```text
+Usage: vllm-sr connect copilot-cli [OPTIONS] [HARNESS_ARGS]...
+```
+
+Route Copilot CLI's model calls through the gateway, as its
+bring-your-own-key provider, from a shell file in its home.
+
+| Parameter | Description |
+| --- | --- |
+| `--config FILE` | The Router configuration: its first listener is the gateway, and it is checked for what the harness needs. Never edited.  [default: config.yaml] |
+| `--base-url TEXT` | The gateway's origin; otherwise derived from --config. |
+| `--serve / --no-serve` | Start the Router with vllm-sr serve --config when nothing answers at the configuration's first listener. Never with --base-url. Default: true. |
+| `--model TEXT` | The entrypoint the harness asks for.  [default: vllm-sr/auto] |
+| `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
+| `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
+| `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
+| `--yes` | Write without asking. Default: false. |
+| `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
+| `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
+| `[HARNESS_ARGS]...` | Optional argument. Type: text. Accepts multiple values. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr connect deepseek-harness` {#vllm-sr-connect-deepseek-harness}
@@ -1132,7 +1158,7 @@ a dsh profile's patch that new sessions start on.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
 | `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
@@ -1158,7 +1184,7 @@ openclaw.json that becomes its default model.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
@@ -1181,7 +1207,7 @@ opencode.json that new sessions start on.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
 | `--launch` | Start the harness through the gateway for this session only, writing none of its settings; arguments after -- go to the harness. Default: false. |
@@ -1205,7 +1231,7 @@ Route Pi's model calls through the gateway, as a provider in its models.json.
 | `--api-key-env TEXT` | The variable that holds the listener's API key.  [default: VLLM_SR_API_KEY] |
 | `--dry-run` | Print the plan and the changes without writing anything. Default: false. |
 | `--undo` | Take back what earlier runs set; keys changed since are left as they are. Default: false. |
-| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. Claude Code, Codex and Pi then budget with it instead of a window of their own.  [x&gt;=1] |
+| `--context-window INTEGER RANGE` | The smallest context window, in tokens, of the models the gateway can pick; by default read from the configuration's model cards. The harness then budgets with it instead of a window of its own.  [x&gt;=1] |
 | `--yes` | Write without asking. Default: false. |
 | `--check` | Then run the harness itself once on a tiny task through the gateway, with what was written (or, with --dry-run, would be), and report each step. Spends a few short model calls on your login or key. Default: false. |
 | `--key-command CMD` | A shell command that prints the listener's API key, in place of --api-key-env: written as the harness's own key helper (Claude Code's apiKeyHelper, the Codex provider's auth command, Pi's "!command" apiKey), which the harness runs itself: Claude Code and Codex again every 5 minutes by default, Pi before each request. connect itself runs it only when it calls the gateway, and never shows or writes what it prints. |
@@ -1241,8 +1267,8 @@ Show what connect manages for each harness now, and whether it still holds.
 
 Read from the undo records beside Claude Code's settings (user and project),
 in the Codex home, Pi's agent directory, OpenCode's and OpenClaw's
-configuration, each DeepSeek Harness profile and Antigravity's
-configuration; the gateway gets one short request per connection.
+configuration, each DeepSeek Harness profile, Antigravity's configuration
+and Copilot CLI's home; the gateway gets one short request per connection.
 
 | Parameter | Description |
 | --- | --- |
@@ -2089,8 +2115,8 @@ configuration is retained.
 MODEL overrides the configured default judgment deployment's artifact.
 Omitting MODEL preserves that deployment (a new configuration uses Vela 3.0
 vela3-fast). Only explicit model, placement and engine options override saved
-settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype
-and --enable-shared-context set the deployment's engine arguments.
+settings: --max-num-seqs, --max-num-batched-tokens, --batch-window-ms, --dtype,
+--enable-shared-context and --batch-invariant set the deployment's engine arguments.
 Backend LLMs, named deployments, listeners and API grants belong in --config.
 
 | Parameter | Description |
@@ -2131,6 +2157,7 @@ Backend LLMs, named deployments, listeners and API grants belong in --config.
 | `--batch-window-ms FLOAT RANGE` | How long the model runtime waits after the first request to collect more (runtime default 2.0).  [0&lt;=x&lt;=1000] |
 | `--dtype CHOICE` | Precision the model computes in; auto (the runtime default) is the one it was published in. Choices: auto, float32, bfloat16, float16. |
 | `--enable-shared-context / --no-enable-shared-context` | Compute the shared state of a multi-question decision request once (runtime default: on where the model family's records show no accuracy loss, Decision 2.0). |
+| `--batch-invariant / --no-batch-invariant` | Answer every row the same alone or in any batch; needs --dtype auto and no shared context (runtime default: off). |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr status` {#vllm-sr-status}

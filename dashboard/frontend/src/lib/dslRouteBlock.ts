@@ -9,7 +9,8 @@ const FORM_OPTIONS = new Set(['description'])
 const OPENERS = new Set(['(', '[', '{'])
 const CLOSERS = new Set([')', ']', '}'])
 // dslLexer rules (pkg/dsl/parser.go): comment or whitespace, number, string, ident, symbol.
-const TOKEN = /(#[^\n]*|\s+)|([+-]?\d+(?:\.\d+)?)|("(?:[^"\\]|\\.)*")|([A-Za-z_][\w\-./]*)|./y
+// With the s flag, a backslash escapes any character, also the \r of a CRLF line break.
+const TOKEN = /(#[^\n]*|\s+)|([+-]?\d+(?:\.\d+)?)|("(?:[^"\\]|\\.)*")|([A-Za-z_][\w\-./]*)|./sy
 
 type TokenKind = 'number' | 'string' | 'ident' | 'symbol'
 

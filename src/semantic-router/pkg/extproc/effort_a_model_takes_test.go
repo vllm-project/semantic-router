@@ -185,8 +185,9 @@ func TestNoneIsNoSwitch(t *testing.T) {
 	}
 }
 
-// The Messages API has no effort below low. A Claude that can stop thinking does
-// so for none, and any other thinks as little as it can.
+// The Messages API has no effort below low. A Claude that is known to stop thinking, by
+// its family or without one by its efforts, does so for none. Any other thinks as little
+// as it can, and the client hears of it.
 func TestAClaudeIsAskedForAnEffortOfItsAPI(t *testing.T) {
 	for _, test := range []struct{ settings, asked, effort, thinking string }{
 		{"", "none", "low", ""},
@@ -195,15 +196,22 @@ func TestAClaudeIsAskedForAnEffortOfItsAPI(t *testing.T) {
 		{"reasoning_efforts: [low, medium, high], ", "xhigh", "high", ""},
 		{"reasoning: {family: claude-effort-opt-in}, ", "none", "", "disabled"},
 		{"reasoning: {family: claude-effort-always-on}, ", "none", "low", ""},
+		{"reasoning_efforts: [none, low, medium, high], ", "none", "", "disabled"},
+		{"reasoning_efforts: [none, low, medium, high], ", "minimal", "low", ""},
+		{"reasoning_efforts: [none, low, medium, high], ", "xhigh", "high", ""},
+		{"reasoning_efforts: [low, medium, high], ", "none", "low", ""},
+		{"reasoning_efforts: [none, low, high], reasoning: {family: claude-effort-always-on}, ", "none", "low", ""},
 	} {
 		router := effortRouter(t, "messages", test.settings)
-		response, _ := sendThroughPlugins(t, router, "/v1/chat/completions",
+		response, ctx := sendThroughPlugins(t, router, "/v1/chat/completions",
 			fmt.Sprintf(`{"model":"model","max_completion_tokens":64,"reasoning_effort":%q,"messages":[{"role":"user","content":"Hi."}]}`, test.asked))
 		sent := forwardedJSON(t, response)
 		output, _ := sent["output_config"].(map[string]any)
 		thinking, _ := sent["thinking"].(map[string]any)
 		require.Equal(t, test.effort, fmt.Sprint(firstNonNil(output["effort"], "")), "%+v", test)
 		require.Equal(t, test.thinking, fmt.Sprint(firstNonNil(thinking["type"], "")), "%+v", test)
+		told := slices.ContainsFunc(ctx.ProtocolDiagnostics, func(d llmprotocol.Diagnostic) bool { return strings.HasPrefix(d.Reason, "no way is known") })
+		require.Equal(t, test.asked == "none" && test.thinking == "", told, "%+v", test)
 	}
 }
 

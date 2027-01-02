@@ -33,34 +33,34 @@ type pluginConfigCompiler func(*Compiler, map[string]Value) (interface{}, bool)
 
 var pluginConfigCompilers = map[string]pluginConfigCompiler{
 	"system_prompt": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return c.compileSystemPromptPluginConfig(fields), true
+		return compilePluginFields(c, "system_prompt", fields)
 	},
 	"response_cache": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return compileStrictPluginFields(c, "response_cache", fields, &config.ResponseCachePluginConfig{})
+		return compilePluginFields(c, "response_cache", fields)
 	},
 	"context": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return compileStrictPluginFields(c, "context", fields, &config.ContextPluginConfig{})
+		return compilePluginFields(c, "context", fields)
 	},
 	"prompt_cache": compilePromptCachePluginConfig,
 	// masking decodes its fields as written: hand-mapping them would only add
 	// a place to forget one (#3566).
 	"masking": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return compileStrictPluginFields(c, "masking", fields, &config.MaskingPluginConfig{})
+		return compilePluginFields(c, "masking", fields)
 	},
 	"response_guard": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return compileStrictPluginFields(c, "response_guard", fields, &config.ResponseGuardPluginConfig{})
+		return compilePluginFields(c, "response_guard", fields)
 	},
 	"header_mutation": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return c.compileHeaderMutationPluginConfig(fields), true
+		return compilePluginFields(c, "header_mutation", fields)
 	},
 	"router_replay": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
 		return c.compileRouterReplayPluginConfig(fields)
 	},
 	"fast_response": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return c.compileFastResponsePluginConfig(fields), true
+		return compilePluginFields(c, "fast_response", fields)
 	},
 	"request_params": func(c *Compiler, fields map[string]Value) (interface{}, bool) {
-		return c.compileRequestParamsPluginConfig(fields), true
+		return compilePluginFields(c, "request_params", fields)
 	},
 	"tools": compileToolsPluginConfig,
 }
@@ -84,12 +84,11 @@ func compilePromptCachePluginConfig(
 	c *Compiler,
 	fields map[string]Value,
 ) (interface{}, bool) {
-	cfg, err := decodePromptCachePluginFields(fields)
-	if err != nil {
+	if _, err := decodePromptCachePluginFields(fields); err != nil {
 		c.addError(Position{}, "%v", err)
 		return nil, false
 	}
-	return cfg, true
+	return fieldsToMap(fields), true
 }
 
 func decodePromptCachePluginFields(
@@ -109,60 +108,28 @@ func decodePromptCachePluginFields(
 	return cfg, nil
 }
 
-func (c *Compiler) compileHeaderMutationPluginConfig(fields map[string]Value) config.HeaderMutationPluginConfig {
-	return config.HeaderMutationPluginConfig{
-		Add:    compileHeaderPairs(fields["add"]),
-		Update: compileHeaderPairs(fields["update"]),
-		Delete: stringArrayValue(fields["delete"]),
-	}
-}
-
-func compileHeaderPairs(value Value) []config.HeaderPair {
-	array, ok := value.(ArrayValue)
-	if !ok {
-		return nil
-	}
-	result := make([]config.HeaderPair, 0, len(array.Items))
-	for _, item := range array.Items {
-		object, ok := item.(ObjectValue)
-		if !ok {
-			continue
-		}
-		name, nameOK := getStringField(object.Fields, "name")
-		value, valueOK := getStringField(object.Fields, "value")
-		if nameOK && valueOK {
-			result = append(result, config.HeaderPair{Name: name, Value: value})
-		}
-	}
-	return result
-}
-
-func stringArrayValue(value Value) []string {
-	array, ok := value.(ArrayValue)
-	if !ok {
-		return nil
-	}
-	result := make([]string, 0, len(array.Items))
-	for _, item := range array.Items {
-		if text, ok := item.(StringValue); ok {
-			result = append(result, text.V)
-		}
-	}
-	return result
-}
-
-// compileStrictPluginFields decodes a plugin's fields as the Router loads its
-// configuration, refusing a field the payload does not declare.
-func compileStrictPluginFields(c *Compiler, pluginType string, fields map[string]Value, target interface{}) (interface{}, bool) {
-	payload, err := config.NewStructuredPayload(fieldsToMap(fields))
+// compilePluginFields keeps a plugin's fields as written, once they decode as
+// the Router decodes them at load: a type that refuses a field it does not
+// declare refuses it here too. A plugin merges field by field into the one it
+// inherits: encoding the decoded struct instead would write enabled: false
+// where the fields leave it to the plugin below, and drop a false, 0 or [] that
+// overrides it.
+func compilePluginFields(c *Compiler, pluginType string, fields map[string]Value) (interface{}, bool) {
+	raw := fieldsToMap(fields)
+	spec, _ := config.DecisionPlugins.Lookup(pluginType)
+	payload, err := config.NewStructuredPayload(raw)
 	if err == nil {
-		err = payload.DecodeIntoStrict(target)
+		decode := payload.DecodeInto
+		if spec.Strict {
+			decode = payload.DecodeIntoStrict
+		}
+		err = decode(spec.NewPayload())
 	}
 	if err != nil {
 		c.addError(Position{}, "invalid %s configuration: %v", pluginType, err)
 		return nil, false
 	}
-	return target, true
+	return raw, true
 }
 
 func (c *Compiler) buildPluginConfigValue(pluginType string, fields map[string]Value) (interface{}, bool) {
@@ -175,20 +142,6 @@ func (c *Compiler) buildPluginConfigValue(pluginType string, fields map[string]V
 	}
 	c.addError(Position{}, "unknown plugin type %q", pluginType)
 	return nil, false
-}
-
-func (c *Compiler) compileSystemPromptPluginConfig(fields map[string]Value) config.SystemPromptPluginConfig {
-	cfg := config.SystemPromptPluginConfig{}
-	if v, ok := getStringField(fields, "system_prompt"); ok {
-		cfg.SystemPrompt = v
-	}
-	if v, ok := getBoolField(fields, "enabled"); ok {
-		cfg.Enabled = &v
-	}
-	if v, ok := getStringField(fields, "mode"); ok {
-		cfg.Mode = v
-	}
-	return cfg
 }
 
 func (c *Compiler) compileRouterReplayPluginConfig(fields map[string]Value) (interface{}, bool) {
@@ -208,41 +161,4 @@ func (c *Compiler) compileRouterReplayPluginConfig(fields map[string]Value) (int
 		return nil, false
 	}
 	return raw, true
-}
-
-func (c *Compiler) compileFastResponsePluginConfig(fields map[string]Value) config.FastResponsePluginConfig {
-	cfg := config.FastResponsePluginConfig{}
-	if v, ok := getBoolField(fields, "enabled"); ok {
-		cfg.Enabled = &v
-	}
-	if v, ok := getStringField(fields, "message"); ok {
-		cfg.Message = v
-	}
-	if v, ok := getBoolField(fields, "block"); ok {
-		cfg.Block = v
-	}
-	return cfg
-}
-
-func (c *Compiler) compileRequestParamsPluginConfig(fields map[string]Value) config.RequestParamsPluginConfig {
-	cfg := config.RequestParamsPluginConfig{}
-	if value, exists := fields["default_max_tokens"]; exists {
-		if integer, ok := value.(IntValue); ok && integer.V > 0 {
-			cfg.DefaultMaxTokens = config.FixedOutputTokenDefault(integer.V)
-		} else if text, ok := value.(StringValue); ok && text.V == "auto" {
-			cfg.DefaultMaxTokens = &config.OutputTokenDefault{Auto: true}
-		} else {
-			c.addError(Position{}, "request_params.default_max_tokens must be a positive integer or auto")
-		}
-	}
-	if v, ok := getStringArrayField(fields, "blocked_params"); ok {
-		cfg.BlockedParams = v
-	}
-	if v, ok := getIntField(fields, "max_tokens_limit"); ok {
-		cfg.MaxTokensLimit = &v
-	}
-	if v, ok := getIntField(fields, "max_n"); ok {
-		cfg.MaxN = &v
-	}
-	return cfg
 }

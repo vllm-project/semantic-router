@@ -84,12 +84,13 @@ def test_forward_keeps_one_independent_last_token_per_row(lib, batch):
         return ids
 
     lib.llama_batch_get_one.side_effect = tokens
-    lib.llama_get_embeddings_ith.return_value = row
+    lib.llama_get_embeddings_seq.return_value = row
     model = engine.LlamaCppEngine().load(
         SPEC, CPUAccelerator(), CPU, EngineOptions(threads=3)
     )
     config = lib.llama_context_default_params.return_value
     assert config.embeddings and config.n_threads_batch == 3
+    assert config.pooling_type == lib.LLAMA_POOLING_TYPE_LAST
     assert config.attention_type == lib.LLAMA_ATTENTION_TYPE_NON_CAUSAL
     assert config.n_ubatch == SPEC.max_input_tokens
     assert lib.llama_model_default_params.return_value.n_gpu_layers == 0

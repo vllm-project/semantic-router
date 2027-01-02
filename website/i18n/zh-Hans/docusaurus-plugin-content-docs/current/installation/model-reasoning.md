@@ -151,7 +151,7 @@ providers:
 - **Messages 客户端的 `thinking.type: disabled`** 会以 `none` 发给推理家族没有关闭开关或没有家族的模型。没有这个列表时，Router 会拒绝这样的请求。
 - **有推理家族时，** 列表会收窄它。家族的级别是对模型有区别的那些 effort。决策只能请求同时在两者中的 effort，Router 在加载配置时检查这一点。
 
-Messages 后端不需要为此列出：Claude 收到 `minimal` 时按 `low` 处理；收到 `none` 时，如果其家族说明可以关闭思考则关闭，否则使用 `low`。
+Messages 后端不需要为 effort 列出：Claude 收到 `minimal` 时按 `low` 处理。收到 `none` 时，如果其家族说明可以关闭思考，或者没有家族而列表包含 `none`，则关闭思考，否则使用 `low`。
 
 ## 先提高 effort，再换模型 {#raise-the-effort-before-the-model}
 

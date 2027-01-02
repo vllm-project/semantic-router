@@ -168,6 +168,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	}
 	countServedTurn(ctx, nil)
 	r.finishNativeFallbackResponse(ctx, "")
+	// The refusal of a fallback candidate hands on the session the candidate
+	// has taken over by now, and Replay's last word on the answer names it.
+	r.noteStreamedRefusal(ctx)
 	plan.commit()
 	response := heldStreamPart(frames)
 	if options := plan.headerOptions(); len(options) > 0 {
@@ -175,6 +178,9 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	}
 	if warnings, ok := bufferedWarnings(ctx); ok {
 		setResponseBodyHeaderOverwrite(response, headers.VSRWarnings, warnings)
+	}
+	if reason := refusalFinishReason(ctx); reason != "" {
+		setResponseBodyHeaderOverwrite(response, headers.VSRFinishReason, reason)
 	}
 	return response
 }
@@ -349,7 +355,7 @@ func heldStreamFailure(ctx *RequestContext, streamErr error) *llmprotocol.Protoc
 		return protocolError
 	}
 	return llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete",
-		"the model's stream ended before the answer was complete", streamErr)
+		"The model's stream ended before the answer was complete. You can retry your request.", streamErr)
 }
 
 // heldStreamFailureReason is why the record of a held stream that ended
