@@ -80,6 +80,7 @@ func (l *WorkflowsLooper) callWorkflowAgentAfterTool(
 	state *workflowPendingToolState,
 	toolMessages []map[string]interface{},
 ) (*ModelResponse, *openai.ChatCompletionNewParams, error) {
+	followTurnToolChoice(state, req.OriginalRequest)
 	assistantMessage, err := workflowAssistantMessageFromRaw(state.AssistantRaw)
 	if err != nil {
 		return nil, nil, err

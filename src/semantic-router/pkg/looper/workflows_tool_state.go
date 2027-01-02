@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -738,6 +739,41 @@ func (l *WorkflowsLooper) claimWorkflowToolState(
 		return nil, fmt.Errorf("workflow tool state %q not found or expired", stateID)
 	}
 	return claim, nil
+}
+
+// followTurnToolChoice gives the stored requests the tool choice of the turn
+// that brings the results. A client that forced the call on the first turn
+// stops forcing it here; kept, the first choice makes every later call one
+// more tool call. A stored request without tools takes no choice. The tools
+// stay those of the first turn, so a choice that names another tool is dropped.
+func followTurnToolChoice(state *workflowPendingToolState, turn *openai.ChatCompletionNewParams) {
+	if turn == nil {
+		return
+	}
+	for _, stored := range []*openai.ChatCompletionNewParams{state.OriginalRequest, state.StepRequest, state.AgentRequest} {
+		if stored == nil {
+			continue
+		}
+		if len(stored.Tools) > 0 {
+			stored.ToolChoice = turn.ToolChoice
+			stored.ParallelToolCalls = turn.ParallelToolCalls
+			if named := turn.ToolChoice.OfChatCompletionNamedToolChoice; named != nil &&
+				!slices.ContainsFunc(stored.Tools, func(tool openai.ChatCompletionToolParam) bool {
+					return tool.Function.Name == named.Function.Name
+				}) {
+				stored.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{}
+			}
+		}
+		if len(stored.Functions) > 0 {
+			stored.FunctionCall = turn.FunctionCall
+			if named := turn.FunctionCall.OfFunctionCallOption; named != nil &&
+				!slices.ContainsFunc(stored.Functions, func(function openai.ChatCompletionNewParamsFunction) bool {
+					return function.Name == named.Name
+				}) {
+				stored.FunctionCall = openai.ChatCompletionNewParamsFunctionCallUnion{}
+			}
+		}
+	}
 }
 
 func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
