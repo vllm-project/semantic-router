@@ -318,6 +318,7 @@ jobs:
     uses: ./.github/workflows/test-tools.yml
     with:
       batch: ${{ toJSON(fromJSON(needs.plan.outputs.dispatch)['tools'][matrix.label]) }}
+      model_runtime_receipt_sha256: ${{ needs.plan.outputs.model_runtime_receipt_sha256 }}
     secrets: inherit
 
   e2e-router:
@@ -383,6 +384,26 @@ jobs:
       reconciled_revision: ${{ steps.reconcile.outputs.reconciled_revision }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Gate rechecks PR selection against the registry and E2E profile registrations.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |-
+            e2e/profiles/all/imports.go
+            tools/agent/domains.yaml
+            tools/ci/check_ci_gate.py
+            tools/ci/ci_plan.py
+            tools/ci/ci_policy.py
+            tools/ci/ci_results.py
+            tools/ci/classify_pr_changes.py
+            tools/ci/domain_registry.py
+            tools/ci/execution_batches.py
+            tools/ci/execution_targets.py
+            tools/ci/execution_targets.yaml
+            tools/ci/executor_contract.py
+            tools/ci/provider_mocker_image.py
+            tools/ci/release_guard_waiver.py
+            tools/ci/verification_catalog.py
+            tools/ci/verification_catalog.yaml
       - run: python3 -m pip install PyYAML==6.0.3
       - uses: actions/download-artifact@v4
         with:

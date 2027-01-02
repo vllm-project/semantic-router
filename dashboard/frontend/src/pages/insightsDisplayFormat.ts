@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { formatMinutesSeconds } from '../utils/dateTime'
+
 /** Re-renders on an interval so relative times stay fresh. */
 export function useNow(intervalMs = 15_000) {
   const [now, setNow] = useState(() => Date.now())
@@ -28,8 +30,7 @@ export function formatLatency(ms?: number): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '-'
   if (ms < 1_000) return `${Math.round(ms)}ms`
   if (ms < 60_000) return `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)}s`
-  const minutes = Math.floor(ms / 60_000)
-  return `${minutes}m ${Math.round((ms % 60_000) / 1_000)}s`
+  return formatMinutesSeconds(ms / 1_000)
 }
 
 export function formatTokenCount(value?: number): string {

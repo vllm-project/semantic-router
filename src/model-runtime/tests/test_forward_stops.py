@@ -21,6 +21,7 @@ import time
 import pytest
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.families.decision3.family import Decision3Model
 from vllm_srun.families.multimodal_embedding.model import GraphOmniModel
 from vllm_srun.plugins import registry
 from vllm_srun.runtime import INLINE_PLAN_BYTES, Runtime
@@ -84,8 +85,18 @@ def test_a_stopped_forward_leaves_nothing_behind(package):
 
         for golden in served.family.golden(served.package):
             surface, body = golden["surface"], golden["body"]
+            model = served.model
+            costs = (
+                dict(model._token_seconds)
+                if isinstance(model, Decision3Model)
+                else None
+            )
             status, before = asyncio.run(runtime.call(surface, body))
             assert status == 200, before
+            # The baseline's timing can change the next batch shape and its rounding.
+            # Undo only that measurement, before the forward we are testing.
+            if costs is not None:
+                model._token_seconds.update(costs)
             ran.clear()
             handles = [
                 point.register_forward_pre_hook(deadline_passes) for point in points
@@ -98,6 +109,8 @@ def test_a_stopped_forward_leaves_nothing_behind(package):
             assert len(ran) == 1, "the forward ran past the layer after its deadline"
             assert "deadline_exceeded" in str(stopped), stopped
             assert served.scheduler.failure is None
+            if costs is not None:
+                assert model._token_seconds == costs
             status, after = asyncio.run(runtime.call(surface, body))
             assert status == 200, after
             assert served.model.golden_values(
@@ -194,7 +207,8 @@ def test_a_client_that_leaves_a_request_run_on_its_planning_thread_stops_its_bat
         max_num_seqs=1,
         max_num_batched_tokens=8,
     )
-    runtime = Runtime(ServeConfig(models=(model,), result_cache_entries=0))
+    # This checks cancellation on the planner, independently of CPU pool sizing.
+    runtime = Runtime(ServeConfig(models=(model,), result_cache_entries=0, threads=1))
     runtime.start(background=False)
     entered, release = threading.Event(), threading.Event()
     threads = []

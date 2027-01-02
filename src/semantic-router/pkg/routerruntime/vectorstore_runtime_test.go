@@ -17,8 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/lib/pq"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/internal/testutil/storagetest"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/embedding"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/vectorstore"
 )
 
@@ -345,8 +351,8 @@ func TestVectorStoreShutdownRetriesAfterTimeout(t *testing.T) {
 
 type failingStartupRegistry struct {
 	*vectorstore.MemoryMetadataRegistry
-	storeErr, fileErr error
-	storeCtx, fileCtx context.Context
+	storeErr, fileErr, attachmentErr error
+	storeCtx, fileCtx, attachmentCtx context.Context
 }
 
 func (r *failingStartupRegistry) ListStores(ctx context.Context) ([]*vectorstore.VectorStore, error) {
@@ -359,7 +365,13 @@ func (r *failingStartupRegistry) ListFiles(ctx context.Context) ([]*vectorstore.
 	return nil, r.fileErr
 }
 
-func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
+func (r *failingStartupRegistry) ListVectorStoreFiles(ctx context.Context) ([]*vectorstore.VectorStoreFile, error) {
+	r.attachmentCtx = ctx
+	return nil, r.attachmentErr
+}
+
+func vectorStoreStartupConfig(t *testing.T) *config.RouterConfig {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Input []string `json:"input"`
@@ -374,28 +386,36 @@ func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
+		Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: 2},
+		FileStorageDir: t.TempDir(), MetadataStore: "memory",
+	}}
+	cfg.EmbeddingDeployment = "remote"
+	cfg.ModelDeployments = map[string]config.ModelDeployment{"remote": {
+		Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "test",
+		Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
+	}}
+	return cfg
+}
+
+func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
 	failure := errors.New("registry unavailable")
-	for _, name := range []string{"stores", "files"} {
+	for _, name := range []string{"stores", "files", "attachments"} {
 		t.Run(name, func(t *testing.T) {
-			cfg := &config.RouterConfig{VectorStore: &config.VectorStoreConfig{
-				Enabled: true, BackendType: "memory", Embedding: &config.EmbeddingBinding{Dimension: 2},
-				FileStorageDir: t.TempDir(), MetadataStore: "memory",
-			}}
-			cfg.EmbeddingDeployment = "remote"
-			cfg.ModelDeployments = map[string]config.ModelDeployment{"remote": {
-				Provider: config.OpenAIEmbeddingsProvider, Endpoint: server.URL, Model: "test",
-				Capabilities: &config.DeploymentCapabilities{Dimensions: 2},
-			}}
+			cfg := vectorStoreStartupConfig(t)
 			reg := &failingStartupRegistry{}
-			if name == "stores" {
+			switch name {
+			case "stores":
 				reg.storeErr = failure
-			} else {
+			case "files":
 				reg.fileErr = failure
+			case "attachments":
+				reg.attachmentErr = failure
 			}
 			backend, closer := &trackedVectorBackend{}, &trackedVectorBackend{}
-			r, err := newVectorStoreRuntime(cfg, nil, nil, func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, io.Closer, error) {
-				return reg, reg, closer, nil
+			r, err := newVectorStoreRuntime(cfg, nil, nil, func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, vectorstore.VectorStoreFileRegistry, io.Closer, error) {
+				return reg, reg, reg, closer, nil
 			}, func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error) {
 				return backend, nil
 			})
@@ -405,9 +425,102 @@ func TestVectorStoreStartupRegistryFailureClosesResources(t *testing.T) {
 			if deadline, ok := reg.storeCtx.Deadline(); !ok || time.Until(deadline) > 15*time.Second || !errors.Is(reg.storeCtx.Err(), context.Canceled) {
 				t.Fatalf("unexpected load context: %v", reg.storeCtx)
 			}
-			if name == "stores" && reg.fileCtx != nil || name == "files" && reg.fileCtx != reg.storeCtx {
+			if name == "stores" && reg.fileCtx != nil || name != "stores" && reg.fileCtx != reg.storeCtx {
 				t.Fatalf("unexpected file registry load: %v", reg.fileCtx)
+			}
+			if name == "attachments" && reg.attachmentCtx != reg.storeCtx || name != "attachments" && reg.attachmentCtx != nil {
+				t.Fatalf("unexpected attachment registry load: %v", reg.attachmentCtx)
 			}
 		})
 	}
+}
+
+func TestVectorStoreRuntimeRestoresAttachments(t *testing.T) {
+	cfg := vectorStoreStartupConfig(t)
+	reg := vectorstore.NewMemoryMetadataRegistry()
+	backend := vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{})
+	testRuntimeAttachmentRestart(t, func() (*VectorStoreRuntime, error) {
+		return newVectorStoreRuntime(cfg, nil, nil, func(*config.RouterConfig) (vectorstore.StoreRegistry, vectorstore.FileRegistry, vectorstore.VectorStoreFileRegistry, io.Closer, error) {
+			return reg, reg, reg, nil, nil
+		}, func(string, vectorstore.BackendConfigs) (vectorstore.VectorStoreBackend, error) {
+			return backend, nil
+		})
+	}, reg)
+}
+
+// StorageIntegration: postgres
+func TestVectorStoreRuntimePostgresRestart(t *testing.T) {
+	storagetest.Require(t, "postgres")
+	path := os.Getenv("VSR_TEST_POSTGRES_CONFIG")
+	if path == "" {
+		storagetest.Unavailable(t, "postgres", "set VSR_TEST_POSTGRES_CONFIG to a disposable database config file")
+	}
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	cfg := vectorStoreStartupConfig(t)
+	cfg.VectorStore.MetadataStore = "postgres"
+	pg := &config.VectorStoreMetadataPostgresConfig{}
+	require.NoError(t, json.Unmarshal(raw, pg))
+	cfg.VectorStore.MetadataPostgres = pg
+	rc, err := postgres.NewRuntimeConfig(buildVectorStorePostgresConfig(pg), "vector_store_registry")
+	require.NoError(t, err)
+	db, err := postgres.OpenDB(t.Context(), rc)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	schema := "vsr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	_, err = db.ExecContext(t.Context(), "CREATE SCHEMA "+pq.QuoteIdentifier(schema))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, dropErr := db.Exec("DROP SCHEMA " + pq.QuoteIdentifier(schema) + " CASCADE")
+		require.NoError(t, dropErr)
+	})
+	t.Setenv("PGOPTIONS", "-c search_path="+schema)
+	reg, err := vectorstore.NewPostgresMetadataRegistry(buildVectorStorePostgresConfig(pg))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reg.Close()) })
+	testRuntimeAttachmentRestart(t, func() (*VectorStoreRuntime, error) {
+		return NewVectorStoreRuntime(cfg, nil, nil)
+	}, reg)
+}
+
+func testRuntimeAttachmentRestart(t *testing.T, open func() (*VectorStoreRuntime, error), reg vectorstore.VectorStoreFileRegistry) {
+	t.Helper()
+	ctx := t.Context()
+	first, err := open()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, first.Shutdown()) })
+	store, err := first.Manager.CreateStore(ctx, vectorstore.CreateStoreRequest{Name: "restart"})
+	require.NoError(t, err)
+	file, err := first.FileStore.Save("ready.txt", []byte("indexed"), "assistants")
+	require.NoError(t, err)
+	attached, err := first.Pipeline.AttachFile(store.ID, file.ID, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		got, statusErr := first.Pipeline.GetFileStatus(attached.ID)
+		return statusErr == nil && got.Status == "completed"
+	}, 5*time.Second, 10*time.Millisecond)
+	pending, err := first.FileStore.Save("pending.txt", []byte("interrupted"), "assistants")
+	require.NoError(t, err)
+	require.NoError(t, first.Shutdown())
+	interrupted := &vectorstore.VectorStoreFile{ID: "vsf_interrupted", VectorStoreID: store.ID, FileID: pending.ID, Status: "in_progress"}
+	require.NoError(t, reg.SaveVectorStoreFile(ctx, interrupted))
+	second, err := open()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, second.Shutdown()) })
+	got, err := second.Pipeline.GetFileStatus(attached.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", got.Status)
+	_, err = second.Pipeline.AttachFile(store.ID, file.ID, nil)
+	require.ErrorIs(t, err, vectorstore.ErrFileAlreadyAttached)
+	failed, err := second.Pipeline.GetFileStatus(interrupted.ID)
+	require.NoError(t, err)
+	require.Equal(t, "failed", failed.Status)
+	require.NotNil(t, failed.LastError)
+	require.Equal(t, "interrupted", failed.LastError.Code)
+	savedFiles, err := reg.ListVectorStoreFiles(ctx)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []*vectorstore.VectorStoreFile{got, failed}, savedFiles)
+	restored, err := second.Manager.GetStore(store.ID)
+	require.NoError(t, err)
+	require.Equal(t, vectorstore.FileCounts{Completed: 1, Failed: 1, Total: 2}, restored.FileCounts)
 }

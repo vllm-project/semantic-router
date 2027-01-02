@@ -2,7 +2,7 @@ package promptcompression
 
 import (
 	"math"
-	"runtime"
+	"slices"
 	"sync"
 )
 
@@ -34,63 +34,32 @@ func NewTextRankScorer() *TextRankScorer {
 	}
 }
 
-// float64SlicePool reduces GC pressure from the PageRank power iteration.
-// Each iteration needs a temporary []float64 of length n; pooling avoids
-// allocating it on every pass.
-var float64SlicePool = sync.Pool{
-	New: func() interface{} {
-		s := make([]float64, 0, 128)
-		return &s
-	},
+const (
+	maxPooledPostings = 65536
+	// Bound the size of the string-keyed map retained for ordinary prompts.
+	maxPooledTerms = 1024
+)
+
+type rawTermPosting struct {
+	termID, sentIdx int
+	weight          float64
 }
 
-// adjacencyPool holds flat []float64 matrices (n*n) for TextRank.
-// At maxSentences=500, this is 500*500*8 = 2MB — large enough that
-// recycling avoids measurable GC pressure on the hot path.
-var adjacencyPool = sync.Pool{
-	New: func() interface{} {
-		s := make([]float64, 0, 256*256)
-		return &s
-	},
+type termPosting struct {
+	sentIdx int
+	weight  float64
 }
 
-func getFloat64Slice(n int) []float64 {
-	sp := float64SlicePool.Get().(*[]float64)
-	s := *sp
-	if cap(s) >= n {
-		s = s[:n]
-	} else {
-		s = make([]float64, n)
-	}
-	for i := range s {
-		s[i] = 0
-	}
-	return s
+type postingScratch struct {
+	termIDs         map[string]int
+	counts, offsets []int
+	entries         []rawTermPosting
+	postings        []termPosting
+	work            []float64
 }
 
-func putFloat64Slice(s []float64) {
-	s = s[:0]
-	float64SlicePool.Put(&s)
-}
-
-func getAdjacencyMatrix(n int) []float64 {
-	size := n * n
-	sp := adjacencyPool.Get().(*[]float64)
-	s := *sp
-	if cap(s) >= size {
-		s = s[:size]
-	} else {
-		s = make([]float64, size)
-	}
-	for i := range s {
-		s[i] = 0
-	}
-	return s
-}
-
-func putAdjacencyMatrix(s []float64) {
-	s = s[:0]
-	adjacencyPool.Put(&s)
+var postingScratchPool = sync.Pool{
+	New: func() interface{} { return &postingScratch{} },
 }
 
 // ScoreSentences computes TextRank importance scores for each sentence.
@@ -124,161 +93,195 @@ func (tr *TextRankScorer) ScoreSentencesWithTF(tfVecs []map[string]float64) []fl
 	return tr.scoreSentencesFromTF(n, tfVecs)
 }
 
-// scoreSentencesFromTF is the shared implementation.
-//
-// GC note: the adjacency matrix is stored as a flat []float64 (row-major) instead
-// of [][]float64 to avoid n slice-header allocations and improve cache locality.
-// The matrix is obtained from a sync.Pool to avoid re-allocating n*n*8 bytes per call.
+// scoreSentencesFromTF runs PageRank on the implicit cosine graph.
 func (tr *TextRankScorer) scoreSentencesFromTF(n int, tfVecs []map[string]float64) []float64 {
-	weights := getAdjacencyMatrix(n)
-	defer putAdjacencyMatrix(weights)
+	sc := buildTextRankGraph(tfVecs)
+	defer sc.release()
+	scores, _ := tr.iterate(n, sc, false)
+	return scores
+}
 
-	// Pre-compute L2 norms so the pairwise loop avoids redundant iteration.
-	norms := make([]float64, n)
-	for i, tf := range tfVecs {
-		var sq float64
-		for _, v := range tf {
-			sq += v * v
-		}
-		norms[i] = math.Sqrt(sq)
+// iterate reports whether it used sentence-order sums, so a budget tie
+// never triggers a second replay.
+func (tr *TextRankScorer) iterate(n int, sc *postingScratch, ordered bool) ([]float64, bool) {
+	multiply := sc.multiply
+	if ordered {
+		multiply = sc.orderedProduct(n)
 	}
 
-	// Parallelize pairwise cosine computation for large n. The threshold
-	// avoids goroutine overhead when n is small. Each goroutine writes to
-	// non-overlapping (i,j)/(j,i) cells so no synchronization is needed
-	// beyond the WaitGroup.
-	const parallelThreshold = 64
-	if n >= parallelThreshold {
-		numWorkers := runtime.GOMAXPROCS(0)
-		if numWorkers > n {
-			numWorkers = n
-		}
-		var wg sync.WaitGroup
-		wg.Add(numWorkers)
-		chunkSize := (n + numWorkers - 1) / numWorkers
-		for w := 0; w < numWorkers; w++ {
-			lo := w * chunkSize
-			hi := lo + chunkSize
-			if hi > n {
-				hi = n
-			}
-			go func(lo, hi int) {
-				defer wg.Done()
-				for i := lo; i < hi; i++ {
-					for j := i + 1; j < n; j++ {
-						sim := cosineSimilarityWithNorms(tfVecs[i], tfVecs[j], norms[i], norms[j])
-						weights[i*n+j] = sim
-						weights[j*n+i] = sim
-					}
-				}
-			}(lo, hi)
-		}
-		wg.Wait()
-	} else {
-		for i := 0; i < n; i++ {
-			for j := i + 1; j < n; j++ {
-				sim := cosineSimilarityWithNorms(tfVecs[i], tfVecs[j], norms[i], norms[j])
-				weights[i*n+j] = sim
-				weights[j*n+i] = sim
-			}
-		}
+	// A * 1 gives the weighted degrees. Isolated sentences contribute
+	// nothing to their neighbors and receive only the teleport term.
+	sc.work = slices.Grow(sc.work[:0], 3*n)[:3*n]
+	invDegree, scaled, sums := sc.work[:n], sc.work[n:2*n], sc.work[2*n:]
+	for i := range scaled {
+		scaled[i] = 1
 	}
+	multiply(invDegree, scaled)
 
-	outSum := make([]float64, n)
-	for i := 0; i < n; i++ {
-		row := weights[i*n : (i+1)*n]
-		for _, w := range row {
-			outSum[i] += w
-		}
-	}
-
-	// Build the transition matrix T in-place: T[i][j] = weights[j][i] / outSum[j].
-	// Since weights is symmetric, weights[j][i] == weights[i][j], so
-	// T[i][j] = weights[i][j] / outSum[j]. The power iteration inner loop then
-	// becomes a row-major dot product (cache-friendly) instead of column-access.
-	for i := 0; i < n; i++ {
-		row := weights[i*n : (i+1)*n]
-		for j := 0; j < n; j++ {
-			if i == j || outSum[j] == 0 {
-				row[j] = 0
-			} else {
-				row[j] /= outSum[j]
-			}
-		}
-	}
-
+	// The result is never part of pooled scratch, regardless of iteration parity.
 	scores := make([]float64, n)
-	for i := range scores {
+	for i, degree := range invDegree {
+		if degree != 0 {
+			invDegree[i] = 1 / degree
+		}
 		scores[i] = 1.0 / float64(n)
 	}
 
 	d := tr.dampingFactor
 	base := (1.0 - d) / float64(n)
-
-	newScores := getFloat64Slice(n)
-
-	for iter := 0; iter < tr.maxIterations; iter++ {
-		maxDelta := 0.0
-
-		for i := 0; i < n; i++ {
-			var sum float64
-			row := weights[i*n : (i+1)*n]
-			for j := 0; j < n; j++ {
-				sum += row[j] * scores[j]
-			}
-			newScores[i] = base + d*sum
-			delta := math.Abs(newScores[i] - scores[i])
-			if delta > maxDelta {
-				maxDelta = delta
-			}
+	for range tr.maxIterations {
+		for i := range scaled {
+			scaled[i] = scores[i] * invDegree[i]
 		}
+		multiply(sums, scaled)
 
-		scores, newScores = newScores, scores
+		maxDelta := 0.0
+		for i, sum := range sums {
+			score := base + d*sum
+			maxDelta = max(maxDelta, math.Abs(score-scores[i]))
+			scores[i] = score
+		}
+		// A rounding difference at the stopping threshold can change the
+		// iteration count. Replay once from the uniform vector in the old
+		// order, keeping the original strict comparison and threshold.
+		if !ordered && tr.convergence > 0 && math.Abs(maxDelta-tr.convergence) <= 1e-12 {
+			return tr.iterate(n, sc, true)
+		}
 		if maxDelta < tr.convergence {
 			break
 		}
-		for i := range newScores {
-			newScores[i] = 0
-		}
 	}
-	// After the final swap, only newScores is scratch space. The caller owns scores.
-	putFloat64Slice(newScores)
-
-	// Normalize to [0, 1]
-	maxScore := 0.0
-	for _, s := range scores {
-		if s > maxScore {
-			maxScore = s
-		}
-	}
-	if maxScore > 0 {
+	if maxScore := slices.Max(scores); maxScore > 0 {
 		for i := range scores {
 			scores[i] /= maxScore
 		}
 	}
-
-	return scores
+	return scores, ordered
 }
 
-// cosineSimilarityWithNorms computes cosine similarity using pre-computed L2 norms.
-// Only the dot product requires map iteration; the denominator is norms[i]*norms[j].
-// Iterates the smaller map for the dot product to minimize hash lookups.
-func cosineSimilarityWithNorms(tfA, tfB map[string]float64, normA, normB float64) float64 {
-	denom := normA * normB
-	if denom == 0 {
-		return 0
+func (sc *postingScratch) release() {
+	if cap(sc.entries) > maxPooledPostings || cap(sc.postings) > maxPooledPostings ||
+		cap(sc.counts) > maxPooledPostings || cap(sc.offsets) > maxPooledPostings ||
+		cap(sc.work) > maxPooledPostings {
+		return
 	}
-	small, large := tfA, tfB
-	if len(tfA) > len(tfB) {
-		small, large = tfB, tfA
+	// Keys can be substrings of the caller's prompt. Never pool those references.
+	if len(sc.termIDs) > maxPooledTerms {
+		sc.termIDs = nil
+	} else {
+		clear(sc.termIDs)
 	}
-	var dot float64
-	for term, fs := range small {
-		if fl, ok := large[term]; ok {
-			dot += fs * fl
+	postingScratchPool.Put(sc)
+}
+
+// buildTextRankGraph stores the shared terms of the row-normalized sentence-term
+// matrix X in posting lists. Singletons affect the norm but add no edges.
+func buildTextRankGraph(tfVecs []map[string]float64) *postingScratch {
+	sc := postingScratchPool.Get().(*postingScratch)
+	totalTerms := 0
+	for _, tf := range tfVecs {
+		totalTerms += len(tf)
+	}
+	vocabHint := totalTerms
+	if vocabHint > 256 {
+		vocabHint = int(math.Sqrt(float64(totalTerms)) * 4)
+	}
+	if sc.termIDs == nil {
+		sc.termIDs = make(map[string]int, min(maxPooledTerms, vocabHint))
+	}
+	termIDs := sc.termIDs
+	counts := slices.Grow(sc.counts[:0], vocabHint)
+	entries := slices.Grow(sc.entries[:0], totalTerms)
+	for i, tf := range tfVecs {
+		start := len(entries)
+		var sq float64
+		for term, freq := range tf {
+			if freq == 0 {
+				continue
+			}
+			sq += freq * freq
+			id, ok := termIDs[term]
+			if !ok {
+				id = len(counts)
+				termIDs[term] = id
+				counts = append(counts, 0)
+			}
+			entries = append(entries, rawTermPosting{termID: id, sentIdx: i, weight: freq})
+		}
+		if sq == 0 {
+			entries = entries[:start]
+			continue
+		}
+		invNorm := 1 / math.Sqrt(sq)
+		for j := start; j < len(entries); j++ {
+			entries[j].weight *= invNorm
+			counts[entries[j].termID]++
 		}
 	}
-	return dot / denom
+	sc.counts, sc.entries = counts, entries
+	sc.indexSharedTerms()
+	return sc
+}
+
+// Reuse counts as write cursors and omit singleton terms from the offsets
+// so that even a large vocabulary of unique words costs nothing per iteration.
+func (sc *postingScratch) indexSharedTerms() {
+	counts := sc.counts
+	offsets := slices.Grow(sc.offsets[:0], len(counts)+1)
+	totalShared := 0
+	for id, c := range counts {
+		if c < 2 {
+			counts[id] = -1
+			continue
+		}
+		offsets = append(offsets, totalShared)
+		counts[id] = totalShared
+		totalShared += c
+	}
+	offsets = append(offsets, totalShared)
+	sc.offsets = offsets
+	postings := slices.Grow(sc.postings[:0], totalShared)[:totalShared]
+	for _, e := range sc.entries {
+		if pos := counts[e.termID]; pos >= 0 {
+			postings[pos] = termPosting{sentIdx: e.sentIdx, weight: e.weight}
+			counts[e.termID] = pos + 1
+		}
+	}
+	sc.postings = postings
+}
+
+// multiply computes dst = A*v for A = X Xᵀ with its diagonal removed.
+// For each shared term t, sentence i receives X[i,t] times the sum of
+// X[j,t]*v[j] over j != i. This costs O(n + shared postings) even when
+// every sentence overlaps every other sentence.
+func (sc *postingScratch) multiply(dst, v []float64) {
+	clear(dst)
+	for k, start := range sc.offsets[:len(sc.offsets)-1] {
+		p := sc.postings[start:sc.offsets[k+1]]
+		if len(p) == 2 {
+			a, b := p[0], p[1]
+			w := a.weight * b.weight
+			dst[a.sentIdx] += w * v[b.sentIdx]
+			dst[b.sentIdx] += w * v[a.sentIdx]
+			continue
+		}
+		// Keep the largest contribution separate. Subtracting it from a
+		// rounded total can lose all other contributions when a term is
+		// dominant in one sentence. Round the product identically in both
+		// passes so that the largest cancels exactly, even with fused ops.
+		var largest, rest float64
+		for _, e := range p {
+			a := float64(e.weight * v[e.sentIdx])
+			if a > largest {
+				a, largest = largest, a
+			}
+			rest += a
+		}
+		for _, e := range p {
+			self := float64(e.weight * v[e.sentIdx])
+			dst[e.sentIdx] += e.weight * ((largest - self) + rest)
+		}
+	}
 }
 
 // cosineSimilarityFromTF computes cosine similarity from pre-computed TF maps.
@@ -312,7 +315,7 @@ func cosineSimilarityFromTF(tfA, tfB map[string]float64) float64 {
 }
 
 // cosineSimilarity computes cosine similarity between two token bags.
-// Kept for test compatibility; the hot path uses cosineSimilarityFromTF.
+// Kept for pairwise comparisons in tests.
 func cosineSimilarity(a, b []string) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0

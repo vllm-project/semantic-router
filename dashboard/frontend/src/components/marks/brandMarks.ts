@@ -10,6 +10,7 @@ import codexSvg from '@lobehub/icons-static-svg/icons/codex-color.svg?raw'
 import deepSeekSvg from '@lobehub/icons-static-svg/icons/deepseek-color.svg?raw'
 import geminiSvg from '@lobehub/icons-static-svg/icons/gemini-color.svg?raw'
 import gemmaSvg from '@lobehub/icons-static-svg/icons/gemma-color.svg?raw'
+import githubCopilotSvg from '@lobehub/icons-static-svg/icons/githubcopilot.svg?raw'
 import kimiSvg from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw'
 import moonshotSvg from '@lobehub/icons-static-svg/icons/moonshot.svg?raw'
 import openAiSvg from '@lobehub/icons-static-svg/icons/openai.svg?raw'
@@ -109,6 +110,7 @@ export type MarkId =
   | 'deepseek'
   | 'gemini'
   | 'gemma'
+  | 'github_copilot'
   | 'kimi'
   | 'moonshot'
   | 'openai'
@@ -125,6 +127,7 @@ export const MARKS: Record<MarkId, Mark> = {
   deepseek: parseMark(deepSeekSvg),
   gemini: parseMark(geminiSvg),
   gemma: parseMark(gemmaSvg),
+  github_copilot: parseMark(githubCopilotSvg),
   kimi: parseMark(kimiSvg),
   moonshot: parseMark(moonshotSvg),
   openai: parseMark(openAiSvg),
@@ -193,6 +196,7 @@ const HARNESS_MARKS: Record<string, MarkId> = {
   antigravity: 'antigravity',
   deepseek_harness: 'deepseek',
   pi: 'pi',
+  copilot_cli: 'github_copilot',
 }
 
 export function harnessMark(harness: string | null | undefined): MarkId | null {

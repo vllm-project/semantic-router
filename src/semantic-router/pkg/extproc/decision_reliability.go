@@ -112,10 +112,10 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 		})
 	}
 	if r.TotalTimeout != nil {
-		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(r.TotalTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.TotalTimeout), 10))
 	}
 	if r.PerTryTimeout != nil {
-		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(r.PerTryTimeout.Milliseconds(), 10))
+		set(headers.EnvoyUpstreamRqPerTryTimeoutMs, strconv.FormatInt(envoyTimeoutMillis(*r.PerTryTimeout), 10))
 	}
 	if r.RetryCount != nil {
 		set(headers.EnvoyMaxRetries, strconv.Itoa(*r.RetryCount))
@@ -135,6 +135,16 @@ func envoyReliabilityHeaders(r *routing.Reliability, routeRetries bool) []*core.
 		set(headers.EnvoyRetriableStatusCodes, strings.Join(codes, ","))
 	}
 	return out
+}
+
+// envoyTimeoutMillis keeps a configured timeout at least 1 ms: Envoy reads 0 as
+// no timeout at all, so truncating a positive sub-millisecond duration would
+// turn the configured guard into its opposite.
+func envoyTimeoutMillis(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		return 0 // an explicit zero keeps Envoy's disabled-timeout value
+	}
+	return max(timeout.Milliseconds(), 1)
 }
 
 // routeHasRetryPolicy reports whether the Envoy route for a provider model

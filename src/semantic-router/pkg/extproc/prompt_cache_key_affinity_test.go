@@ -12,10 +12,10 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
 
-// Neither client resends anything the Router counts as session history: Codex
-// sends store=false without previous_response_id, and the Chat client sends one
-// user message per request. With a shared prompt_cache_key, the second request
-// must favor the model that served the first; without one, neither model wins.
+// Neither client names a session here. With a shared prompt_cache_key, the
+// second request must favor the model that served the first. Without one, Codex
+// still does, whose requests carry the whole conversation and so start alike,
+// and the Chat client, which asks something else each time, does not.
 func TestPromptCacheKeyKeepsCacheAffinityForStatelessClients(t *testing.T) {
 	chatTurns := []json.RawMessage{
 		json.RawMessage(`{"model":"vllm-sr/auto","prompt_cache_key":"shared-prefix-1","messages":[{"role":"system","content":"Long shared instructions."},{"role":"user","content":"First question"}]}`),
@@ -35,8 +35,8 @@ func TestPromptCacheKeyKeepsCacheAffinityForStatelessClients(t *testing.T) {
 				affinity := secondTurnCacheAffinity(t, client.format, client.turns, withKey)
 				t.Logf("second turn: %+v", affinity)
 				favored := affinity.Adjustments["model-a"] > affinity.Adjustments["model-b"]
-				if favored != withKey {
-					t.Fatalf("model-a favored=%t, want %t: %+v", favored, withKey, affinity)
+				if want := withKey || client.format == llmprotocol.OpenAIResponsesV1; favored != want {
+					t.Fatalf("model-a favored=%t, want %t: %+v", favored, want, affinity)
 				}
 			})
 		}

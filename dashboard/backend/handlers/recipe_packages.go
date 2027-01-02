@@ -31,20 +31,30 @@ type recipePackageActivator interface {
 	Deactivate(context.Context, ...recipe.DeactivateRequest) (recipe.DeactivateResult, error)
 }
 
-func (h *RecipeHandler) PreviewPackageDeactivation(w http.ResponseWriter, r *http.Request) {
-	if !canonicalRecipePackagePath(r.URL.Path, "/api/recipe/deactivate/preview") {
+// recipeLifecycleRequestAllowed applies the checks shared by Recipe
+// activation, deactivation and their previews. OK=false means a response was
+// already written.
+func (h *RecipeHandler) recipeLifecycleRequestAllowed(w http.ResponseWriter, r *http.Request, expectedPath string) bool {
+	if !canonicalRecipePackagePath(r.URL.Path, expectedPath) {
 		writeRecipeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "Recipe package route was not found."})
-		return
+		return false
 	}
 	if r.Method != http.MethodPost {
 		writePackageMethodNotAllowed(w, http.MethodPost)
-		return
+		return false
 	}
 	if !h.runtimeConfigMutationAllowed(w) {
-		return
+		return false
 	}
 	if h.activator == nil {
 		writePackageUnavailable(w)
+		return false
+	}
+	return true
+}
+
+func (h *RecipeHandler) PreviewPackageDeactivation(w http.ResponseWriter, r *http.Request) {
+	if !h.recipeLifecycleRequestAllowed(w, r, "/api/recipe/deactivate/preview") {
 		return
 	}
 	if r.ContentLength != 0 {
@@ -63,19 +73,7 @@ func (h *RecipeHandler) PreviewPackageDeactivation(w http.ResponseWriter, r *htt
 }
 
 func (h *RecipeHandler) PreviewPackageActivation(w http.ResponseWriter, r *http.Request) {
-	if !canonicalRecipePackagePath(r.URL.Path, "/api/recipe/activate/preview") {
-		writeRecipeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "Recipe package route was not found."})
-		return
-	}
-	if r.Method != http.MethodPost {
-		writePackageMethodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !h.runtimeConfigMutationAllowed(w) {
-		return
-	}
-	if h.activator == nil {
-		writePackageUnavailable(w)
+	if !h.recipeLifecycleRequestAllowed(w, r, "/api/recipe/activate/preview") {
 		return
 	}
 	var request recipe.ActivateRequest
@@ -213,19 +211,7 @@ func (h *RecipeHandler) ImportPackage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RecipeHandler) ActivatePackage(w http.ResponseWriter, r *http.Request) {
-	if !canonicalRecipePackagePath(r.URL.Path, "/api/recipe/activate") {
-		writeRecipeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "Recipe package route was not found."})
-		return
-	}
-	if r.Method != http.MethodPost {
-		writePackageMethodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !h.runtimeConfigMutationAllowed(w) {
-		return
-	}
-	if h.activator == nil {
-		writePackageUnavailable(w)
+	if !h.recipeLifecycleRequestAllowed(w, r, "/api/recipe/activate") {
 		return
 	}
 	var request recipe.ActivateRequest
@@ -245,19 +231,7 @@ func (h *RecipeHandler) ActivatePackage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *RecipeHandler) DeactivatePackage(w http.ResponseWriter, r *http.Request) {
-	if !canonicalRecipePackagePath(r.URL.Path, "/api/recipe/deactivate") {
-		writeRecipeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found", "message": "Recipe package route was not found."})
-		return
-	}
-	if r.Method != http.MethodPost {
-		writePackageMethodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !h.runtimeConfigMutationAllowed(w) {
-		return
-	}
-	if h.activator == nil {
-		writePackageUnavailable(w)
+	if !h.recipeLifecycleRequestAllowed(w, r, "/api/recipe/deactivate") {
 		return
 	}
 	request := recipe.DeactivateRequest{}

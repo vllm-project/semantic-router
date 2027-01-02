@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -27,6 +28,10 @@ func TestRAGPluginPreviewAndProbePreserveResultCache(t *testing.T) {
 		if !strings.Contains(r.URL.Path, "vs-preview") {
 			t.Errorf("unexpected configured search path: %s", r.URL.Path)
 		}
+		// The reminder the agent's harness wrote behind the question is no part of it.
+		if sent, _ := io.ReadAll(r.Body); !strings.Contains(string(sent), `"preview-cache-isolation"`) {
+			t.Errorf("searched for %s", sent)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]any{{"content": "retrieved evidence", "filename": "doc.txt"}}})
 	}))
 	defer backend.Close()
@@ -40,7 +45,7 @@ func TestRAGPluginPreviewAndProbePreserveResultCache(t *testing.T) {
 		Injection: &config.ContextInjectionConfig{Mode: config.ContextInjectionSystemPrompt},
 	})
 	binding := pluginruntime.Binding{Recipe: config.DefaultRecipeName, Decision: "selected"}
-	body := json.RawMessage(`{"model":"sample","messages":[{"role":"user","content":"preview-cache-isolation"}]}`)
+	body := json.RawMessage(`{"model":"sample","messages":[{"role":"user","content":"preview-cache-isolation"},{"role":"user","content":"<system-reminder>The todo list is empty.</system-reminder>"}]}`)
 	request := pluginruntime.RAGPreviewRequest{Binding: binding, RequestBody: body, SuppliedContext: "offline evidence"}
 	preview, err := router.PreviewRAG(context.Background(), request)
 	if err != nil {

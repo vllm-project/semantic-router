@@ -115,7 +115,7 @@ func TestResponseThreadFollowsServedFallback(t *testing.T) {
 func TestResponseThreadIgnoresLateFallback(t *testing.T) {
 	for _, backend := range []string{"local", "redis"} {
 		t.Run(backend, func(t *testing.T) {
-			f := newThreadObservationFixture(t, "disabled", false)
+			f := newThreadObservationFixture(t, "disabled", true)
 			if backend == "redis" {
 				publishSharedMemoStore(t)
 			}
