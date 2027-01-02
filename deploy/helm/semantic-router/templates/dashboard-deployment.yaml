@@ -52,7 +52,7 @@ spec:
       {{- end }}
       containers:
       - name: dashboard
-        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.dashboard.image.repository }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}"
+        image: "{{ include "semantic-router.imagePrefix" . }}{{ .Values.dashboard.image.repository }}{{ if contains "@sha256:" .Values.dashboard.image.repository }}{{ else if .Values.dashboard.image.digest }}@{{ .Values.dashboard.image.digest }}{{ else }}:{{ default .Chart.AppVersion .Values.dashboard.image.tag }}{{ end }}"
         imagePullPolicy: {{ .Values.dashboard.image.pullPolicy }}
         {{- if .Values.configMap.liveReload }}
         # The image CMD hard-codes /app/config/config.yaml; override the args
