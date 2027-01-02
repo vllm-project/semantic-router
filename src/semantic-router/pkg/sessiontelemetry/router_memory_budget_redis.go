@@ -35,6 +35,9 @@ type SharedReservation struct {
 
 // The ledger is a hash beside the session snapshot: "settled" is the total
 // charged through it, and each "r:<id>" field holds "<tokens>:<expires ms>".
+// A hold that has lapsed no longer counts, but its field stays, so that a turn
+// that settles late is still charged. The field of a turn that never settles
+// goes once it has been lapsed for the session's TTL.
 // Session keys escape '#', so the suffix cannot collide with another session.
 const redisBudgetKeySuffix = "#reservations"
 
@@ -48,9 +51,9 @@ for i = 1, #fields, 2 do
     settled = tonumber(fields[i + 1])
   else
     local tokens, expires = string.match(fields[i + 1], '^(%d+):(%d+)$')
-    if tokens == nil or tonumber(expires) <= nowMs then
+    if tokens == nil or tonumber(expires) + tonumber(ARGV[7]) <= nowMs then
       redis.call('HDEL', KEYS[1], fields[i])
-    else
+    elseif tonumber(expires) > nowMs then
       held = held + tonumber(tokens)
       open = open + 1
     end

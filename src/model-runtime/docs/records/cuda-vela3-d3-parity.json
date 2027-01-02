@@ -1,0 +1,237 @@
+{
+ "date": "2026-12-11",
+ "hardware": "NVIDIA H200 sm_90 143771 MiB",
+ "driver": "580.196.11",
+ "head": "71f256b25940b647a2044d4b9f7b74eb8134fa3f",
+ "device": "cuda:0",
+ "dtype": "auto",
+ "command": "python3 tools/vela3_d3_parity.py generate|reference|compare --package DIR --base DIR --count 40 --seed 0 --device cuda:0",
+ "seed": 0,
+ "bar": 0.02,
+ "stack": {
+  "python": "3.12.16",
+  "torch": "2.10.0+cu128",
+  "triton": "3.6.0",
+  "fla": "0.5.2",
+  "transformers_for_package_runtime": "5.17.0",
+  "accelerate_for_package_runtime": "1.16.0"
+ },
+ "models": [
+  {
+   "repo": "vllm-sr/vela3-lite",
+   "revision": "c789afd6fbeaceb3c734b95b9ca3ad9772a7f434",
+   "base": "vllm-sr/d3-lite",
+   "base_revision": "9c10703193afc7c7d28c88201c0364bfbbf58320",
+   "requests": 40,
+   "questions": 310,
+   "identical_values": 266,
+   "max_abs_dp": 0.022117001732395503,
+   "outside_bar": 8,
+   "decisions_or_span_sets_changed": 7,
+   "input_token_mismatches": 0,
+   "categories": {
+    "adapters off": {
+     "count": 84,
+     "identical": 68,
+     "changed": 0,
+     "max_dp": 0.022117,
+     "outside": 1
+    },
+    "gated": {
+     "count": 140,
+     "identical": 112,
+     "changed": 0,
+     "max_dp": 0.005384,
+     "outside": 0
+    },
+    "span": {
+     "count": 79,
+     "identical": 78,
+     "changed": 1,
+     "max_dp": 0.0,
+     "outside": 1
+    },
+    "span, no over, user+context": {
+     "count": 7,
+     "identical": 1,
+     "changed": 6,
+     "max_dp": 0.0,
+     "outside": 6
+    }
+   },
+   "default_part_control": {
+    "requests": 6,
+    "questions": 7,
+    "identical_values": 7,
+    "max_abs_dp": 0.0,
+    "decisions_or_span_sets_changed": 0
+   },
+   "golden_cuda_sm_90": {
+    "checked": 4,
+    "matched": 4
+   }
+  },
+  {
+   "repo": "vllm-sr/vela3-mini",
+   "revision": "bbc0206efbbbee5d41955b429e98238b5ad32252",
+   "base": "vllm-sr/d3-mini",
+   "base_revision": "566da0ea398e27184472add700499245ed09af35",
+   "requests": 40,
+   "questions": 290,
+   "identical_values": 253,
+   "max_abs_dp": 0.02118792432060279,
+   "outside_bar": 8,
+   "decisions_or_span_sets_changed": 7,
+   "input_token_mismatches": 0,
+   "categories": {
+    "adapters off": {
+     "count": 89,
+     "identical": 77,
+     "changed": 0,
+     "max_dp": 0.005831,
+     "outside": 0
+    },
+    "gated": {
+     "count": 122,
+     "identical": 98,
+     "changed": 0,
+     "max_dp": 0.021188,
+     "outside": 1
+    },
+    "span": {
+     "count": 68,
+     "identical": 66,
+     "changed": 1,
+     "max_dp": 0.011642,
+     "outside": 1
+    },
+    "span, no over, user+context": {
+     "count": 11,
+     "identical": 5,
+     "changed": 6,
+     "max_dp": 0.0,
+     "outside": 6
+    }
+   },
+   "default_part_control": {
+    "requests": 8,
+    "questions": 11,
+    "identical_values": 11,
+    "max_abs_dp": 0.0,
+    "decisions_or_span_sets_changed": 0
+   },
+   "golden_cuda_sm_90": {
+    "checked": 4,
+    "matched": 4
+   }
+  },
+  {
+   "repo": "vllm-sr/vela3-flash",
+   "revision": "af48828de3f9769795d8fc5c42d6cc337a1816b0",
+   "base": "vllm-sr/d3-flash",
+   "base_revision": "8b35c853b90e777595ec36bacae820fe08ea077a",
+   "requests": 40,
+   "questions": 290,
+   "identical_values": 257,
+   "max_abs_dp": 0.14700057242598263,
+   "outside_bar": 6,
+   "decisions_or_span_sets_changed": 6,
+   "input_token_mismatches": 0,
+   "categories": {
+    "adapters off": {
+     "count": 105,
+     "identical": 90,
+     "changed": 0,
+     "max_dp": 0.004769,
+     "outside": 0
+    },
+    "gated": {
+     "count": 106,
+     "identical": 89,
+     "changed": 0,
+     "max_dp": 0.008153,
+     "outside": 0
+    },
+    "span": {
+     "count": 68,
+     "identical": 67,
+     "changed": 1,
+     "max_dp": 0.147001,
+     "outside": 1
+    },
+    "span, no over, user+context": {
+     "count": 11,
+     "identical": 6,
+     "changed": 5,
+     "max_dp": 0.0,
+     "outside": 5
+    }
+   },
+   "default_part_control": {
+    "requests": 8,
+    "questions": 11,
+    "identical_values": 11,
+    "max_abs_dp": 0.0,
+    "decisions_or_span_sets_changed": 0
+   },
+   "golden_cuda_sm_90": {
+    "checked": 4,
+    "matched": 4
+   }
+  },
+  {
+   "repo": "vllm-sr/vela3-turbo",
+   "revision": "ce95e6d9e10def159fbdb39c95bfc4ff6a30b955",
+   "base": "vllm-sr/d3-turbo",
+   "base_revision": "da17b5d0c860f7e5be6e2afebe67228b4bd24d0c",
+   "requests": 40,
+   "questions": 290,
+   "identical_values": 185,
+   "max_abs_dp": 0.019525508986762197,
+   "outside_bar": 6,
+   "decisions_or_span_sets_changed": 6,
+   "input_token_mismatches": 0,
+   "categories": {
+    "adapters off": {
+     "count": 105,
+     "identical": 0,
+     "changed": 0,
+     "max_dp": 0.019526,
+     "outside": 0
+    },
+    "gated": {
+     "count": 106,
+     "identical": 106,
+     "changed": 0,
+     "max_dp": 0.0,
+     "outside": 0
+    },
+    "span": {
+     "count": 68,
+     "identical": 67,
+     "changed": 1,
+     "max_dp": 0.0,
+     "outside": 1
+    },
+    "span, no over, user+context": {
+     "count": 11,
+     "identical": 6,
+     "changed": 5,
+     "max_dp": 0.0,
+     "outside": 5
+    }
+   },
+   "default_part_control": {
+    "requests": 8,
+    "questions": 11,
+    "identical_values": 11,
+    "max_abs_dp": 0.0,
+    "decisions_or_span_sets_changed": 0
+   },
+   "golden_cuda_sm_90": {
+    "checked": 4,
+    "matched": 4
+   }
+  }
+ ]
+}

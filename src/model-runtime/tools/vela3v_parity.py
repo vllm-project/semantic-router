@@ -1,7 +1,7 @@
 """Compare vela3-fast-vision's served decisions with a stock-Transformers reference, question by question.
 
     <ref-venv>/bin/python -I tools/vela3v_parity.py --package DIR --output OUT.json \\
-        [--threads N]
+        [--threads N] [--device cpu|cuda:0|rocm:0]
 
 Run it with the package's requirements (Transformers 5.20.2), torchvision 0.27
 or newer and the runtime's PyTorch (2.12 or newer). ``DIR`` is the pinned
@@ -22,16 +22,17 @@ The runtime side verifies the snapshot as the pinned revision through
 ``Vela3Family``, loads it on the native engine and answers each request
 through ``plan_surface``, the model's exact split and ``finish_surface``.
 
-Both sides run on the CPU in FP32. For every question the tool compares the
-input IDs and option spans, the logits, the probabilities and the choice or
-Noul, and for every request the usage. For the requests marked ``stages`` it
-also compares the FP32 frames, the tower features and the final hidden
-states, and runs the native text stack under the reference's own attention
-masks, so a difference points to the stage that made it. Every comparison
-must be identical and the reference, the runtime and the pin must count the
-same parameters; otherwise the tool writes the record and exits with status 1
-(``failures``). It refuses a run where Transformers fell back from Lanczos to
-bicubic, where a frame is padded, or where a module from the package
+Both sides run in FP32 on ``--device`` (the CPU by default). For every question
+the tool compares the input IDs and option spans, the logits, the probabilities
+and the choice or Noul, and for every request the usage. For the requests marked
+``stages`` it also compares the FP32 frames, the tower features and the final
+hidden states, and runs the native text stack under the reference's own
+attention masks, so a difference points to the stage that made it. On the CPU
+every comparison must be identical; on GPUs the input IDs, spans, usage and
+choices must be, and max |dp| <= 0.02. The reference, the runtime and the pin
+must count the same parameters; otherwise the tool writes the record and exits
+with status 1 (``failures``). It refuses a run where Transformers fell back from
+Lanczos to bicubic, where a frame is padded, or where a module from the package
 directory was imported.
 """
 
@@ -55,6 +56,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from torch import nn  # noqa: E402
 
+CPU_BAR, GPU_BAR = 0.0, 0.02
 # The cases' images: pattern_image's width, height, mode and salt.
 SQUARE = (800, 800, "RGB", 1)
 WIDE = (1600, 500, "RGB", 2)
@@ -247,6 +249,14 @@ def probabilities(logits: np.ndarray) -> np.ndarray:
     return exponent / exponent.sum()
 
 
+def max_abs(a: torch.Tensor, b: torch.Tensor) -> float:
+    return (
+        float((a.float() - b.float()).abs().max())
+        if a.shape == b.shape
+        else float("inf")
+    )
+
+
 def long_state(tokens: int, tokenizer: Any) -> str:
     from vllm_srun.testing.vela3v import TEXT
 
@@ -261,7 +271,7 @@ def long_state(tokens: int, tokenizer: Any) -> str:
 # -- runtime side --------------------------------------------------------------------------------
 
 
-def runtime_model(package: Path, pin: Any, threads: int) -> Any:
+def runtime_model(package: Path, pin: Any, threads: int, device: str = "cpu") -> Any:
     """The package verified as the pinned revision, described, placed and loaded as ``vllm-srun serve`` does."""
     from vllm_srun.engines.native.engine import NativeEngine
     from vllm_srun.families.vela3.family import Vela3Family
@@ -273,7 +283,7 @@ def runtime_model(package: Path, pin: Any, threads: int) -> Any:
         PackageRef(root=package, repo_id=pin.repo_id, revision=pin.revision)
     )
     spec = family.describe(verified)
-    placement = place(spec, "cpu", verified.loaded_parameters or 0)
+    placement = place(spec, device, verified.loaded_parameters or 0)
     engine_model = NativeEngine().load(
         spec, placement.accelerator, placement.device, EngineOptions(threads=threads)
     )
@@ -337,18 +347,23 @@ def failures(
     questions: list[dict[str, Any]],
     requests: list[dict[str, Any]],
     parameters: dict[str, int],
+    bar: float = CPU_BAR,
 ) -> list[str]:
-    """Every comparison that is not identical; a row missing one it must have raises ``KeyError``."""
+    """Every comparison that fails ``bar``'s criterion; a row missing one it must have raises ``KeyError``."""
     found = []
     for row in questions:
-        checks = list(QUESTION_CHECKS)
-        if row["staged"]:
+        checks = (
+            ["input_ids_identical", "answer_identical"]
+            if bar
+            else list(QUESTION_CHECKS)
+        )
+        if row["staged"] and not bar:
             checks += STAGE_CHECKS
             if row["frames"]:
                 checks += IMAGE_STAGE_CHECKS
         where = f"{row['case']}, {row['question']}"
         found += [f"{where}: not {check}" for check in checks if not row[check]]
-        if row["probabilities_max_abs"] != 0:
+        if row["probabilities_max_abs"] > bar:
             found.append(f"{where}: max |dp| {row['probabilities_max_abs']}")
     found += [
         f"{request['case']}: usage differs"
@@ -370,7 +385,9 @@ def main() -> None:
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
+    bar = CPU_BAR if args.device == "cpu" else GPU_BAR
     package = args.package.resolve()
     torch.set_num_threads(args.threads)
 
@@ -421,7 +438,10 @@ def main() -> None:
         },
         strict=True,
     )
-    model = runtime_model(package, pin, args.threads)
+    model = runtime_model(package, pin, args.threads, args.device)
+    device = model.engine_model.device
+    reference.to(device)
+    head.to(device)
     parameters = {
         "reference": sum(p.numel() for p in reference.parameters())
         + sum(p.numel() for p in head.parameters()),
@@ -458,7 +478,9 @@ def main() -> None:
                     raise SystemExit(
                         "a frame is padded; the runtime reads only whole tiles"
                     )
-                reference_features = reference.features(pixels[None], mask[None])
+                reference_features = reference.features(
+                    pixels[None].to(device), mask[None].to(device)
+                )
         request: dict[str, Any] = {"case": name, "images": len(urls)}
         total = 0
         for number, question in enumerate(questions):
@@ -469,7 +491,7 @@ def main() -> None:
             )
             ids = example["input_ids"]
             total += len(ids)
-            row = torch.tensor([ids])
+            row = torch.tensor([ids], device=device)
             with torch.inference_mode():
                 hidden = reference(row, reference_features)
                 means = torch.stack(
@@ -487,7 +509,7 @@ def main() -> None:
             if question["type"] == "noul":
                 compared = np.array([answer["noul"]])
                 expected = p_reference[1:]
-                same_answer = answer["noul"] == float(p_reference[1])
+                same_answer = abs(answer["noul"] - float(p_reference[1])) <= bar
             else:
                 compared = np.array([answer["probabilities"][key] for key in names])
                 expected = p_reference
@@ -515,13 +537,15 @@ def main() -> None:
                     )
                     assert pixels is not None and reference_features is not None
                     result["frames_identical"] = bool(torch.equal(frames, pixels))
+                    result["frames_max_abs"] = max_abs(frames, pixels)
                     features = model.engine_model.tower_features(
                         "vision", frames, item.images.grids
                     )
                     result["features_identical"] = bool(
                         torch.equal(features, reference_features)
                     )
-                row_ids = torch.tensor([item.ids])
+                    result["features_max_abs"] = max_abs(features, reference_features)
+                row_ids = torch.tensor([item.ids], device=device)
                 images = (
                     None
                     if features is None
@@ -534,10 +558,12 @@ def main() -> None:
                 )
                 native_hidden = native.hidden[max(native.hidden)]
                 result["hidden_identical"] = bool(torch.equal(native_hidden, hidden))
+                result["hidden_max_abs"] = max_abs(native_hidden, hidden)
                 masked = native_layout_diagnostic(model, item.ids, features, window)
                 result["reference_masks_hidden_identical"] = bool(
                     torch.equal(masked, hidden)
                 )
+                result["reference_masks_hidden_max_abs"] = max_abs(masked, hidden)
             rows.append(result)
         request["usage_identical"] = answered["usage"]["input_tokens"] == total
         request["input_tokens"] = total
@@ -570,7 +596,7 @@ def main() -> None:
         raise SystemExit(f"package code was imported: {loaded}")
 
     staged = [r for r in rows if r["staged"]]
-    found = failures(rows, requests, parameters)
+    found = failures(rows, requests, parameters, bar)
     summary = {
         "questions": len(rows),
         "requests": len(requests),
@@ -611,10 +637,11 @@ def main() -> None:
             "machine": platform.machine(),
             "system": platform.platform(),
             "processor": platform.processor(),
-            "device": "cpu",
+            "device": args.device,
             "threads": args.threads,
             "dtype": "float32",
         },
+        "bar": bar,
         "parameters": parameters,
         "summary": summary,
         "failures": found,
