@@ -2,8 +2,9 @@
   {
     "algorithm": "multi_factor",
     "tier": "supported",
-    "status": "planned",
-    "target_profile": "selector-algorithms"
+    "status": "covered",
+    "profile": "selector-algorithms",
+    "testcase": "selector-multi-factor"
   },
   {
     "algorithm": "random",

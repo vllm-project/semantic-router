@@ -49,7 +49,7 @@ func (p *Profile) Teardown(ctx context.Context, opts *framework.TeardownOptions)
 }
 
 func (p *Profile) GetTestCases() []string {
-	return []string{"selector-static", "selector-random"}
+	return []string{"selector-static", "selector-random", "selector-multi-factor"}
 }
 
 func (p *Profile) GetServiceConfig() framework.ServiceConfig {
