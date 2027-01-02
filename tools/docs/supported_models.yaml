@@ -58,7 +58,7 @@ models:
       A newer 2B Decision 3.0 model at d3-nano's size, for your own questions
       about text, images and video. Like d3-turbo, it reads a request's input
       once and answers every question from that reading.
-    records: [rocm-d3.1-nano.md]
+    records: [cuda-d3.1-nano.md, rocm-d3.1-nano.md]
   vllm-sr/d3.1-nano-FP8:
     page: d3-1-nano-fp8
     precision: FP8
