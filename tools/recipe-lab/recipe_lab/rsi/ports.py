@@ -65,6 +65,7 @@ class ActuatorPort(Protocol):
         *,
         mode: str = "full",
         traffic_percent: float = 100.0,
+        base_document: dict | None = None,
     ) -> dict: ...
 
     def rollback(self, version_id: str) -> dict: ...

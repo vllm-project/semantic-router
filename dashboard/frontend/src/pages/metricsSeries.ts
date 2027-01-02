@@ -1,3 +1,5 @@
+import { localTimeTicks } from '../utils/dateTime'
+
 import type { MetricsWindow } from './metricsQueries'
 
 export type Labels = Record<string, string>
@@ -253,21 +255,5 @@ const TICK_STEPS = [
 export function timeTicks(start: number, end: number, target = 6): number[] {
   const span = Math.max(0, end - start)
   const step = TICK_STEPS.find((candidate) => span / candidate <= target) ?? DAY
-  const cursor = new Date(start)
-  if (step >= DAY) cursor.setHours(0, 0, 0, 0)
-  else if (step >= HOUR) cursor.setMinutes(0, 0, 0)
-  else cursor.setSeconds(0, 0)
-  const ticks: number[] = []
-  while (cursor.getTime() <= end) {
-    const aligned =
-      step >= DAY ||
-      (step >= HOUR
-        ? cursor.getHours() % (step / HOUR) === 0
-        : cursor.getMinutes() % (step / MINUTE) === 0)
-    if (aligned && cursor.getTime() >= start) ticks.push(cursor.getTime())
-    if (step >= DAY) cursor.setDate(cursor.getDate() + 1)
-    else if (step >= HOUR) cursor.setHours(cursor.getHours() + 1)
-    else cursor.setMinutes(cursor.getMinutes() + 1)
-  }
-  return ticks
+  return localTimeTicks(start, end, step)
 }

@@ -83,6 +83,7 @@ func TestSettingsFingerprintKeepsGlobalDefaultsSeparateFromRecipePolicy(t *testi
 	before := settingsFingerprint(cfg)
 	cfg.Strategy = config.RoutingStrategyConfidence
 	cfg.Fallback = &fallback.FallbackPolicy{Enabled: true, MaxAttempts: 7}
+	cfg.SessionNamespace = "coding"
 	if settingsFingerprint(cfg) != before {
 		t.Fatal("default recipe policy changed the shared settings fingerprint")
 	}

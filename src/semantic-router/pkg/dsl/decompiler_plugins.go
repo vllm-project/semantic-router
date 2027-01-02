@@ -175,7 +175,7 @@ func formatPluginConfigMap(values map[string]interface{}) string {
 	sort.Strings(keys)
 	parts := make([]string, len(keys))
 	for i, key := range keys {
-		parts[i] = fmt.Sprintf("%s: %s", key, formatPluginConfigValue(values[key]))
+		parts[i] = fmt.Sprintf("%s: %s", quoteName(key), formatPluginConfigValue(values[key]))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
 }

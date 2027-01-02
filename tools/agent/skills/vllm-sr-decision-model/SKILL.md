@@ -116,8 +116,8 @@ Do not tune on the holdout or promote a configuration from one probe.
 
 For a maintained example, inspect the
 [Software Engineering recipe](https://github.com/vllm-project/semantic-router/blob/main/recipes/routing/software-engineering/README.md):
-its decisions read the Agent turn reading judgment, Choice questions such as
-`role` and `complexity` that its decision model answers in one call. Its
-request facts, such as the context bands, need no model answer. A missing
+its decisions read Choice questions such as `role` and `complexity`, which its
+decision model answers in one call. Its request facts, such as the context
+bands, need no model answer. A missing
 answer keeps a request out of the decisions that read it; the traced preview,
 rather than the final model name alone, explains why.

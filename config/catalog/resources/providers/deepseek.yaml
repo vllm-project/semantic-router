@@ -8,6 +8,8 @@ protocols:
 - openai/chat-completions@1
 - openai/responses@1
 default_protocol: openai/chat-completions@1
+# https://api-docs.deepseek.com/guides/thinking_mode#tool-calls
+reasoning_history: required
 supported_operations:
 - openai/chat-completions@1#create
 - openai/chat-completions@1#list_models

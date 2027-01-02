@@ -1,6 +1,8 @@
 // Router mode: the recipe link the CLI takes, and the steps a recipe page shows for one
 // selection. Pure, so the static HTML and the client render the same text.
 
+import { runsOn } from "./hardware.js";
+
 export const SITE_URL = "https://recipes.vllm-sr.ai";
 export const ROUTER_PORT = 8899;
 export const DASHBOARD_PORT = 8700;
@@ -83,24 +85,29 @@ export function fitNote(dm, hw) {
     : `Needs ${fit.need} GiB, more than one ${fit.gpu} GPU has (${fit.perGpuGb} GB).`;
 }
 
-// The decision model a selection moves to when its hardware changes: the recipe's default for that
-// platform, else its default, else the largest model verified there that fits (on a CPU host, of
-// those sized for one), else any that fits.
-export function decisionModelFor(data, hwId) {
+// Unverified builds are selectable. Missing builds and models too large for one GPU aren't.
+export function eligibleDecisionModels(data, hwId) {
   const hw = data.hardware[hwId];
-  const platform = hw?.platform || "cpu";
-  const models = Object.values(data.decisionModels);
-  const fits = (m) => memoryFit(m, hw).ok && (platform !== "cpu" || (m.memoryGib || 0) <= CPU_ROUTING_GIB);
+  return Object.values(data.decisionModels).filter((m) => hw && runsOn(m, hw));
+}
+
+// Prefer the platform default, then the recipe default, then a verified model.
+// Keep the CPU sizing preference separate from actual eligibility.
+export function decisionModelFor(data, hwId, requested) {
+  const platform = data.hardware[hwId]?.platform;
+  const models = eligibleDecisionModels(data, hwId);
+  if (models.some((m) => m.id === requested)) return requested;
+  const sized = (m) => platform !== "cpu" || (m.memoryGib || 0) <= CPU_ROUTING_GIB;
   const find = (id) => models.find((m) => m.id === id || m.slug === id);
   const defaults = data.recipe.decisionModelDefaults || {};
-  const byPlatform = [defaults[platform], defaults[platform === "cpu" ? "cpu" : "gpu"]].map(find).find((m) => m && memoryFit(m, hw).ok);
+  const byPlatform = [defaults[platform], defaults[platform === "cpu" ? "cpu" : "gpu"]].map(find).find(Boolean);
   if (byPlatform) return byPlatform.id;
   const general = find(data.recipe.defaultDecisionModel);
-  if (general && fits(general)) return general.id;
+  if (general && sized(general)) return general.id;
   const ranked = (pool) => [...pool].sort((a, b) => (b.memoryGib || 0) - (a.memoryGib || 0))[0];
-  const pick = ranked(models.filter((m) => fits(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(fits))
-    || ranked(models.filter((m) => memoryFit(m, hw).ok));
-  return pick?.id || models[0]?.id;
+  const pick = ranked(models.filter((m) => sized(m) && m.platforms?.[platform] === "verified")) || ranked(models.filter(sized))
+    || ranked(models);
+  return pick?.id ?? null;
 }
 
 // A request to the Router once its models are bound, on the recipe's own model name, with one of
@@ -153,6 +160,7 @@ export function connectStep(data, sel, { baseUrl }) {
 }
 
 export function routerSteps(data, sel, origin = SITE_URL) {
+  if (!sel.dm) return null;
   const link = recipeLink(origin, data, sel);
   const recs = recommendations(data, sel.pack);
   const pack = data.packs[sel.pack];
@@ -160,6 +168,12 @@ export function routerSteps(data, sel, origin = SITE_URL) {
     const step = connectStep(data, sel, { baseUrl });
     return step ? [{ id: "connect", ...step }] : [];
   };
+  const ask = (baseUrl) => ({
+    id: "ask",
+    title: "Ask it",
+    summary: "On the recipe's own model name, once every decision has a model that answers.",
+    code: routerCurl(data, baseUrl),
+  });
   const docker = [
     {
       id: "install",
@@ -173,7 +187,6 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       title: `Start ${data.recipe.title}`,
       summary: "No credentials needed: the Router waits for this recipe's models and prints the Dashboard's address.",
       code: `vllm-sr serve --recipe ${shellQuote(link)}`,
-      curl: routerCurl(data),
       link,
     },
     {
@@ -181,14 +194,15 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       title: "Choose the models in the Dashboard",
       summary: `The Dashboard opens on this recipe's setup at http://localhost:${DASHBOARD_PORT}.`,
       checklist: [
-        "Connections: add each source of models once (Anthropic, OpenAI, a compatible gateway, or vLLM and Ollama on your machines). Credentials stay in your instance.",
-        `Models: each step starts with the ${pack?.title || "recommended"} models below; keep them or pick others, and each gets a real test call.`,
-        "Try routing: Probes shows the decision and step sample prompts get, with no model calls.",
-        "Activate once every decision has a model that answers.",
+        ["Connections", "Add each source of models once: Anthropic, OpenAI, a compatible gateway, or vLLM and Ollama on your machines. Credentials stay in your instance."],
+        ["Models", `Each step starts with the ${pack?.title || "recommended"} models below. Keep them or pick others; each gets a real test call.`],
+        ["Try routing", "Probes shows the decision and the step that sample prompts get, with no model calls."],
+        ["Activate", "Once every decision has a model that answers."],
       ],
       recommendations: recs,
     },
     ...connectTo(`http://localhost:${ROUTER_PORT}/v1`),
+    ask(`http://localhost:${ROUTER_PORT}`),
   ];
   const kubernetes = [
     { ...docker[0], summary: "It writes the recipe's config and deploys it with Helm." },
@@ -204,10 +218,10 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       title: "Deploy it",
       summary: "On Kubernetes the models are bound in the file; there's no setup mode.",
       code: "vllm-sr config validate --config config.yaml\nvllm-sr serve --target kubernetes --config config.yaml --namespace vllm-sr",
-      curl: routerCurl(data, `http://<router-address>:${ROUTER_PORT}`),
       recommendations: recs,
     },
     ...connectTo(`http://<router-address>:${ROUTER_PORT}/v1`),
+    ask(`http://<router-address>:${ROUTER_PORT}`),
   ];
   return { link, docker, kubernetes };
 }
