@@ -13,6 +13,8 @@ onnx-artifact-deps: harness-venv-install ## Install the ONNX artifact test depen
 onnx-artifact-test: onnx-artifact-deps ## Verify external ONNX weight packing with real CPU inference
 	@"$(AGENT_PYTHON)" -m unittest discover -s tools/models/onnx/artifact_tests -p 'test_*.py'
 
+# The shared environment has no soundfile, so the multimodal/large audio tests would be skipped there.
+# They run in their own locked environment. It lives under .agent-harness so a developer's large/.venv is untouched.
 test-training-contracts: harness-venv-install ## Run dependency-light model training contract tests
 	@"$(AGENT_PYTHON)" -m unittest src.training.control_plane.test_contracts
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/tests -p 'test_*.py'

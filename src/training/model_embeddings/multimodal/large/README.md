@@ -80,6 +80,14 @@ uv run --project src/training/model_embeddings/multimodal/large \
   -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
 ```
 
+`tests/test_audio_records.py` also needs the `download` group. It covers a
+dataset row that names its WAV file by path instead of embedding the bytes.
+
+`make test-training-contracts` runs every test in this directory in the locked
+environment with the `download` group, kept at
+`.agent-harness/venvs/multimodal-large`. CI therefore runs the audio tests
+instead of skipping them. The first run downloads the CPU PyTorch wheels.
+
 ## Production command
 
 Set all storage locations explicitly and run from the repository root:
