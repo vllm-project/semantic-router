@@ -43,6 +43,12 @@
   padding-bottom: 0 !important;
 }
 
+/* Bare anchors keep old section links working. Unlike headings, they get no
+ * offset from the theme, so the sticky navbar would cover their section. */
+.site-root--docs .theme-doc-markdown a[id]:not([href]) {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 0.5rem);
+}
+
 /* Left navigation --------------------------------------------------- */
 .site-root--docs .theme-doc-sidebar-container {
   border: 0;

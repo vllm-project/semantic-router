@@ -10,6 +10,7 @@ translation:
   outdated: false
 ---
 
+import Link from '@docusaurus/Link'
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 import CodeBlock from '@theme/CodeBlock'
@@ -59,7 +60,7 @@ import {
     把下面的提示词复制给你的编程 agent：
     <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
     提示词指向公开的 <a href={AGENT_SKILL_PATH}>vLLM SR agent skill</a>。
-    它会做什么、有哪些安全边界，见<a href={AGENT_INSTALL_DOC_PATH}>用 Agent 安装</a>。
+    它会做什么、有哪些安全边界，见<Link to={AGENT_INSTALL_DOC_PATH}>用 Agent 安装</Link>。
   </TabItem>
 </Tabs>
 
