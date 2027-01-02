@@ -194,9 +194,9 @@ func modelAttemptSpec(req *Request, stageReq *openai.ChatCompletionNewParams, st
 	if req != nil && req.BaseContextTokens > 0 {
 		if added, err := looperStageAddedMessageTokens(req.OriginalRequest, stageReq); err == nil {
 			estimated := saturatingAddContextTokens(req.BaseContextTokens, added)
-			if reserve := looperOutputTokenReserve(stageReq) - looperOutputTokenReserve(req.OriginalRequest); reserve > 0 {
-				estimated = saturatingAddContextTokens(estimated, reserve)
-			}
+			// The base holds no output limit, so the call's own is added in full.
+			// estimatedAttemptCost subtracts it again to price the input.
+			estimated = saturatingAddContextTokens(estimated, looperOutputTokenReserve(stageReq))
 			value := int64(estimated)
 			spec.estimatedTokens = &value
 		}
