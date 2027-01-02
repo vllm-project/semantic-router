@@ -139,7 +139,8 @@ impossible.
 
 Span questions return labelled character offsets. The Vela 3.0 and Vela 2.0
 families answer them; the d3 family, local or hosted, and Decision 1.0 and 2.0
-do not. Three things need spans:
+do not, and MOBIUS answers them on the System One API only. Three things need
+spans:
 
 - the `pii` and `hallucination` presets;
 - every `systemone` rule whose question type is `span`;
@@ -165,9 +166,10 @@ current turn's videos with `input.video`. A deployment whose card limits the
 images of a request (`limits.max_images`) gets the newest that many. The answering deployment must declare that it reads the medium,
 or the configuration fails to load with `input_modality_unsupported`.
 
-- The d3 family and the Vela 3.0 d3 sizes read images.
-- `input.audio` and `input.video` are part of the schema, and a model that
-  declares them answers such rules without a schema change.
+- The d3 family, the Vela 3.0 d3 sizes and MOBIUS read images and videos;
+  vela3-fast-vision reads images only.
+- `input.audio` is part of the schema, and a model that declares it answers
+  such rules without a schema change.
 - No current decision model reads audio, so `input.audio` is refused on every
   deployment until one does.
 

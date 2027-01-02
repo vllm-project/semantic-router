@@ -82,14 +82,16 @@ makes.
 
 | Family | Models | Answers | Runs on |
 | --- | --- | --- | --- |
-| Vela 3.0 | `vela3-fast` (the default), `vela3-lite`, `vela3-mini`, `vela3-flash`, `vela3-turbo` | choice, noul and span, with trained adapters for the built-in questions; the larger sizes also answer score and read images | CPU (vela3-fast) or GPU |
+| Vela 3.0 | `vela3-fast` (the default), `vela3-lite`, `vela3-mini`, `vela3-flash`, `vela3-turbo` | choice, noul and span, with trained adapters for the built-in questions; the larger sizes also answer score and read images and video | CPU (vela3-fast) or GPU |
 | Decision 3.0 (d3) | `d3-edge` to `d3`, `d3-turbo` and `d3-ultra`, which is also hosted | choice, noul and score, over text, images and video | GPU, or a hosted API |
+| MOBIUS | `mobius-1` and `mobius-1-flash` | choice, noul, score and set, over text, images and video | GPU |
 | Decision 2.0 and 1.0 | 0.6B to 27B | choice, noul, score | CPU (0.6B) or GPU |
 | Vela 2.0 | 0.3B to 9B | choice, noul, score, set, span; trained for the built-in questions | CPU (0.3B) or GPU |
 
 Models differ in the question types they answer. Decision 1.0, 2.0 and 3.0
-return no spans, and vela3-fast answers no `score` question. A rule whose
-question type its deployment does not answer fails to load with
+return no spans, MOBIUS returns them on the System One API only, and vela3-fast
+answers no `score` question. A rule whose question type its deployment does not
+answer fails to load with
 `span_required` for a span question, such as PII detection, and
 `question_type_unsupported` for the other types. A judge or selector fails to
 load with a message naming the deployment and the types it answers.
