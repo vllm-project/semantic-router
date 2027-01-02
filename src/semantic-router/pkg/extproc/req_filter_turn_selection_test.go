@@ -381,7 +381,7 @@ func TestTurnSelectionRealisticBudgetPreservesOptionCorrectionAcrossProtocols(t 
 							providerBoundPrompt = snap.PromptTokens
 						}
 					}
-					require.Greater(t, originalPrompt, 0)
+					require.Positive(t, originalPrompt)
 					require.Less(t, postContextPrompt, originalPrompt, "post_context demand must reflect removed turns")
 					require.Less(t, providerBoundPrompt, originalPrompt, "provider_bound demand must reflect removed turns")
 				})
@@ -1401,9 +1401,10 @@ func TestAutomaticEvalRequestLimitationAwareOfTurnSelection(t *testing.T) {
 		}
 		plugins = append(plugins, plugin)
 	}
-	ctx.VSRSelectedDecision.Plugins = append(plugins,
+	plugins = append(plugins,
 		turnSelectionContextPlugin(&config.ContextTurnSelectionConfig{Enabled: true}, nil, nil),
 	)
+	ctx.VSRSelectedDecision.Plugins = plugins
 	ctx.SemanticRequest.Messages = multiTurn.Messages
 	result := r.SelectModelForEval(nativePreviewInput(t, ctx))
 	require.Equal(t, services.EvalSelectionExecutionRequired, result.Status, "%+v", result)
@@ -1495,7 +1496,7 @@ func TestTurnSelectionReplayReceiptMetricsAndPluginInventory(t *testing.T) {
 	} {
 		count, gatherErr := testutil.GatherAndCount(prometheus.DefaultGatherer, metricName)
 		require.NoError(t, gatherErr)
-		require.Greater(t, count, 0, "expected metric %s to be populated", metricName)
+		require.Positive(t, count, "expected metric %s to be populated", metricName)
 	}
 
 	// Verify plugin dependency inventory reports turn_selection availability.
