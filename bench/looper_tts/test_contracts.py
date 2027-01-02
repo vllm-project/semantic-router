@@ -20,6 +20,18 @@ from .validation import ContractError, load_json
 EXAMPLE = Path(__file__).parent / "testdata" / "synthetic.json"
 
 
+def run_cli(*args):
+    # pytest and unittest can import this directory under different package
+    # names. Start the subprocess from the package parent in either layout.
+    return subprocess.run(
+        [sys.executable, "-m", "looper_tts", *args],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 class ContractTests(unittest.TestCase):
     def setUp(self):
         self.config = load_json(EXAMPLE)
@@ -73,18 +85,13 @@ class ContractTests(unittest.TestCase):
         )
 
     def test_module_cli_exit_codes(self):
-        command = [sys.executable, "-m", __package__, "validate", "--config"]
-        success = subprocess.run(
-            [*command, str(EXAMPLE)], capture_output=True, text=True, check=False
-        )
+        success = run_cli("validate", "--config", str(EXAMPLE))
         self.assertEqual(success.returncode, 0, success.stderr)
         self.assertTrue(json.loads(success.stdout)["valid"])
         with tempfile.TemporaryDirectory() as directory:
             invalid = Path(directory) / "invalid.json"
             invalid.write_text('{"schema_version": "wrong"}', encoding="utf-8")
-            failure = subprocess.run(
-                [*command, str(invalid)], capture_output=True, text=True, check=False
-            )
+            failure = run_cli("validate", "--config", str(invalid))
         self.assertEqual(failure.returncode, 2)
         self.assertIn("looper-tts:", failure.stderr)
         self.assertNotIn("Traceback", failure.stderr)

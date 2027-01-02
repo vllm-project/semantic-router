@@ -8,7 +8,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from cli.commands.recipe_learning_metrics import numeric, optional_numeric_or_none
+from cli.commands.recipe_learning_artifacts import find_recipe_decision
+from cli.commands.recipe_learning_metrics import (
+    DecisionScope,
+    numeric,
+    optional_numeric_or_none,
+)
 
 _SUPPORT_REPLAY_LIMIT = 10
 _ROUTE_CORRECTNESS_HIGH_THRESHOLD = 0.8
@@ -24,7 +29,7 @@ _LOW_OUTCOME_COVERAGE_RATE = 0.20
 
 @dataclass(frozen=True)
 class DecisionFindingContext:
-    decision: str
+    scope: DecisionScope
     metrics: dict[str, Any]
     records: int
     model_outcomes: dict[str, Any]
@@ -40,17 +45,15 @@ def build_recipe_learning_findings(
     metrics_payload: dict[str, Any],
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
-    for decision, metrics in metrics_payload.get("per_decision", {}).items():
-        ctx = decision_finding_context(decision, metrics)
+    for key, metrics in metrics_payload.get("per_decision", {}).items():
+        ctx = decision_finding_context(key, metrics)
         if ctx is None:
             continue
         findings.extend(build_findings_for_decision(ctx))
     return findings
 
 
-def decision_finding_context(
-    decision: str, metrics: Any
-) -> DecisionFindingContext | None:
+def decision_finding_context(key: str, metrics: Any) -> DecisionFindingContext | None:
     if not isinstance(metrics, dict):
         return None
     records = int(metrics.get("records") or 0)
@@ -63,7 +66,7 @@ def decision_finding_context(
     if not isinstance(support, dict):
         support = {}
     return DecisionFindingContext(
-        decision=decision,
+        scope=DecisionScope(metrics.get("recipe", ""), metrics.get("decision", key)),
         metrics=metrics,
         records=records,
         model_outcomes=model_outcomes,
@@ -108,7 +111,7 @@ def wrong_decision_finding(ctx: DecisionFindingContext) -> dict[str, Any] | None
             if ctx.route_correctness < _ROUTE_CORRECTNESS_HIGH_THRESHOLD
             else "medium"
         ),
-        ctx.decision,
+        ctx.scope,
         "Eval cases indicate this route selected the wrong decision for some replay records.",
         {
             "route_correctness": ctx.route_correctness,
@@ -125,7 +128,7 @@ def wrong_model_selection_finding(ctx: DecisionFindingContext) -> dict[str, Any]
     return finding(
         "wrong_model_selection",
         "high" if ctx.model_fit < _MODEL_FIT_HIGH_THRESHOLD else "medium",
-        ctx.decision,
+        ctx.scope,
         "Eval cases indicate the selected model did not match expected model behavior.",
         {
             "model_fit": ctx.model_fit,
@@ -146,7 +149,7 @@ def underpowered_model_finding(ctx: DecisionFindingContext) -> dict[str, Any] | 
             if ctx.underpowered / ctx.records >= _UNDERPOWERED_HIGH_RATE
             else "medium"
         ),
-        ctx.decision,
+        ctx.scope,
         f"{ctx.underpowered} underpowered model outcome(s) indicate the selected model may be too weak or mismatched.",
         {
             "underpowered": ctx.underpowered,
@@ -163,7 +166,7 @@ def model_overuse_finding(ctx: DecisionFindingContext) -> dict[str, Any] | None:
     return finding(
         "model_overuse",
         "medium",
-        ctx.decision,
+        ctx.scope,
         f"{ctx.overprovisioned} overprovisioned model outcome(s) indicate the selected model may be stronger or costlier than needed.",
         {
             "overprovisioned": ctx.overprovisioned,
@@ -180,7 +183,7 @@ def model_reliability_finding(ctx: DecisionFindingContext) -> dict[str, Any] | N
     return finding(
         "model_reliability",
         "high" if ctx.failed / ctx.records >= _MODEL_FAILURE_HIGH_RATE else "medium",
-        ctx.decision,
+        ctx.scope,
         f"{ctx.failed} model failure outcome(s) indicate reliability risk.",
         {
             "failed": ctx.failed,
@@ -197,7 +200,7 @@ def provider_reliability_finding(ctx: DecisionFindingContext) -> dict[str, Any] 
     return finding(
         "provider_reliability",
         "high",
-        ctx.decision,
+        ctx.scope,
         "Provider outcomes indicate backend reliability failures for this decision.",
         {
             "provider_failures": ctx.metrics["provider_failures"],
@@ -213,7 +216,7 @@ def excessive_switching_finding(ctx: DecisionFindingContext) -> dict[str, Any] |
     return finding(
         "excessive_switching",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "Model switches are frequent for this decision.",
         {
             "switch_rate": ctx.metrics["switch_rate"],
@@ -230,7 +233,7 @@ def excessive_holds_finding(ctx: DecisionFindingContext) -> dict[str, Any] | Non
     return finding(
         "excessive_holds",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "Protection often holds the model while model outcomes indicate underpowered behavior.",
         {
             "hold_rate": ctx.metrics["hold_rate"],
@@ -247,7 +250,7 @@ def missing_protection_finding(ctx: DecisionFindingContext) -> dict[str, Any] | 
     return finding(
         "missing_protection",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "Adaptation diagnostics exist without protection diagnostics for some records.",
         {
             "missing_protection_rate": ctx.metrics["missing_protection_rate"],
@@ -268,7 +271,7 @@ def overly_broad_candidate_set_finding(
     return finding(
         "overly_broad_candidate_set",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "A broad adaptation candidate set appears on records with quality, reliability, cost, latency, or switching risk evidence.",
         {
             "broad_candidate_rate": ctx.metrics["broad_candidate_rate"],
@@ -303,7 +306,7 @@ def latency_violation_finding(ctx: DecisionFindingContext) -> dict[str, Any] | N
     return finding(
         "latency_violation",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "Eval cases observed responses above the expected latency budget.",
         {
             "latency_violations": ctx.metrics["latency_violations"],
@@ -320,7 +323,7 @@ def cost_violation_finding(ctx: DecisionFindingContext) -> dict[str, Any] | None
     return finding(
         "cost_violation",
         "medium",
-        ctx.decision,
+        ctx.scope,
         "Eval cases observed routes above the expected cost budget.",
         {
             "cost_violations": ctx.metrics["cost_violations"],
@@ -337,7 +340,7 @@ def low_outcome_coverage_finding(ctx: DecisionFindingContext) -> dict[str, Any] 
     return finding(
         "low_outcome_coverage",
         "low",
-        ctx.decision,
+        ctx.scope,
         "Few replay records have typed outcomes, so online experience and offline recipe learning have weak evidence.",
         {
             "outcome_coverage": ctx.metrics.get("outcome_coverage", 0),
@@ -350,7 +353,7 @@ def low_outcome_coverage_finding(ctx: DecisionFindingContext) -> dict[str, Any] 
 def finding(
     finding_type: str,
     severity: str,
-    decision: str,
+    scope: DecisionScope,
     message: str,
     evidence: dict[str, Any],
     recommendation: str,
@@ -358,13 +361,14 @@ def finding(
     replay_ids = evidence.get("replay_ids")
     if not isinstance(replay_ids, list):
         replay_ids = []
-    finding_id = stable_finding_id(finding_type, decision, replay_ids, evidence)
+    finding_id = stable_finding_id(finding_type, scope.key, replay_ids, evidence)
     return {
         "id": finding_id,
         "type": finding_type,
         "severity": severity,
-        "decision": decision,
-        "affected_decisions": [decision] if decision else [],
+        **({"recipe": scope.recipe} if scope.recipe else {}),
+        "decision": scope.decision,
+        "affected_decisions": [scope.key] if scope.decision else [],
         "message": message,
         "evidence": evidence,
         "recommendation": recommendation,
@@ -387,3 +391,52 @@ def stable_finding_id(
         f"{finding_type}|{decision}|{evidence_key}".encode()
     ).hexdigest()[:12]
     return f"rlf_{digest}"
+
+
+def build_run_findings(
+    runs_payload: dict[str, Any], recipe: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Default-model findings from run-level outcomes.
+
+    A finding is raised only for a confident recommendation that differs from the
+    decision's current first modelRef (or for every confident one without a recipe).
+    """
+    findings: list[dict[str, Any]] = []
+    for payload in (runs_payload.get("per_decision") or {}).values():
+        scope = DecisionScope(payload["recipe"], payload["decision"])
+        current = current_default_model(recipe, scope)
+        for rec in payload.get("recommendations") or []:
+            model = rec.get("model")
+            if not rec.get("confident") or not model or model == current:
+                continue
+            findings.append(
+                finding(
+                    "default_model",
+                    "medium",
+                    scope,
+                    f"Run outcomes favour {model} as this decision's default at "
+                    f"{rec['value_per_success']} per successful run.",
+                    {
+                        "recipe": scope.recipe,
+                        "value_per_success": rec["value_per_success"],
+                        "recommended_model": model,
+                        "current_default": current,
+                        "models": payload.get("models", {}),
+                    },
+                    f"Make {model} the first modelRef of this decision and keep collecting run outcomes.",
+                )
+            )
+    return findings
+
+
+def current_default_model(recipe: dict[str, Any] | None, scope: DecisionScope) -> str:
+    if not isinstance(recipe, dict):
+        return ""
+    target = find_recipe_decision(recipe, scope)
+    if target is None:
+        return ""
+    owner, index = target
+    refs = owner["decisions"][index].get("modelRefs") or []
+    if refs and isinstance(refs[0], dict):
+        return str(refs[0].get("model") or "")
+    return ""

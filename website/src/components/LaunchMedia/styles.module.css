@@ -88,10 +88,10 @@
   padding: clamp(1rem, 2.5vw, 2rem);
 }
 
+/* The value sits above its label (the label comes first in the markup, for the definition list), and a note under both. */
 .stat {
   display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
+  flex-direction: column;
   gap: 0.6rem;
 }
 
@@ -104,6 +104,7 @@
 }
 
 .stat dd {
+  order: -1;
   margin: 0;
   color: var(--site-text-strong);
   font-size: clamp(2.25rem, 4.2vw, 3.25rem);
@@ -112,6 +113,52 @@
   line-height: 1;
   letter-spacing: -0.045em;
   white-space: nowrap;
+}
+
+.stat .statNote {
+  order: 1;
+  margin-top: -0.3rem;
+  color: var(--site-muted);
+  font-size: 0.8125rem;
+  font-weight: var(--site-font-weight-normal);
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+.stat .statNote a {
+  color: var(--site-accent-strong);
+  white-space: nowrap;
+}
+
+/* The headline number spans the row, in the MOBIUS blue to violet, above a hairline. */
+.stats .statHeadline {
+  grid-column: 1 / -1;
+  padding-bottom: clamp(1.5rem, 3vw, 2.25rem);
+  border-bottom: 1px solid var(--site-border);
+}
+
+.stats .statHeadline dt {
+  color: var(--site-text-strong);
+  font-size: 1.0625rem;
+  font-weight: var(--site-font-weight-semibold);
+}
+
+.stats .statHeadline dd:not(.statNote) {
+  padding-bottom: 0.08em;
+  background: var(--site-gradient-text);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  font-size: clamp(3rem, 6vw, 4.5rem);
+}
+
+@media (forced-colors: active) {
+  .stats .statHeadline dd:not(.statNote) {
+    background: none;
+    color: CanvasText;
+  }
 }
 
 .chart {
@@ -475,7 +522,8 @@
 
 .stepTabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 1rem;
   margin-bottom: 1.5rem;
 }
@@ -962,7 +1010,7 @@
   list-style: none;
 }
 
-.cards li {
+.cards li:nth-child(n) {
   display: flex;
   margin: 0;
 }
@@ -1138,6 +1186,7 @@
   }
 
   .stepTabs {
+    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem 1rem;
   }
@@ -1162,5 +1211,300 @@
   .cards,
   .results {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- How it compares, the use cases and how it was trained ---- */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.matrix {
+  margin-block: 2rem clamp(2.5rem, 5vw, 3.5rem);
+}
+
+.matrix figcaption {
+  margin-top: 0.85rem;
+  color: var(--site-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.matrixScroll {
+  position: relative;
+  overflow-x: auto;
+  border-radius: 24px;
+  background: var(--site-surface);
+  box-shadow: inset 0 0 0 1px var(--site-border);
+}
+
+.matrixScroll:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 2px;
+}
+
+.matrix table {
+  display: table;
+  width: 100%;
+  min-width: 46rem;
+  margin: 0;
+  border-collapse: collapse;
+  border: 0;
+  font-size: 0.9375rem;
+}
+
+.matrix th,
+.matrix td {
+  padding: 0.6rem 0.6rem;
+  border: 0;
+  background: none;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.matrix tbody tr {
+  border-top: 1px solid var(--site-border);
+  background: none;
+}
+
+.matrix thead th {
+  color: var(--site-muted);
+  font-size: 0.75rem;
+  font-weight: var(--site-font-weight-medium);
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.matrix thead tr:first-child th {
+  padding-top: 1.1rem;
+  padding-bottom: 0.2rem;
+}
+
+.matrix thead tr:last-child th {
+  padding-bottom: 0.9rem;
+}
+
+.matrix thead .matrixGroup {
+  color: var(--site-text-strong);
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.matrix th:first-child {
+  padding-left: 1.25rem;
+  text-align: left;
+}
+
+.matrix tbody th {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--site-text-strong);
+  font-weight: var(--site-font-weight-normal);
+  white-space: nowrap;
+}
+
+.matrixName {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.matrix .matrixLogo {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  max-height: none;
+  margin: 0;
+  border-radius: 7px;
+  object-fit: contain;
+}
+
+.matrix tbody th strong {
+  font-weight: var(--site-font-weight-semibold);
+}
+
+.matrixName > span {
+  color: var(--site-muted);
+  font-size: 0.8125rem;
+}
+
+.matrixUs {
+  background: var(--site-accent-soft);
+}
+
+.matrix tbody tr.matrixUs {
+  background: var(--site-accent-soft);
+}
+
+.matrixYes,
+.matrixNo {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.matrixYes {
+  background: var(--site-accent-soft);
+  color: var(--site-accent-strong);
+}
+
+.matrixUs .matrixYes {
+  background: var(--site-accent);
+  color: #ffffff;
+}
+
+.matrixYes svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.matrixNo::before {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--site-border-strong);
+  content: '';
+}
+
+/* Trained on AMD: the brand beside the loop. The AMD logo stays black on light grounds and turns
+ * white on dark, never recoloured. */
+.amd {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 3.5rem);
+  margin-block: 2rem clamp(2.5rem, 5vw, 3.5rem);
+  padding: clamp(1.75rem, 3.5vw, 2.75rem);
+  border-radius: 28px;
+  background: var(--site-bg-alt);
+}
+
+.amdBrand {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.amdBrand .amdLogo {
+  width: 160px;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+}
+
+[data-theme='dark'] .amdBrand .amdLogo {
+  filter: invert(1);
+}
+
+.amdBrand p {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.amdBrand strong {
+  color: var(--site-text-strong);
+  font-size: clamp(1.4rem, 2.4vw, 1.75rem);
+  font-weight: var(--site-font-weight-semibold);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+/* The loop: the steps sit on a ring, each placed by its angle. */
+.amdLoop {
+  position: relative;
+  width: 100%;
+  max-width: 22rem;
+  aspect-ratio: 1;
+  margin-inline: auto;
+}
+
+.amdRing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--site-accent);
+  stroke-dasharray: 2 2.2;
+  stroke-width: 0.5;
+  opacity: 0.55;
+}
+
+.amdLoop .amdMark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 34%;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  transform: translate(-50%, -50%);
+}
+
+.amdLoop ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.amdLoop li:nth-child(n) {
+  position: absolute;
+  top: calc(50% + 40% * sin(var(--angle)));
+  left: calc(50% + 40% * cos(var(--angle)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0.4rem 0.75rem;
+  white-space: nowrap;
+  border-radius: 12px;
+  background: var(--site-surface);
+  box-shadow: inset 0 0 0 1px var(--site-border), var(--shadow);
+  color: var(--site-text-strong);
+  font-size: 0.75rem;
+  font-weight: var(--site-font-weight-semibold);
+  line-height: 1.25;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.amdLoop li span {
+  color: var(--site-accent-strong);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.625rem;
+  font-weight: var(--site-font-weight-normal);
+  letter-spacing: 0.12em;
+}
+
+@media (max-width: 700px) {
+  .amd {
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 22px;
   }
 }

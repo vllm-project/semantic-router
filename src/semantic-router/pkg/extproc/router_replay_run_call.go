@@ -156,11 +156,11 @@ func replayRunCallMarkers(record routerreplay.RoutingRecord) []string {
 }
 
 // replayRouterRefused reports a call the Router refused itself: a guard, a
-// fast_response block, a response guard, a rate limit or a spend budget,
+// fast_response block, a response guard, a rate limit or a budget,
 // with a 4xx or, for a stream already under way, its error event.
 func replayRouterRefused(record routerreplay.RoutingRecord) bool {
 	switch record.TerminalReason {
-	case replayTerminalRejected, budgetExceededCode, budgetUnpricedCode:
+	case replayTerminalRejected, budgetExceededCode, budgetUnpricedCode, sessionBudgetExceededCode:
 		return true
 	}
 	return false

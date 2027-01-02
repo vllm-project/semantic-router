@@ -2,6 +2,7 @@ package extproc
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -16,7 +17,9 @@ import (
 // its last user message asks for the session's context checkpoint. Before
 // it compacts, OpenClaw runs a memory flush: a turn of its own, with tools
 // to write the session's memory files, whose instruction is its built-in
-// flush prompt, not the user's.
+// flush prompt, not the user's. When it compacts before it sends an
+// instruction, each of the two prompts is a part behind that instruction, in
+// its message.
 const (
 	codexCompactionPrompt     = "You are performing a CONTEXT CHECKPOINT COMPACTION."
 	openClawMemoryFlushPrompt = "Pre-compaction memory flush."
@@ -47,12 +50,34 @@ func openClawRequestClass(request *llmprotocol.Request, subagent bool) string {
 	if request == nil {
 		return mainOrSubagent(subagent)
 	}
-	if (len(request.Tools) == 0 && strings.HasPrefix(leadingInstructionText(request), contextSummarizationPrompt)) ||
-		strings.HasPrefix(instructionInFlight(request), openClawMemoryFlushPrompt) ||
-		strings.HasPrefix(withoutOpenClawTimestamp(lastUserText(request)), openClawCheckpointRequest) {
+	if (len(request.Tools) == 0 && strings.HasPrefix(leadingInstructionText(request), contextSummarizationPrompt)) || openClawCompacts(request) {
 		return config.AgentRequestClassCompaction
 	}
 	return mainOrSubagent(subagent)
+}
+
+// openClawCompacts reports whether a part of the newest user messages, back
+// to the last one a person wrote, is OpenClaw's memory flush or its request
+// for a checkpoint.
+func openClawCompacts(request *llmprotocol.Request) bool {
+	for _, message := range slices.Backward(request.Messages) {
+		if message.Role != llmprotocol.RoleUser || message.WithToolResults {
+			continue
+		}
+		if slices.ContainsFunc(message.Content, isOpenClawCompactionPrompt) {
+			return true
+		}
+		if text := strings.TrimSpace(semanticText(message.Content)); text != "" && !isHarnessTurnKind(harnessTextKind(text, turnAuthors{})) {
+			return false
+		}
+	}
+	return false
+}
+
+func isOpenClawCompactionPrompt(part llmprotocol.Content) bool {
+	text := withoutOpenClawTimestamp(strings.TrimSpace(part.Text))
+	return part.Kind == llmprotocol.ContentText &&
+		(strings.HasPrefix(text, openClawMemoryFlushPrompt) || strings.HasPrefix(text, openClawCheckpointRequest))
 }
 
 // withoutOpenClawTimestamp is text without the minute OpenClaw puts before it.

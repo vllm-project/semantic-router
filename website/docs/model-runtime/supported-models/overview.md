@@ -23,7 +23,7 @@ Decision 3.0 for your own questions about images and video.
 | Family | What it is for | Spans | Runs on |
 | --- | --- | --- | --- |
 | [MOBIUS](./mobius/overview.md) | MOBIUS-1 (30B): your own questions about text, images, PDFs and video, read once; extension packages verify, extract, relate, find spans and locate things on the System One API | No (labelled spans on the API only) | GPU |
-| [Decision 3.0](./decision-3/overview.md) | Your own questions about text, images and video, zero-shot, from 0.6B to 27B | No | GPU |
+| [Decision 3.0](./decision-3/overview.md) | Your own questions about text, images and video, zero-shot, from 0.6B to 27B | No | CPU (every size, from the CPU image) or GPU |
 | [Decision 2.0](./decision-2/overview.md) | Your own questions about text, zero-shot, from 0.6B to 27B | No | CPU (Kai-0.6B) or GPU |
 | [Decision 1.0](./decision-1/overview.md) | The first decision models, encoders and decoders from 0.6B to 9B | No | CPU (0.6B) or GPU |
 | [Vela 3.0](./vela-3/overview.md) | The Router's own models: trained for the built-in questions, with spans; the default | Yes | CPU (vela3-fast) or GPU |
@@ -42,7 +42,13 @@ rest. A model without spans can still be the decision model: bind `pii` and
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
+| [MOBIUS-1 Flash](./mobius/mobius-1-flash) | 8.39B | choice, noul, score, set | — | text, image, video | 24 GiB |
+| [MOBIUS-1 Flash FP8](./mobius/mobius-1-flash-fp8) | 8.39B | choice, noul, score, set | — | text, image, video | 16 GiB |
+| [MOBIUS-1 Flash INT4](./mobius/mobius-1-flash-int4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
+| [MOBIUS-1 Flash NVFP4](./mobius/mobius-1-flash-nvfp4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
 | [MOBIUS-1 (30B)](./mobius/mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
+| [MOBIUS-1 (30B) FP8](./mobius/mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
+| [MOBIUS-1 (30B) INT4](./mobius/mobius-1-int4) | 28.4B | choice, noul, score, set | — | text, image, video | 32 GiB |
 
 ### Decision 3.0
 
@@ -52,6 +58,7 @@ rest. A model without spans can still be the decision model: bind `pii` and
 | [d3-lite](./decision-3/d3-lite) | 0.853B | choice, noul, score | — | text, image, video | 4 GiB |
 | [d3-nano](./decision-3/d3-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3.1-nano](./decision-3/d3-1-nano) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
+| [d3.1-nano-FP8](./decision-3/d3-1-nano-fp8) | 2.21B | choice, noul, score | — | text, image, video | 8 GiB |
 | [d3-mini](./decision-3/d3-mini) | 4.54B | choice, noul, score | — | text, image, video | 16 GiB |
 | [d3-flash](./decision-3/d3-flash) | 8.39B | choice, noul, score | — | text, image, video | 32 GiB |
 | [d3](./decision-3/d3) | 26.1B | choice, noul, score | — | text, image, video | 72 GiB |

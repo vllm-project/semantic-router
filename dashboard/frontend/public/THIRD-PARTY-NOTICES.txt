@@ -54,7 +54,7 @@ SOFTWARE.
 Provider marks outside LobeHub Icons
 -------------------------------------------------------------------------
 
-Eleven providers in the catalog have no mark in LobeHub Icons. The dashboard
+Twelve providers in the catalog have no mark in LobeHub Icons. The dashboard
 bundles each one's own mark, byte-identical to its source;
 src/assets/provider-logos/SOURCES.json records every source and checksum.
 
@@ -66,10 +66,10 @@ src/assets/provider-logos/SOURCES.json records every source and checksum.
   (sarvam.png) and Writer (writer.png): the avatars of their GitHub
   organizations, whose profiles link their sites.
 - Apodex AI (apodex.png), Celeris (celeris.png), CompactifAI from Multiverse
-  Computing (compactifai.svg) and Reflection (reflection.svg): the icons
-  their own sites serve.
+  Computing (compactifai.svg), Public AI (publicai.png) and Reflection
+  (reflection.svg): the icons their own sites serve.
 
-The last nine come with no licence: each is its owner's trademark, shown
+The last ten come with no licence: each is its owner's trademark, shown
 only to name that provider in the list of providers the Router speaks.
 
 

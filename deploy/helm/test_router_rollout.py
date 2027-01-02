@@ -1,4 +1,4 @@
-"""Helm render assertions for Router rollouts and rollout strategy."""
+"""Helm render assertions for Router rollouts, rollout strategy, and config upgrades."""
 
 from __future__ import annotations
 
@@ -61,6 +61,9 @@ def lookup_kubeconfig(
     directory: Path,
     access_mode: str | list[str] | None = None,
     *,
+    claim_name: str = EXTERNAL_CLAIM,
+    claim_annotations: dict | None = None,
+    claim_namespace: str = "default",
     config_map: dict | None = None,
 ) -> Iterator[Path]:
     """Expose discovery and the live objects read by Helm during an upgrade."""
@@ -104,7 +107,9 @@ def lookup_kubeconfig(
     }
     deployment_name = f"{RELEASE}-semantic-router"
     deployment_path = f"/apis/apps/v1/namespaces/default/deployments/{deployment_name}"
-    claim_path = f"/api/v1/namespaces/default/persistentvolumeclaims/{EXTERNAL_CLAIM}"
+    claim_path = (
+        f"/api/v1/namespaces/{claim_namespace}/persistentvolumeclaims/{claim_name}"
+    )
     config_path = f"/api/v1/namespaces/default/configmaps/{deployment_name}-config"
 
     class KubernetesAPI(BaseHTTPRequestHandler):
@@ -130,7 +135,11 @@ def lookup_kubeconfig(
                 status, body = HTTPStatus.OK, {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
-                    "metadata": {"name": EXTERNAL_CLAIM, "namespace": "default"},
+                    "metadata": {
+                        "name": claim_name,
+                        "namespace": claim_namespace,
+                        "annotations": claim_annotations or {},
+                    },
                     "spec": {
                         "accessModes": (
                             access_mode
@@ -147,7 +156,11 @@ def lookup_kubeconfig(
                     "kind": "Status",
                     "status": "Failure",
                     "reason": "Forbidden" if forbidden else "NotFound",
-                    "message": FORBIDDEN if forbidden else "Not found",
+                    "message": (
+                        f'persistentvolumeclaims "{claim_name}" is forbidden'
+                        if forbidden
+                        else "Not found"
+                    ),
                     "code": status,
                 }
             self.send_response(status)
@@ -344,6 +357,246 @@ class ModelClaimRolloutTest(unittest.TestCase):
                 render_spec(values, "--dry-run=server", "--kubeconfig", str(config))
 
 
+PRIMARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/Decision-2.0-Kai-0.6B",
+    "device": "auto",
+}
+CANARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/vela3-fast",
+    "device": "cpu",
+}
+LIVE_PRIMARY_DEPLOYMENT = {
+    "provider": "model_runtime",
+    "artifact": "vllm-sr/live-primary",
+    "device": "cpu",
+}
+
+
+def canonical_config(deployments: dict, decision_model: str = "primary") -> dict:
+    return {
+        "version": "v0.5",
+        "listeners": [{"name": "http-8899", "address": "0.0.0.0", "port": 8899}],
+        "providers": {
+            "defaults": {"model": "live-edited-model"},
+            "models": [],
+        },
+        "recipes": [{"name": "default"}],
+        "global": {
+            "model_catalog": {
+                "deployments": deployments,
+                "system": {"decision_model": {"deployment": decision_model}},
+            }
+        },
+    }
+
+
+def live_config_map(config: dict, decision_model: str = "primary") -> dict:
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": f"{RELEASE}-semantic-router-config",
+            "namespace": "default",
+            "annotations": {
+                "semantic-router.vllm.ai/chart-config-revision": "r1",
+                "semantic-router.vllm.ai/decision-model": decision_model,
+            },
+        },
+        "data": {
+            "config.yaml": yaml.safe_dump(config),
+            "tools_db.json": "[]\n",
+        },
+    }
+
+
+class DecisionModelUpgradeTest(unittest.TestCase):
+    def upgrade_config_map(self, values: dict, live_config: dict) -> dict:
+        with (
+            TemporaryDirectory() as directory,
+            lookup_kubeconfig(
+                Path(directory), config_map=live_config_map(live_config)
+            ) as kubeconfig,
+        ):
+            docs = render(
+                values,
+                "--is-upgrade",
+                "--dry-run=server",
+                "--kubeconfig",
+                str(kubeconfig),
+                templates=("configmap.yaml",),
+            )
+        return next(doc for doc in docs if doc["kind"] == "ConfigMap")
+
+    def test_changed_reference_carries_over_the_values_deployment(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+        self.assertEqual(
+            rendered["providers"]["defaults"]["model"], "live-edited-model"
+        )
+        annotations = config_map["metadata"]["annotations"]
+        self.assertEqual(
+            annotations["semantic-router.vllm.ai/decision-model"], "canary"
+        )
+        self.assertEqual(
+            annotations["semantic-router.vllm.ai/chart-config-revision"], "r1"
+        )
+
+    def test_changed_reference_carries_over_a_config_override_deployment(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "configOverride": canonical_config(
+                {"primary": PRIMARY_DEPLOYMENT, "canary": CANARY_DEPLOYMENT}
+            ),
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+        self.assertEqual(
+            rendered["providers"]["defaults"]["model"], "live-edited-model"
+        )
+
+    def test_unchanged_reference_preserves_the_live_config(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "primary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        self.assertEqual(config_map["data"]["config.yaml"], yaml.safe_dump(live))
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        self.assertEqual(
+            rendered["global"]["model_catalog"]["deployments"],
+            {"primary": LIVE_PRIMARY_DEPLOYMENT},
+        )
+
+    def test_missing_target_deployment_fails_the_render(self) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        for revision in ("r1", "r2"):
+            with self.subTest(revision=revision):
+                values = {
+                    "configMap": {"applyValuesRevision": revision},
+                    "decisionModel": {"deployment": "canary"},
+                    "config": {
+                        "global": {
+                            "model_catalog": {
+                                "deployments": {"primary": PRIMARY_DEPLOYMENT},
+                            }
+                        }
+                    },
+                }
+                with self.assertRaises(AssertionError) as failure:
+                    self.upgrade_config_map(values, live)
+                message = str(failure.exception)
+                self.assertIn("decisionModel.deployment", message)
+                self.assertIn("canary", message)
+                self.assertIn("config.global.model_catalog.deployments", message)
+
+    def test_revision_change_replaces_the_live_config_with_the_declared_catalog(
+        self,
+    ) -> None:
+        live = canonical_config({"primary": LIVE_PRIMARY_DEPLOYMENT})
+        values = {
+            "configMap": {"applyValuesRevision": "r2"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {
+                            "primary": PRIMARY_DEPLOYMENT,
+                            "canary": CANARY_DEPLOYMENT,
+                        }
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+
+    def test_reference_resolves_from_the_live_catalog_when_values_omit_it(
+        self,
+    ) -> None:
+        live = canonical_config(
+            {"primary": LIVE_PRIMARY_DEPLOYMENT, "canary": CANARY_DEPLOYMENT}
+        )
+        values = {
+            "configMap": {"applyValuesRevision": "r1"},
+            "decisionModel": {"deployment": "canary"},
+            "config": {
+                "global": {
+                    "model_catalog": {
+                        "deployments": {"primary": PRIMARY_DEPLOYMENT},
+                    }
+                }
+            },
+        }
+        config_map = self.upgrade_config_map(values, live)
+        rendered = yaml.safe_load(config_map["data"]["config.yaml"])
+        catalog = rendered["global"]["model_catalog"]
+        self.assertEqual(catalog["system"]["decision_model"], {"deployment": "canary"})
+        self.assertEqual(
+            catalog["deployments"],
+            {
+                "primary": LIVE_PRIMARY_DEPLOYMENT,
+                "canary": CANARY_DEPLOYMENT,
+            },
+        )
+
+
 class ConfigMapRolloutTest(unittest.TestCase):
     def test_dashboard_management_noop_preserves_config_and_pod_template(self) -> None:
         values = {"dashboard": {"enabled": True}, "persistence": {"enabled": False}}
@@ -445,3 +698,206 @@ class ConfigMapRolloutTest(unittest.TestCase):
                     pod_template["metadata"]["annotations"]["checksum/config"],
                     installed_annotations["checksum/config"],
                 )
+
+
+class DataClaimRolloutTest(unittest.TestCase):
+    DATA_CLAIM = f"{RELEASE}-semantic-router-data"
+
+    @staticmethod
+    def data_values(access_mode: str, **model: object) -> dict:
+        return {
+            "replicaCount": 1,
+            "persistence": model or {"enabled": False},
+            "data": {"persistence": {"enabled": True, "accessMode": access_mode}},
+        }
+
+    def mounted_data_claim(self, spec: dict) -> str | None:
+        volume = next(
+            volume
+            for volume in spec["template"]["spec"]["volumes"]
+            if volume["name"] == "router-data"
+        )
+        return (volume.get("persistentVolumeClaim") or {}).get("claimName")
+
+    def test_exclusive_data_claim_recreates_the_pod(self) -> None:
+        # The old Pod keeps the claim, so a rolling update's new Pod can never mount
+        # it, whether the model claim is off or shared.
+        for model in ({}, {"enabled": True, "accessMode": "ReadWriteMany"}):
+            with self.subTest(model=model):
+                values = self.data_values(EXCLUSIVE, **model)
+                claim = render_spec(values, template="data-pvc.yaml")
+                self.assertEqual(claim["accessModes"], [EXCLUSIVE])
+                spec = render_spec(values)
+                self.assertEqual(self.mounted_data_claim(spec), self.DATA_CLAIM)
+                self.assertEqual(spec.get("strategy"), RECREATE)
+
+    def test_existing_exclusive_data_claim_recreates_the_pod(self) -> None:
+        values = self.data_values(EXCLUSIVE)
+        values["data"]["persistence"]["existingClaim"] = EXTERNAL_CLAIM
+        spec = render_spec(values)
+        self.assertEqual(self.mounted_data_claim(spec), EXTERNAL_CLAIM)
+        self.assertEqual(spec.get("strategy"), RECREATE)
+
+    def test_other_data_storage_keeps_default_rollout(self) -> None:
+        custom_mount = {
+            "extraVolumes": [{"name": "other-data", "emptyDir": {}}],
+            "extraVolumeMounts": [{"name": "other-data", "mountPath": "/var/lib/vsr"}],
+        }
+        for values in (
+            self.data_values("ReadWriteMany"),
+            self.data_values("ReadWriteMany", enabled=True, accessMode="ReadWriteMany"),
+            # an extra mount replaces the chart's data volume and its claim
+            {**self.data_values(EXCLUSIVE), **custom_mount},
+        ):
+            with self.subTest(values=values):
+                self.assertNotIn("strategy", render_spec(values))
+
+    def test_strategy_value_wins_over_the_data_claim(self) -> None:
+        rolling = {
+            "type": "RollingUpdate",
+            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+        }
+        values = {**self.data_values(EXCLUSIVE), "strategy": rolling}
+        self.assertEqual(render_spec(values).get("strategy"), rolling)
+
+
+MANAGED_CLAIM = f"{RELEASE}-semantic-router-models"
+CUSTOM_MODELS_MOUNT = {
+    "dashboard": {"enabled": False},
+    "extraVolumes": [
+        {
+            "name": "preloaded",
+            "persistentVolumeClaim": {"claimName": "preloaded-models"},
+        }
+    ],
+    "extraVolumeMounts": [{"name": "preloaded", "mountPath": "/app/models"}],
+}
+
+
+def rendered_claims(values: dict, *args: str) -> list[str]:
+    """Names of the model claims pvc.yaml renders; empty when it renders none."""
+    result = subprocess.run(
+        [
+            "helm",
+            "template",
+            RELEASE,
+            str(CHART),
+            "--namespace",
+            "default",
+            "--show-only",
+            "templates/pvc.yaml",
+            "-f",
+            "-",
+            *args,
+        ],
+        input=yaml.safe_dump(values),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode:
+        if "could not find template templates/pvc.yaml" in result.stderr:
+            return []
+        raise AssertionError(result.stderr)
+    return [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(result.stdout)
+        if isinstance(doc, dict)
+    ]
+
+
+class ModelClaimCustomMountTest(unittest.TestCase):
+    def test_chart_creates_the_model_claim_by_default(self) -> None:
+        self.assertEqual(
+            rendered_claims({"dashboard": {"enabled": False}}), [MANAGED_CLAIM]
+        )
+
+    def test_custom_models_mount_skips_the_unused_model_claim(self) -> None:
+        for mount_path in ("/app/models", "/app/models/"):
+            values = {
+                **CUSTOM_MODELS_MOUNT,
+                "extraVolumeMounts": [{"name": "preloaded", "mountPath": mount_path}],
+            }
+            with self.subTest(mount_path=mount_path):
+                self.assertEqual(rendered_claims(values), [])
+                deployment = render_spec(values)["template"]["spec"]
+                claims = [
+                    volume["persistentVolumeClaim"]["claimName"]
+                    for volume in deployment["volumes"]
+                    if "persistentVolumeClaim" in volume
+                ]
+                self.assertNotIn(MANAGED_CLAIM, claims)
+
+    def test_upgrade_keeps_a_model_claim_an_earlier_release_created(self) -> None:
+        owned = {
+            "meta.helm.sh/release-name": RELEASE,
+            "meta.helm.sh/release-namespace": "default",
+        }
+        cases = {
+            "this release": (MANAGED_CLAIM, owned, [MANAGED_CLAIM]),
+            "no claim": (EXTERNAL_CLAIM, None, []),
+            "managed outside Helm": (MANAGED_CLAIM, None, []),
+            "another release": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-name": "other"},
+                [],
+            ),
+            "same release name, other namespace": (
+                MANAGED_CLAIM,
+                {**owned, "meta.helm.sh/release-namespace": "other"},
+                [],
+            ),
+        }
+        with TemporaryDirectory() as directory:
+            for case, (claim_name, owner, expected) in cases.items():
+                with (
+                    self.subTest(case),
+                    lookup_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce",
+                        claim_name=claim_name,
+                        claim_annotations=owner,
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(
+                        rendered_claims(CUSTOM_MODELS_MOUNT, *args), expected
+                    )
+
+    def test_upgrade_with_global_namespace_checks_the_release_namespace(self) -> None:
+        # Helm records the release namespace on the claim, even when
+        # global.namespace places the chart's objects somewhere else.
+        values = {**CUSTOM_MODELS_MOUNT, "global": {"namespace": "team-east"}}
+        cases = {
+            "this release": ("default", [MANAGED_CLAIM]),
+            "same-named release in team-east": ("team-east", []),
+        }
+        with TemporaryDirectory() as directory:
+            for case, (release_namespace, expected) in cases.items():
+                owner = {
+                    "meta.helm.sh/release-name": RELEASE,
+                    "meta.helm.sh/release-namespace": release_namespace,
+                }
+                with (
+                    self.subTest(case),
+                    lookup_kubeconfig(
+                        Path(directory),
+                        "ReadWriteOnce",
+                        claim_name=MANAGED_CLAIM,
+                        claim_annotations=owner,
+                        claim_namespace="team-east",
+                    ) as config,
+                ):
+                    args = (
+                        "--is-upgrade",
+                        "--dry-run=server",
+                        "--kubeconfig",
+                        str(config),
+                    )
+                    self.assertEqual(rendered_claims(values, *args), expected)
