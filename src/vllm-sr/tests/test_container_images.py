@@ -378,6 +378,45 @@ def test_get_runtime_images_derives_official_dashboard_image_from_official_tag(
     ]
 
 
+@pytest.mark.parametrize("platform", ["cpu", "rocm", "cuda"])
+@pytest.mark.parametrize(
+    ("tag", "dashboard_image"),
+    [
+        ("", VLLM_SR_DASHBOARD_CONTAINER_IMAGE_DEFAULT),
+        (":v1.2.3", "ghcr.io/vllm-project/semantic-router/dashboard:v1.2.3"),
+    ],
+)
+def test_get_runtime_images_keeps_official_digest_on_router_only(
+    monkeypatch, platform, tag, dashboard_image
+):
+    repository = {
+        "cpu": "vllm-sr",
+        "rocm": "vllm-sr-rocm",
+        "cuda": "vllm-sr-cuda",
+    }[platform]
+    pinned = f"ghcr.io/vllm-project/semantic-router/{repository}{tag}@sha256:{'a' * 64}"
+    monkeypatch.setattr(container_images, "_ensure_image_available", lambda *_: None)
+    monkeypatch.setenv("VLLM_SR_IMAGE", pinned)
+
+    images = container_images.get_runtime_images(pull_policy="never", platform=platform)
+
+    assert images == {
+        "router": pinned,
+        "envoy": VLLM_SR_ENVOY_CONTAINER_IMAGE_DEFAULT,
+        "dashboard": dashboard_image,
+    }
+
+
+def test_get_runtime_images_falls_back_to_custom_digest(monkeypatch):
+    pinned = f"registry.example.com/vllm-sr@sha256:{'a' * 64}"
+    monkeypatch.setattr(container_images, "_ensure_image_available", lambda *_: None)
+    monkeypatch.setenv("VLLM_SR_IMAGE", pinned)
+
+    images = container_images.get_runtime_images(pull_policy="never")
+
+    assert images == {"router": pinned, "envoy": pinned, "dashboard": pinned}
+
+
 def test_get_runtime_images_prefers_explicit_base_image_only_for_router(monkeypatch):
     ensured = []
     monkeypatch.setattr(

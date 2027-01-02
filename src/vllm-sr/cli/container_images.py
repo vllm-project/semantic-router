@@ -89,7 +89,8 @@ def _derive_official_variant(image_name, default_variant_image):
     if not image_name:
         return ""
 
-    image_name = image_name.strip()
+    # A digest names the Router image alone, so no other role can reuse it.
+    image_name, _, digest = image_name.strip().partition("@")
     default_repo = VLLM_SR_CONTAINER_IMAGE_DEFAULT.rsplit(":", 1)[0]
     rocm_repo = VLLM_SR_CONTAINER_IMAGE_ROCM.rsplit(":", 1)[0]
     cuda_repo = VLLM_SR_CONTAINER_IMAGE_CUDA.rsplit(":", 1)[0]
@@ -97,7 +98,7 @@ def _derive_official_variant(image_name, default_variant_image):
 
     for candidate_repo in (default_repo, rocm_repo, cuda_repo):
         if image_name == candidate_repo:
-            return f"{variant_repo}:latest"
+            return default_variant_image if digest else f"{variant_repo}:latest"
         prefix = f"{candidate_repo}:"
         if image_name.startswith(prefix):
             return f"{variant_repo}:{image_name[len(prefix):]}"
@@ -110,7 +111,7 @@ def _is_official_vllm_sr_image(image_name):
     if not image_name:
         return False
 
-    image_name = image_name.strip()
+    image_name = image_name.strip().partition("@")[0]
     for candidate in (
         VLLM_SR_CONTAINER_IMAGE_DEFAULT,
         VLLM_SR_CONTAINER_IMAGE_ROCM,
