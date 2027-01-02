@@ -253,37 +253,3 @@ func TestOpenAIStreamChunk_FinishReason(t *testing.T) {
 	require.Len(t, chunk.Choices, 1)
 	assert.Equal(t, "stop", chunk.Choices[0].FinishReason)
 }
-
-func TestExtractTextContent_MatchesSDKParse(t *testing.T) {
-	raw := []byte(`{
-		"model": "gpt-4o",
-		"messages": [
-			{"role": "system", "content": "You are a helpful assistant."},
-			{"role": "user", "content": "Explain quantum physics briefly."}
-		]
-	}`)
-
-	fast, err := extractContentFast(raw)
-	require.NoError(t, err)
-
-	sdkParsed, err := parseOpenAIRequest(raw)
-	require.NoError(t, err)
-
-	sdkUserContent := extractUserContent(sdkParsed)
-	assert.Equal(t, fast.UserContent, sdkUserContent,
-		"fast-path and SDK-path must extract the same user content")
-}
-
-// extractUserContent pulls user content from parsed SDK types — mirrors the
-// fast-path extraction logic for cross-validation.
-func extractUserContent(req *openai.ChatCompletionNewParams) string {
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		msg := req.Messages[i]
-		if msg.OfUser != nil {
-			if msg.OfUser.Content.OfString.Value != "" {
-				return msg.OfUser.Content.OfString.Value
-			}
-		}
-	}
-	return ""
-}

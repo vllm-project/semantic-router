@@ -32,6 +32,22 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 )
 
+func decisionWithSystemPrompt(name string, prompt string) config.Decision {
+	return config.Decision{
+		Name: name,
+		Plugins: []config.DecisionPlugin{
+			{
+				Type: config.DecisionPluginSystemPrompt,
+				Configuration: config.MustStructuredPayload(map[string]interface{}{
+					"enabled":       true,
+					"system_prompt": prompt,
+					"mode":          "insert",
+				}),
+			},
+		},
+	}
+}
+
 func setupFallbackTestRouter(t *testing.T, fallbackPolicy fallback.FallbackPolicy) (*OpenAIRouter, *config.RouterConfig) {
 	t.Helper()
 	cfg := &config.RouterConfig{
