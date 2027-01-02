@@ -7,14 +7,13 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 import torch
-from safetensors.torch import load_file
 from torch import nn
 from vllm.model_executor.models import qwen3_5
 from vllm.model_executor.models.qwen3_5_slot import Qwen3_5ForSlotDecision
 from vllm.model_executor.models.utils import PPMissingLayer
 
 from . import package_file
-from .passes import run_layers, share_weights
+from .passes import fill_readout, run_layers, share_weights
 
 LAYERS = "model.language_model.layers."
 
@@ -92,7 +91,6 @@ class MobiusFlashForDecision(Qwen3_5ForSlotDecision):  # type: ignore[misc]
                 yield f"{LAYERS}{self.first[int(source)]}.{rest}", tensor
 
         # vLLM reads the files the index names, and the readout is not one of them.
-        with torch.no_grad():
-            self.readout.copy_(load_file(self.readout_file)["readout"])
+        fill_readout(self.readout, self.readout_file)
         loaded: set[str] = super().load_weights(placed())
         return loaded | {"readout"}

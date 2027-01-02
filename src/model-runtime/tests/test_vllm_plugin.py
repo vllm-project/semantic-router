@@ -13,12 +13,13 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 import torch
+from safetensors.torch import save_file
 from torch import nn
 from vllm_srun import vllm_plugin
 from vllm_srun.families.mobius.qwen_prompt import QwenPromptEncoder
 from vllm_srun.recurrence import Recurrence
 from vllm_srun.testing.mobius import write_qwen_fixture
-from vllm_srun.vllm_plugin.passes import run_layers, share_weights
+from vllm_srun.vllm_plugin.passes import fill_readout, run_layers, share_weights
 
 FLASH = {
     "blocks": [[4, 8], [8, 12], [12, 16]],
@@ -136,6 +137,21 @@ def test_a_repeated_layer_shares_weights_and_keeps_its_own_cache():
     assert again.mix is first.mix and again.bias is first.bias
     assert again.cache is not first.cache
     assert len({id(p) for layer in (first, again) for p in layer.parameters()}) == 2
+
+
+def test_a_readout_of_another_shape_is_refused(tmp_path):
+    path = str(tmp_path / "readout.safetensors")
+    readout = nn.Parameter(torch.zeros(5, 4))
+    whole = torch.arange(20.0).reshape(5, 4)
+    save_file({"readout": whole}, path)
+    fill_readout(readout, path)
+    assert torch.equal(readout, whole)
+    # Each of these broadcasts to (5, 4).
+    for shape in ((1, 4), (5, 1), (4,), (1, 1)):
+        save_file({"readout": torch.ones(shape)}, path)
+        with pytest.raises(ValueError, match=r"the readout is .*, not \(5, 4\)"):
+            fill_readout(readout, path)
+    assert torch.equal(readout, whole)
 
 
 @pytest.fixture
