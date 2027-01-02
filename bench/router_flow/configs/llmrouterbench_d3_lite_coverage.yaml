@@ -1,0 +1,130 @@
+# Preview only. The runner derives lrb_candidates from the exact prompt's
+# available models. Only the pair competes on reasoning depth.
+version: v0.5
+listeners:
+  - name: http-8899
+    address: 127.0.0.1
+    port: 8899
+    timeout: 120s
+global:
+  model_catalog:
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/d3-lite
+        revision: a8d25a91ef75552803f7009d25b7bd435991abd9
+        device: cpu
+    system:
+      decision_model:
+        deployment: primary
+providers:
+  defaults:
+    model: qwen3-235b-a22b-2507
+  models:
+    - name: qwen3-235b-a22b-2507
+      provider_model_id: qwen3-235b-a22b-2507
+      backend_refs:
+        - name: preview-qwen
+          endpoint: 127.0.0.1:8000
+          protocol: http
+          provider: vllm
+          weight: 1
+    - name: gpt-5
+      provider_model_id: gpt-5
+      backend_refs:
+        - name: preview-gpt
+          endpoint: 127.0.0.1:8001
+          protocol: http
+          provider: vllm
+          weight: 1
+    - name: claude-sonnet-4
+      provider_model_id: claude-sonnet-4
+      backend_refs:
+        - name: preview-claude
+          endpoint: 127.0.0.1:8002
+          protocol: http
+          provider: vllm
+          weight: 1
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    recipe: d3-lite-coverage
+recipes:
+  - name: d3-lite-coverage
+    signals:
+      metadata:
+        - name: pair
+          key: lrb_candidates
+          predicate: {equals: pair}
+        - name: gpt_only
+          key: lrb_candidates
+          predicate: {equals: gpt_only}
+        - name: qwen_only
+          key: lrb_candidates
+          predicate: {equals: qwen_only}
+        - name: claude_only
+          key: lrb_candidates
+          predicate: {equals: claude_only}
+      systemone:
+        - name: depth
+          question:
+            type: noul
+            instructions: >-
+              Does a good answer need deep multi-step reasoning, such as comparing
+              designs from first principles, analysing a root cause, or justifying
+              trade-offs and a recommendation?
+          predicate:
+            gte: 0.6
+    decisions:
+      - name: cloud_frontier_reasoning
+        priority: 200
+        tier: 1
+        rules:
+          operator: AND
+          on_unknown: fail_request
+          conditions:
+            - type: metadata
+              name: pair
+            - type: systemone
+              name: depth
+        modelRefs:
+          - model: gpt-5
+      - name: local_standard
+        priority: 100
+        tier: 2
+        rules:
+          operator: AND
+          conditions:
+            - type: metadata
+              name: pair
+        modelRefs:
+          - model: qwen3-235b-a22b-2507
+      - name: gpt_only
+        priority: 300
+        tier: 1
+        rules:
+          operator: AND
+          conditions:
+            - type: metadata
+              name: gpt_only
+        modelRefs:
+          - model: gpt-5
+      - name: qwen_only
+        priority: 310
+        tier: 1
+        rules:
+          operator: AND
+          conditions:
+            - type: metadata
+              name: qwen_only
+        modelRefs:
+          - model: qwen3-235b-a22b-2507
+      - name: claude_only
+        priority: 320
+        tier: 1
+        rules:
+          operator: AND
+          conditions:
+            - type: metadata
+              name: claude_only
+        modelRefs:
+          - model: claude-sonnet-4

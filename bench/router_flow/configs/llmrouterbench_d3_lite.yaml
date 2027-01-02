@@ -1,0 +1,72 @@
+# Preview only. No candidate should ever be asked to generate an answer.
+version: v0.5
+listeners:
+  - name: http-8899
+    address: 127.0.0.1
+    port: 8899
+    timeout: 120s
+global:
+  model_catalog:
+    deployments:
+      primary:
+        provider: model_runtime
+        artifact: vllm-sr/d3-lite
+        revision: a8d25a91ef75552803f7009d25b7bd435991abd9
+        device: cpu
+    system:
+      decision_model:
+        deployment: primary
+providers:
+  defaults:
+    model: qwen3-235b-a22b-2507
+  models:
+    - name: qwen3-235b-a22b-2507
+      provider_model_id: qwen3-235b-a22b-2507
+      backend_refs:
+        - name: preview-qwen
+          endpoint: 127.0.0.1:8000
+          protocol: http
+          provider: vllm
+          weight: 1
+    - name: gpt-5
+      provider_model_id: gpt-5
+      backend_refs:
+        - name: preview-gpt
+          endpoint: 127.0.0.1:8001
+          protocol: http
+          provider: vllm
+          weight: 1
+entrypoints:
+  - model_names: ["vllm-sr/auto"]
+    recipe: default
+recipes:
+  - name: default
+    signals:
+      systemone:
+        # Same question and threshold as tools/recipe-lab/examples/smoke.
+        - name: depth
+          question:
+            type: noul
+            instructions: >-
+              Does a good answer need deep multi-step reasoning, such as comparing
+              designs from first principles, analysing a root cause, or justifying
+              trade-offs and a recommendation?
+          predicate:
+            gte: 0.6
+    decisions:
+      - name: cloud_frontier_reasoning
+        priority: 200
+        tier: 1
+        rules:
+          operator: AND
+          on_unknown: fail_request
+          conditions:
+            - type: systemone
+              name: depth
+        modelRefs:
+          - model: gpt-5
+      - name: local_standard
+        priority: 100
+        tier: 2
+        modelRefs:
+          - model: qwen3-235b-a22b-2507
