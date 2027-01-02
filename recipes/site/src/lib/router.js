@@ -6,9 +6,22 @@ import { runsOn } from "./hardware.js";
 export const SITE_URL = "https://recipes.vllm-sr.ai";
 export const ROUTER_PORT = 8899;
 export const DASHBOARD_PORT = 8700;
-export const INSTALL = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel dev";
+export const INSTALL = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel dev --no-launch";
+export const INSTALL_CLI = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel dev --mode cli";
 export const INSTALL_PIP = "python3 -m venv .venv && source .venv/bin/activate\npython -m pip install --upgrade --pre vllm-sr";
 export const VLLM_RECIPES = "https://recipes.vllm.ai";
+
+export function installCommand(target = "docker") {
+  return target === "kubernetes" ? INSTALL_CLI : INSTALL;
+}
+
+export function startCommands(recipe, harness) {
+  return {
+    install: installCommand("docker"),
+    serve: `vllm-sr serve --recipe ${recipe.id}`,
+    connect: harness.command,
+  };
+}
 
 export function recipePath(recipeId) {
   return `/r/${recipeId}/`;
@@ -179,7 +192,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       id: "install",
       title: "Install vllm-sr",
       summary: "It runs the Router, the decision model and the Dashboard in Docker or Podman.",
-      code: INSTALL,
+      code: installCommand("docker"),
       alternative: { label: "or with pip", code: INSTALL_PIP },
     },
     {
@@ -205,7 +218,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
     ask(`http://localhost:${ROUTER_PORT}`),
   ];
   const kubernetes = [
-    { ...docker[0], summary: "It writes the recipe's config and deploys it with Helm." },
+    { ...docker[0], summary: "It writes the recipe's config and deploys it with Helm.", code: installCommand("kubernetes") },
     {
       id: "export",
       title: "Export the recipe's config",

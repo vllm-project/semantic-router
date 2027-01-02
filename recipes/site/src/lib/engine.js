@@ -1,8 +1,14 @@
 // Engine mode: `vllm-sr serve <model> -e` for one decision model, its readiness check, and a request
 // that shows what it answers, in curl, Python and TypeScript.
 
+import { installCommand } from "./router.js";
+
 export const ENGINE_PORT = 8899;
 export const ENGINE_URL = `http://localhost:${ENGINE_PORT}`;
+
+export function engineInstallCommand(target = "docker") {
+  return installCommand(target);
+}
 
 export function serveCommand(dm, platform, { target = "docker", replicas = 1 } = {}) {
   const serving = dm.serving?.[platform] || {};

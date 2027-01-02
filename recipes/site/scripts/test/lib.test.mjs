@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { configFile, decisionModelFor, eligibleDecisionModels, fitNote, memoryFit, recipeLink, recipePath, routerSteps, shellQuote } from "../../src/lib/router.js";
-import { exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
+import { INSTALL_PIP, configFile, decisionModelFor, eligibleDecisionModels, fitNote, installCommand, memoryFit, recipeLink, recipePath, routerSteps, shellQuote, startCommands } from "../../src/lib/router.js";
+import { engineInstallCommand, exampleRequest, requestExamples, serveCommand } from "../../src/lib/engine.js";
 import { formatQuery, namedFormat, withFormat } from "../../src/lib/formats.js";
 import { parseChangelog, summaryOf } from "../../src/lib/markdown-meta.js";
 import { engineSelection, fitReplicas, routerSelection } from "../../src/lib/selection.js";
@@ -54,6 +54,31 @@ test("the serve and export commands single-quote the link", () => {
   const exported = steps.kubernetes.find((s) => s.id === "export").code;
   assert.match(exported, /^vllm-sr recipe export '[^']+' --output config\.yaml$/);
   assert.equal(shellQuote("a'b"), "'a'\\''b'");
+});
+
+test("install commands suppress auto-launch locally and use CLI-only mode on Kubernetes", () => {
+  const localInstall = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel dev --no-launch";
+  const k8sInstall = "curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel dev --mode cli";
+
+  // Home page start block
+  const home = startCommands({ id: "software-engineering", title: "Software Engineering" }, { command: "vllm-sr connect codex --check" });
+  assert.equal(home.install, localInstall);
+  assert.equal(home.serve, "vllm-sr serve --recipe software-engineering");
+  assert.equal(home.connect, "vllm-sr connect codex --check");
+
+  // Router builder (Docker and Kubernetes, preserving pip alternative)
+  const steps = routerSteps(data, { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", harness: "claude-code" });
+  const dockerInstall = steps.docker.find((s) => s.id === "install");
+  const k8sRouterInstall = steps.kubernetes.find((s) => s.id === "install");
+  assert.equal(dockerInstall.code, localInstall);
+  assert.equal(dockerInstall.alternative.code, INSTALL_PIP);
+  assert.equal(k8sRouterInstall.code, k8sInstall);
+  assert.equal(k8sRouterInstall.alternative.code, INSTALL_PIP);
+
+  // Engine builder (Docker and Kubernetes)
+  assert.equal(engineInstallCommand("docker"), localInstall);
+  assert.equal(engineInstallCommand("kubernetes"), k8sInstall);
+  assert.equal(installCommand(), localInstall);
 });
 
 test("connect is one command for harnesses connect supports, settings for the others", () => {

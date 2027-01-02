@@ -6,11 +6,12 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { Command, RunSteps, StepItem, TITLE } from "@/components/ui";
-import { INSTALL } from "@/lib/router";
+import { startCommands } from "@/lib/router";
 
 export function StartBlock({ recipe, harnesses }) {
   const [id, setId] = useState(harnesses[0].id);
   const harness = harnesses.find((h) => h.id === id);
+  const commands = startCommands(recipe, harness);
   return (
     <div className="grid items-start gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
       <div>
@@ -33,9 +34,9 @@ export function StartBlock({ recipe, harnesses }) {
       </div>
       <div>
         <RunSteps>
-          <StepItem n={1} title="Install"><Command code={INSTALL} label="Copy: Install" /></StepItem>
-          <StepItem n={2} title={`Start ${recipe.title}`}><Command code={`vllm-sr serve --recipe ${recipe.id}`} label={`Copy: Start ${recipe.title}`} /></StepItem>
-          <StepItem n={3} title={`Connect ${harness.title}`}><Command code={harness.command} label={`Copy: Connect ${harness.title}`} /></StepItem>
+          <StepItem n={1} title="Install"><Command code={commands.install} label="Copy: Install" /></StepItem>
+          <StepItem n={2} title={`Start ${recipe.title}`}><Command code={commands.serve} label={`Copy: Start ${recipe.title}`} /></StepItem>
+          <StepItem n={3} title={`Connect ${harness.title}`}><Command code={commands.connect} label={`Copy: Connect ${harness.title}`} /></StepItem>
         </RunSteps>
         <p className="mt-10 flex flex-wrap gap-x-8 gap-y-3">
           <Link prefetch={false} href={`/harnesses/${id}/`} className="go">{harness.title} on the Router <ArrowRight size={16} aria-hidden /></Link>
