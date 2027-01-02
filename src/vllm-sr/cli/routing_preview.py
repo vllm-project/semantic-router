@@ -37,9 +37,12 @@ OPTION_FIELDS = {
     "include_explanation",
     "trace",
 }
-MAX_METADATA_ENTRIES = 32
-MAX_METADATA_KEY_BYTES = 128
-MAX_METADATA_VALUE_BYTES = 1024
+# The Router's ingress metadata limits (llmprotocol.DefaultPolicy), which
+# Preview applies too.
+MAX_METADATA_ENTRIES = 256
+MAX_METADATA_KEY_BYTES = 256
+MAX_METADATA_VALUE_BYTES = 8 * 1024
+MAX_METADATA_BYTES = 64 * 1024
 MAX_IDENTITY_BYTES = 1024
 
 
@@ -54,12 +57,13 @@ def _metadata(value):
         or len(value) > MAX_METADATA_ENTRIES
         or any(
             not isinstance(key, str)
-            or not key
             or len(key.encode()) > MAX_METADATA_KEY_BYTES
             or not isinstance(item, str)
             or len(item.encode()) > MAX_METADATA_VALUE_BYTES
             for key, item in value.items()
         )
+        or sum(len(key.encode()) + len(item.encode()) for key, item in value.items())
+        > MAX_METADATA_BYTES
     ):
         raise ValueError("Request metadata must be a bounded map of strings")
 
