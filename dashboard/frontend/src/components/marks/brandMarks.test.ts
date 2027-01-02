@@ -82,6 +82,8 @@ describe('brand marks', () => {
     expect(harnessMark('dsh')).toBe('deepseek')
     expect(harnessMark('pi')).toBe('pi')
     expect(MARKS.pi.nodes).toHaveLength(3)
+    expect(harnessMark('copilot_cli')).toBe('github_copilot')
+    expect(harnessMark('copilot')).toBeNull()
     expect(harnessMark('cursor')).toBeNull()
     expect(harnessMark('')).toBeNull()
   })

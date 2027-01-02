@@ -25,8 +25,6 @@ func TestEmbeddingSampleSurvivesRouterConfigRoundTrip(t *testing.T) {
 		cache.MaxEntries != 5000 || cache.TTLSeconds != 7200 || cache.EvictionPolicy != "lru" {
 		t.Fatalf("sample response cache settings lost in translation: %+v", cache)
 	}
-	// The legacy response_cache.hnsw sample field has no router store field.
-	// Neither this test nor the retired live worker qualifies that setting.
 }
 
 func TestComplexitySampleSurvivesRouterConfigRoundTrip(t *testing.T) {

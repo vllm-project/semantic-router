@@ -383,6 +383,7 @@ class GPUAccelerator(Accelerator):
                     free_memory=free,
                     bf16=torch.cuda.is_bf16_supported(),
                     arch=self.arch(properties),
+                    integrated=bool(getattr(properties, "is_integrated", False)),
                 )
             )
         return devices

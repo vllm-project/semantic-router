@@ -705,8 +705,14 @@ recipes:
 - **Before the client receives any of it,** a refusal is asked once of the
   decision's candidate from another vendor, nearest in rung to the model
   that refused, and the client gets that answer: a buffered reply, and in
-  standalone mode a stream that ends refused before its answer starts. The
-  request's history goes to that model as to any other, so thinking another
+  standalone mode a stream that ends refused before its answer starts. A
+  candidate whose `circuit_breaker` is open is passed over. A fallback
+  candidate's buffered refusal is asked again too, but never of a candidate
+  the request already tried, and only within the chain's `max_attempts` and
+  `total_timeout`. When the other vendor refuses as well, the client gets its
+  refusal. When it fails, the client gets the first refusal, except of a
+  stream, which goes on to the next fallback candidate. The request's history
+  goes to the other vendor's model as to any other, so thinking another
   vendor's model signed is projected as for a fallback. It has its own
   reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
@@ -718,7 +724,8 @@ recipes:
   from another vendor, and holds it for the rest of the instruction; the
   next instruction starts again from the model the session was held on.
   Claude Code's continuation note is a turn its harness wrote, so it is
-  held rather than decided.
+  held rather than decided. A refused stream that a `response_guard` held
+  and let through moves the next turn in the same way.
 - **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
   client's answer is the refusal and `refusal_retried` when another vendor
   answered, where the Router knows it before the response starts; Router
@@ -730,7 +737,8 @@ recipes:
 
 A model's vendor is its card's publisher, else the backend its requests
 reach. Behind Envoy a stream's refusal is recorded and, after its answer
-started, switches the next turn, but is not asked again.
+started, switches the next turn, but is not asked again. The Router buffers
+the fallback attempts it makes there itself, so a refusal of one of them is.
 
 ### Carry client headers on a fallback attempt
 

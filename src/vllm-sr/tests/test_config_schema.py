@@ -380,3 +380,24 @@ def test_budgets_validate_and_refuse_what_cannot_be_enforced() -> None:
             {"version": "v0.5", "global": {"services": {"budgets": bad}}}
         )
         assert any(error.startswith(field) for error in errors), (bad, errors)
+
+
+@pytest.mark.parametrize("strategy", ["routing_sampling", "success_constrained"])
+def test_schema_takes_every_learning_strategy_the_router_runs(strategy: str) -> None:
+    """The Router's validator takes both, and RSI's short loop writes
+    success_constrained, so a schema-checked config takes both too."""
+    definitions = schema_document()["$defs"]
+    validator = Draft202012Validator(
+        {"$ref": "#/$defs/RouterLearningAdaptationConfig", "$defs": definitions}
+    )
+    assert list(validator.iter_errors({"strategy": strategy})) == []
+
+
+def test_schema_refuses_experience_share() -> None:
+    """No Router starts with the key, because its loader never accepted it."""
+    store = {"backend": "redis", "redis": {"address": "redis:6379"}}
+    learning = {"state_store": {**store, "experience_share": True}}
+    errors = validate_config_structure(
+        {"version": "v0.5", "global": {"router": {"learning": learning}}}
+    )
+    assert len(errors) == 1 and "experience_share" in errors[0], errors

@@ -1,7 +1,7 @@
 ---
 title: "MOBIUS-1 (30B) FP8"
 sidebar_label: "MOBIUS-1 (30B) FP8"
-sidebar_position: 6
+sidebar_position: 7
 description: "MOBIUS-1 (30B) in FP8: 27.9 GB of weights for the language model instead of 53.0."
 custom_edit_url: null
 ---

@@ -20,6 +20,8 @@ import (
 	"context"
 	"os"
 
+	"github.com/milvus-io/milvus-sdk-go/v2/client"
+	"github.com/milvus-io/milvus-sdk-go/v2/entity"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -95,6 +97,68 @@ var _ = Describe("MilvusBackend", func() {
 			Expect(len(results)).To(BeNumerically(">=", 1))
 			Expect(results[0].Content).To(Equal("hello"))
 		})
+
+		It("should score an identical non-normalized vector as 1", func() {
+			backend := newMilvusScoringBackend("test_cosine_identical", entity.COSINE,
+				scoringChunk("same", 0.1, 0, 0))
+
+			results, err := backend.Search(context.Background(), "test_cosine_identical", []float32{0.1, 0, 0}, 5, 0.8, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+			Expect(results[0].Score).To(BeNumerically("~", 1, 1e-4))
+		})
+
+		It("should rank by direction rather than vector length", func() {
+			backend := newMilvusScoringBackend("test_cosine_ranking", entity.COSINE,
+				scoringChunk("aligned", 0.5, 0, 0), scoringChunk("longer", 3, 3, 0))
+
+			results, err := backend.Search(context.Background(), "test_cosine_ranking", []float32{1, 0, 0}, 5, 0, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(2))
+			Expect(results[0].Content).To(Equal("aligned"))
+			Expect(results[0].Score).To(BeNumerically("~", 1, 1e-4))
+			Expect(results[1].Content).To(Equal("longer"))
+			Expect(results[1].Score).To(BeNumerically("~", 0.7071, 1e-4))
+		})
+
+		It("should filter out a long vector that points elsewhere", func() {
+			// Inner product 3, cosine about 0.32.
+			backend := newMilvusScoringBackend("test_cosine_filter", entity.COSINE,
+				scoringChunk("aligned", 0.5, 0, 0), scoringChunk("dissimilar", 3, 9, 0))
+
+			results, err := backend.Search(context.Background(), "test_cosine_filter", []float32{1, 0, 0}, 5, 0.8, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+			Expect(results[0].Content).To(Equal("aligned"))
+		})
+
+		It("should keep searching a collection indexed with inner product", func() {
+			backend := newMilvusScoringBackend("test_legacy_ip", entity.IP,
+				scoringChunk("match", 1, 0, 0), scoringChunk("other", 0, 1, 0))
+
+			results, err := backend.Search(context.Background(), "test_legacy_ip", []float32{1, 0, 0}, 5, 0.8, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+			Expect(results[0].Content).To(Equal("match"))
+		})
+
+		It("should follow an index rebuilt with cosine while running", func() {
+			ctx := context.Background()
+			backend := newMilvusScoringBackend("test_rebuilt_index", entity.IP,
+				scoringChunk("same", 0.1, 0, 0))
+
+			before, err := backend.Search(ctx, "test_rebuilt_index", []float32{0.1, 0, 0}, 5, 0, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(before).To(HaveLen(1))
+			Expect(before[0].Score).To(BeNumerically("~", 0.01, 1e-4))
+
+			rebuildMilvusIndex(ctx, backend, "test_rebuilt_index", entity.COSINE)
+
+			after, err := backend.Search(ctx, "test_rebuilt_index", []float32{0.1, 0, 0}, 5, 0.8, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(after).To(HaveLen(1))
+			Expect(after[0].Score).To(BeNumerically("~", 1, 1e-4))
+		})
 	})
 
 	Context("unit tests (no Milvus required)", func() {
@@ -128,3 +192,49 @@ var _ = Describe("MilvusBackend", func() {
 		})
 	})
 })
+
+func scoringChunk(content string, embedding ...float32) EmbeddedChunk {
+	return EmbeddedChunk{ID: content, FileID: "f1", Filename: "doc.txt", Content: content, Embedding: embedding}
+}
+
+// newMilvusScoringBackend stores chunks in a fresh collection. An IP metric
+// recreates the index that releases before the cosine change built.
+func newMilvusScoringBackend(vsID string, metric entity.MetricType, chunks ...EmbeddedChunk) *MilvusBackend {
+	GinkgoHelper()
+	addr := os.Getenv("MILVUS_ADDRESS")
+	if addr == "" {
+		addr = "localhost:19530"
+	}
+	backend, err := NewMilvusBackend(MilvusBackendConfig{Address: addr})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(backend.Close)
+
+	ctx := context.Background()
+	// Clean up in case a previous run left data.
+	_ = backend.DeleteCollection(ctx, vsID)
+	Expect(backend.CreateCollection(ctx, vsID, len(chunks[0].Embedding))).To(Succeed())
+	DeferCleanup(func() { _ = backend.DeleteCollection(context.Background(), vsID) })
+	if metric == entity.IP {
+		rebuildMilvusIndex(ctx, backend, vsID, metric)
+	}
+
+	Expect(backend.InsertChunks(ctx, vsID, chunks)).To(Succeed())
+	// Strong consistency makes the inserted rows visible to every later search.
+	_, err = backend.client.Query(ctx, backend.collectionName(vsID), nil, `id != ""`, []string{"id"},
+		client.WithSearchQueryConsistencyLevel(entity.ClStrong))
+	Expect(err).NotTo(HaveOccurred())
+	return backend
+}
+
+// rebuildMilvusIndex replaces the embedding index the way an operator would,
+// without going through the backend.
+func rebuildMilvusIndex(ctx context.Context, backend *MilvusBackend, vsID string, metric entity.MetricType) {
+	GinkgoHelper()
+	collection := backend.collectionName(vsID)
+	Expect(backend.client.ReleaseCollection(ctx, collection)).To(Succeed())
+	Expect(backend.client.DropIndex(ctx, collection, "embedding")).To(Succeed())
+	index, err := entity.NewIndexHNSW(metric, backend.indexM, backend.indexEf)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(backend.client.CreateIndex(ctx, collection, "embedding", index, false)).To(Succeed())
+	Expect(backend.client.LoadCollection(ctx, collection, false)).To(Succeed())
+}

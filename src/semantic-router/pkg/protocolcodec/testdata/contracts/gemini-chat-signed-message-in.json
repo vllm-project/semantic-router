@@ -1,0 +1,12 @@
+{
+  "model": "gemini-3.8-flash",
+  "messages": [
+    {"role": "user", "content": "Hi"},
+    {
+      "role": "assistant",
+      "content": "Hello!",
+      "extra_content": {"google": {"thought_signature": "CiQBjz1rX+9yT/v2=="}}
+    },
+    {"role": "user", "content": "Weather in Paris?"}
+  ]
+}
