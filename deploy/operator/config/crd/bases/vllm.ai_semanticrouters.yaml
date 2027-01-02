@@ -1750,33 +1750,6 @@ spec:
                         - lru
                         - lfu
                         type: string
-                      hnsw:
-                        description: HNSW configuration for hybrid/in-memory backends
-                        properties:
-                          hnsw_ef_construction:
-                            default: 200
-                            description: EfConstruction is the size of dynamic candidate
-                              list during construction
-                            minimum: 1
-                            type: integer
-                          hnsw_m:
-                            default: 16
-                            description: M is the number of bi-directional links per
-                              node
-                            minimum: 2
-                            type: integer
-                          max_memory_entries:
-                            default: 1000
-                            description: MaxMemoryEntries limits in-memory entries
-                              for hybrid backend
-                            minimum: 0
-                            type: integer
-                          use_hnsw:
-                            default: false
-                            description: UseHNSW enables HNSW indexing for faster
-                              similarity search
-                            type: boolean
-                        type: object
                       max_entries:
                         default: 1000
                         description: MaxEntries is the maximum number of cache entries
@@ -2423,33 +2396,6 @@ spec:
                         - lru
                         - lfu
                         type: string
-                      hnsw:
-                        description: HNSW configuration for hybrid/in-memory backends
-                        properties:
-                          hnsw_ef_construction:
-                            default: 200
-                            description: EfConstruction is the size of dynamic candidate
-                              list during construction
-                            minimum: 1
-                            type: integer
-                          hnsw_m:
-                            default: 16
-                            description: M is the number of bi-directional links per
-                              node
-                            minimum: 2
-                            type: integer
-                          max_memory_entries:
-                            default: 1000
-                            description: MaxMemoryEntries limits in-memory entries
-                              for hybrid backend
-                            minimum: 0
-                            type: integer
-                          use_hnsw:
-                            default: false
-                            description: UseHNSW enables HNSW indexing for faster
-                              similarity search
-                            type: boolean
-                        type: object
                       max_entries:
                         default: 1000
                         description: MaxEntries is the maximum number of cache entries

@@ -71,7 +71,7 @@ func compressCandidateText(model string, counter TokenCounter, candidate planned
 		if estimated < minimum || target <= 0 || target >= estimated {
 			return unchangedResult(text, estimated)
 		}
-		return compressText(text, candidate.plan.Query, estimated, target)
+		return compressText(text, newQueryTerms(candidate.plan.Query), estimated, target)
 	}
 	return compressToolOutput(text, candidate.plan.Query, estimated, minimum, target)
 }

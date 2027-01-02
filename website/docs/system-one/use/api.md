@@ -156,13 +156,17 @@ states:
 
 Images and videos are `assets`, each under a placeholder string that stands
 for it where it appears. A placeholder may sit inside the state, or in a
-question's `instructions` or `criteria` on models whose card allows it.
+question's `instructions` or `criteria` on models whose card allows it. It has
+1 to 1,024 bytes and is not blank, and all of a request's placeholders take at
+most 65,536 bytes together.
 
 The Router places a turn's media in front of the state:
 `"state": ["⟦img-1⟧", "⟦vid-1⟧", "What happens here?"]`. A vllm-sr/5.0 server
 reads such a state, whose items are image placeholders, then video
 placeholders, then exactly one other item, as that item with the media in front
-of it, as Decision 3 reads a turn's images.
+of it, as Decision 3 reads a turn's images. When that item or a question names
+an image placed in front again, the image is read there once more. A video's
+placeholder is plain text there.
 
 ## The response
 

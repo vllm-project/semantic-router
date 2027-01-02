@@ -71,6 +71,11 @@ forward has run longer than `--forward-timeout-seconds`),
 device, `dtype` and `numerics`) and `vllm_srun_model_memory_bytes` (the
 bytes a model's loaded weights take, reduced-precision copies included).
 
+`vllm_srun_queue_depth` counts jobs waiting for their first forward.
+Four waiting jobs packed into one batch count as four. A cancelled job
+or a job that has already started counts as zero, even when more of its
+rows are waiting in another batch.
+
 ## Security
 
 - Code inside a model repository (`modeling_*.py` and similar) is never

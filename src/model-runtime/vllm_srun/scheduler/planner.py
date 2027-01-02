@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..plugins.base import LoadedModel, WorkItem
+    from ..plugins.base import WorkItem
+    from ..plugins.execution import BatchPolicy
 
 
 def padded(length: int) -> int:
@@ -57,11 +59,27 @@ def micro_batches(lengths: list[int], budget: int | None) -> list[list[int]]:
     return groups
 
 
+def validate_split(groups: Iterable[list[int]], count: int) -> None:
+    """A family's forwards must partition one job, in the family's chosen order."""
+    seen = bytearray(count)
+    for indices in groups:
+        if not indices:
+            raise ValueError("custom split contains an empty forward")
+        for index in indices:
+            if type(index) is not int or not 0 <= index < count or seen[index]:
+                raise ValueError("custom split contains an invalid or repeated index")
+            seen[index] = 1
+    if 0 in seen:
+        raise ValueError("custom split did not cover every item")
+
+
 def exact_split(
-    model: LoadedModel[Any, Any] | None, items: list[WorkItem], budget: int | None
+    model: BatchPolicy[Any] | None, items: list[WorkItem], budget: int | None
 ) -> list[list[int]]:
     """One request's exact forwards: the model's released split (``exact_batches``), else ``micro_batches``."""
     split = model.exact_batches(items) if model is not None else None
     if split is not None:
-        return split
+        groups = [list(indices) for indices in split]
+        validate_split(groups, len(items))
+        return groups
     return micro_batches([cost(item) for item in items], budget)
