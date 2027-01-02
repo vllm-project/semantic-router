@@ -6,6 +6,8 @@ import (
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	"github.com/openai/openai-go"
+
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 )
 
 // headerValueByKey returns the value of the first SetHeader matching key, or "".
@@ -53,8 +55,8 @@ func TestImmediateResponsesCarryOnlyTheirKeystone(t *testing.T) {
 		set  []*core.HeaderValueOption
 		path string
 	}{
-		{"cache hit", CreateCacheHitResponse(body, false).GetImmediateResponse().Headers.SetHeaders, "cache"},
-		{"fast response", CreateFastResponse("blocked message", false).GetImmediateResponse().Headers.SetHeaders, "fast_response"},
+		{"cache hit", CreateCacheHitResponseWithBody(body, "application/json").GetImmediateResponse().Headers.SetHeaders, "cache"},
+		{"fast response", CreateFastResponseWithBody(body, "application/json", headers.ResponsePathFastResponse).GetImmediateResponse().Headers.SetHeaders, "fast_response"},
 	} {
 		if len(tt.set) != 3 || headerValueByKey(tt.set, "content-type") != "application/json" {
 			t.Errorf("%s: headers = %v, want content-type and the keystone", tt.name, tt.set)
