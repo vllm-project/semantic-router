@@ -42,8 +42,15 @@ returns `200` with `data: []` in the OpenAI response format. Catalog responses
 carry `Cache-Control: no-store`.
 
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
-system-message item before the stored input items. Item IDs, `first_id`, and
-`last_id` remain stable across repeated reads of an unchanged stored response.
+system-message item before the stored input items in ascending order. The list
+accepts `limit` (1–100, default 20), `order` (`asc` or `desc`, default `desc`),
+and `after` (an item ID in that order). The page reports its own `first_id`,
+`last_id`, and `has_more`. Repeated reads of an unchanged stored response
+retain item IDs; an exhausted page returns an empty `data` array. The list
+preserves unique stored IDs and the synthesized instructions ID. Empty or
+duplicate stored IDs (including those colliding with the instructions ID)
+receive stable replacement IDs for this list only. An old ambiguous ID that is
+not present in the list is not a valid cursor.
 
 Engine mode serves the native System One paths with recipe routing disabled.
 A listener serves the native API when it lists `systemone` in `apis`

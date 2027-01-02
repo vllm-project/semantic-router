@@ -98,6 +98,7 @@ func exerciseStoredResponseOwners(t *testing.T, cfg responsestore.StoreConfig) {
 	for _, other := range []string{"bob", ""} {
 		object("GET", created.ID, "", other, 404)
 		object("GET", created.ID, "/input_items", other, 404)
+		object("GET", created.ID, "/input_items?after=missing&limit=0", other, 404)
 		object("DELETE", created.ID, "", other, 404)
 		requireRefusal(t, continuation(created.ID, other), 404, "previous response was not found")
 	}

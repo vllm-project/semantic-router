@@ -321,25 +321,15 @@ func (r *OpenAIRouter) storedResponseError(ctx *RequestContext, id string, err e
 }
 
 // getStoredInputItems handles GET /v1/responses/{id}/input_items.
-func (r *OpenAIRouter) getStoredInputItems(ctx *RequestContext, responseID string) (*ext_proc.ProcessingResponse, error) {
+func (r *OpenAIRouter) getStoredInputItems(ctx *RequestContext, responseID, query string) (*ext_proc.ProcessingResponse, error) {
 	stored, refused := r.readStoredResponse(ctx, responseID)
 	if refused != nil {
 		return refused, nil
 	}
 	inputItems := r.ResponseAPIFilter.buildInputItemsList(stored)
-
-	// Create response with pagination structure
-	listResp := responseapi.InputItemsListResponse{
-		Object:  "list",
-		Data:    inputItems,
-		FirstID: "",
-		LastID:  "",
-		HasMore: false,
-	}
-
-	if len(inputItems) > 0 {
-		listResp.FirstID = inputItems[0].ID
-		listResp.LastID = inputItems[len(inputItems)-1].ID
+	listResp, err := paginateInputItems(inputItems, query)
+	if err != nil {
+		return createResponseAPIError(400, err.Error()), nil
 	}
 
 	body, err := json.Marshal(listResp)
@@ -456,8 +446,9 @@ func (f *ResponseAPIFilter) buildInputItemsList(stored *responseapi.StoredRespon
 		})
 	}
 
-	// Add stored input items
+	// Add stored input items to this fresh projection; do not modify storage.
 	items = append(items, stored.Input...)
+	canonicalInputItemIDs(items, stored.ID, stored.Instructions != "")
 
 	return items
 }
