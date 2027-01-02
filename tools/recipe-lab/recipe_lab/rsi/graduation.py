@@ -13,6 +13,8 @@ class GraduationState:
     canary_successes: int = 0
     rollback_rate_7d: float = 0.0
     open_require_human: int = 0
+    # when the shadow run that shadow_days counts from passed first (UTC)
+    shadow_since: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -20,6 +22,7 @@ class GraduationState:
             "canary_successes": self.canary_successes,
             "rollback_rate_7d": self.rollback_rate_7d,
             "open_require_human": self.open_require_human,
+            "shadow_since": self.shadow_since,
         }
 
 

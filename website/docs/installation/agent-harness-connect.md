@@ -50,7 +50,8 @@ keeps each file's mode, and changes only the keys it owns.
 | OpenCode | A `vllm-sr` provider in `~/.config/opencode/opencode.json` | `env: [VLLM_SR_API_KEY]` | `limit.context`, `limit.output` |
 | OpenClaw | `models.providers` in `~/.openclaw/openclaw.json` | `${VLLM_SR_API_KEY}` | `contextWindow`, `maxTokens` |
 | DeepSeek Harness | The profile's `~/.dsh/profiles/<profile>/cordis.patch.yml` | `apiKeyEnv: VLLM_SR_API_KEY` | `contextWindow`, `maxTokens` |
-| Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxTokens`, `maxOutputTokens` |
+| Antigravity | `gateway` and `models` in `~/.gemini/config/config.json`, and a hook in `hooks.json` | In the file, readable by you only | `maxOutputTokens`, `maxInputTokens` |
+| Copilot CLI | `COPILOT_PROVIDER_*` in `~/.copilot/vllm-sr.env` (`$COPILOT_HOME`), a shell file to load | `"${VLLM_SR_API_KEY}"` when it is loaded | `COPILOT_PROVIDER_MAX_PROMPT_TOKENS`, `COPILOT_PROVIDER_MAX_OUTPUT_TOKENS` |
 
 - **Context window:** the smallest `context_window_size` of the models the
   entrypoint can reach; a catalog model without one takes its card's limit.
@@ -58,9 +59,22 @@ keeps each file's mode, and changes only the keys it owns.
   sets it either way.
 - **Output limit:** 32000, or the smallest `max_output_tokens` of those models
   when that is lower.
+- **Antigravity's limits:** the output limit as `maxOutputTokens`, at most a
+  quarter of the context window, and the rest of the window as
+  `maxInputTokens`. Given the whole window as `maxTokens`, or most of a small
+  window for output, agy fails every turn with
+  `maxMessageTokens must be positive, got 0`.
 - **Claude Code's WebSearch:** when no model the entrypoint reaches can run a
   web search, connect adds `WebSearch` to `permissions.deny`, and takes the
   rule out again once one can.
+- **Copilot CLI's shell file:** Copilot CLI reads its gateway only from the
+  environment. The file holds no key, and first unsets what a shell may still
+  hold for another provider and Copilot CLI would use over it: the key, the key
+  command, bearer token, providers file, headers and wire model. `--launch`
+  leaves them out the same way. So `--api-key-env` can't name one of these,
+  or a variable the file sets; `COPILOT_PROVIDER_API_KEY` itself is fine. Its
+  output limit is at most a quarter of the window, and its prompt limit the
+  rest, since it assumes 128,000 prompt tokens otherwise.
 - **Comments:** a file whose comments connect can't keep, such as Pi's
   `models.json` or an OpenClaw file with comments, is refused, not rewritten.
 - **Settings that win:** Claude Code's project settings in the directory it
@@ -105,7 +119,8 @@ vllm-sr connect status
 
 `--check` runs the harness itself, headless, in an empty temporary directory:
 `claude -p`, `codex exec --profile vllm-sr`, `pi --mode json`, `opencode run`,
-`openclaw agent --local`, `dsh --profile headless`, or `agy -p`. It asks the
+`openclaw agent --local`, `dsh --profile headless`, `agy -p`, or `copilot -p`
+(in a Copilot home of its own, allowed only the check's command). It asks the
 harness to run `cat` on a file holding a new token and answer with its output,
 which the model can't know without running the tool, and stops it after 120
 seconds. It spends a few short model calls on your key or login. Each step gets
@@ -233,9 +248,10 @@ which a Messages backend takes only where the operator accepts
 }
 ```
 
-**Copilot CLI** has no connect target yet. Add the Router to `providers.json`
-in `~/.copilot`; Copilot CLI doesn't add `/v1` to `baseUrl` and reads `apiKey`
-as the key itself, so keep the file private:
+**Copilot CLI**, to keep the provider in `providers.json` instead of the file
+`vllm-sr connect copilot-cli` writes: Copilot CLI uses it only while
+`COPILOT_PROVIDER_BASE_URL` is unset, doesn't add `/v1` to `baseUrl`, and reads
+`apiKey` as the key itself, so keep the file private:
 
 ```json
 {

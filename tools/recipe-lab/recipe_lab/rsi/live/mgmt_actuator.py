@@ -122,7 +122,6 @@ class ManagementActuator:
                 )
             traffic_percent = pct
         elif mode == "full":
-            self._baseline = copy.deepcopy(document)
             full = (
                 self.render(copy.deepcopy(document))
                 if self.render is not None
@@ -145,9 +144,17 @@ class ManagementActuator:
         except Exception as exc:
             if getattr(exc, "status", None) not in (404, 405, 501):
                 raise
-        result = self.client.apply_config(yaml_text, self.mode, etag)
+        try:
+            result = self.client.apply_config(yaml_text, self.mode, etag)
+        except Exception:
+            # a refused apply can still have changed the stored config (a 503
+            # persists it), so the next apply reads the ETag afresh
+            self._etag = None
+            raise
         self._etag = result.etag or etag
         self._last_full = full
+        if mode == "full":
+            self._baseline = copy.deepcopy(document)
         return {
             "status": "applied",
             "mode": mode,

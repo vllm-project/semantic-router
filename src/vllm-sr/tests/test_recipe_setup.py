@@ -367,8 +367,11 @@ def test_the_dashboard_module_lists_the_setup_documents_harnesses_without_a_reci
     assert code == 0
     listed = json.loads(output)["harnesses"]
     assert listed == source.document(setup)["harnesses"]
+    # every harness file in Preview or Supported; one below Preview stays off
     files = sorted(
-        path.stem for path in (source.tree.root / "harnesses").glob("*.yaml")
+        path.stem
+        for path in (source.tree.root / "harnesses").glob("*.yaml")
+        if source.tree.support_level(path.stem) is not None
     )
     assert sorted(harness["id"] for harness in listed) == files
     order = source.tree.taxonomy["router_harnesses"]

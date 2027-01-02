@@ -19,7 +19,10 @@ test-training-contracts: harness-venv-install ## Run dependency-light model trai
 	@"$(AGENT_PYTHON)" -m unittest discover -s tools/models/onnx/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/mmbert_32k/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/multimodal/small/tests -p 'test_*.py'
-	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
+	@PATH="$(AGENT_VENV)/bin:$$PATH" UV_PROJECT_ENVIRONMENT="$(CURDIR)/.agent-harness/venvs/multimodal-large" \
+		uv run --locked --project src/training/model_embeddings/multimodal/large \
+		--python "$(AGENT_PYTHON)" --extra cpu --group download \
+		python -m unittest discover -s src/training/model_embeddings/multimodal/large/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/safety_classifier/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/user_feedback_classifier/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/escalation_risk/tests -p 'test_*.py'
@@ -28,6 +31,7 @@ test-training-contracts: harness-venv-install ## Run dependency-light model trai
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_classifier/classifier_model_fine_tuning_lora/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_eval/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/kv_mapper/tests -p 'test_*.py'
+	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_selection/agent_prefix_reuse/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/training/model_selection/policy_eval/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m unittest discover -s src/kv_connector/tests -p 'test_*.py'
 	@"$(AGENT_PYTHON)" -m pytest -q \

@@ -1,0 +1,102 @@
+# How Copilot CLI connects to a Router: its bring-your-own-key provider, from a shell file, on Chat Completions, with no GitHub sign-in. See recipes/SCHEMA.md.
+schema: vllm-sr/harness/v1
+id: copilot-cli
+router_id: copilot_cli
+title: Copilot CLI
+vendor: GitHub
+homepage: https://github.com/github/copilot-cli
+protocol: chat
+identity: >-
+  Its session in x-client-session-id, and in x-interaction-type whether a call is a subagent's or a compaction. Known by its User-Agent, copilot-agent-runtime/<version>.
+connect:
+  command: vllm-sr connect copilot-cli --check
+  undo: vllm-sr connect copilot-cli --undo
+  launch: vllm-sr connect copilot-cli --launch
+  then: . ~/.copilot/vllm-sr.env && copilot --model vllm-sr/auto
+docs: https://vllm-sr.ai/docs/installation/agent-harness#copilot-cli
+verified_with: [Copilot CLI 1.0.129]
+# What it needs from the Router: connect's configuration check reads it, and the
+# recipes' composer satisfies it.
+router:
+  lossy:
+    - fields: [reasoning.signature]
+      backends: [messages]
+      why: a reply in which an anthropic backend thinks fails with lossy_translation
+  limits:
+    max_output_tokens: 32000
+# The support contract's checks (taxonomy.yaml), each open until its evidence lands: the test, a docs anchor and
+# the versions tested. See recipes/SCHEMA.md.
+support:
+  checks:
+    connect:
+      status: done
+      note: COPILOT_PROVIDER_* in ~/.copilot/vllm-sr.env ($COPILOT_HOME), a shell file it loads, which reads the key from $VLLM_SR_API_KEY when loaded and holds none; shown, written all or nothing and undone; in connect status.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[copilot-cli]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#copilot-cli
+        versions: [Copilot CLI 1.0.129]
+    self-check:
+      status: done
+      note: the probes; --check runs copilot -p in a home of its own; --launch with the variables, writing nothing.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_launch_runs_the_harness_through_the_gateway_and_writes_nothing[copilot-cli]
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#copilot-cli
+        versions: [Copilot CLI 1.0.129]
+    limits:
+      status: done
+      note: COPILOT_PROVIDER_MAX_PROMPT_TOKENS and COPILOT_PROVIDER_MAX_OUTPUT_TOKENS, output at most a quarter of the window, since Copilot CLI assumes 128,000 prompt tokens for a model it does not know.
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_copilot_gets_the_window_as_prompt_and_output
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#copilot-cli
+        versions: [Copilot CLI 1.0.129]
+    identity:
+      status: done
+      note: "Its User-Agent, copilot-agent-runtime/<version>."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCopilotCLIIsNamedByItsUserAgent
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Copilot CLI 1.0.129]
+    session:
+      status: done
+      note: "Its x-client-session-id, read for Copilot CLI only."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCopilotCLISessionIsPinnedBeforeTheDecision
+        docs: https://vllm-sr.ai/docs/api/session-identification#choose-the-identity-you-need
+        versions: [Copilot CLI 1.0.129]
+    subagents:
+      status: done
+      note: "x-interaction-type: conversation-subagent, one agent its subagents share."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCopilotCLIIdentityWithoutConfig
+        docs: https://vllm-sr.ai/docs/tutorials/learning/protection#agents-that-delegate-to-subagents
+        versions: [Copilot CLI 1.0.129]
+    housekeeping:
+      status: open
+      note: needs a recorded session, which this harness has none of yet.
+    harness-turns:
+      status: open
+      note: needs a recorded session, which this harness has none of yet.
+    compaction:
+      status: done
+      note: "x-interaction-type: conversation-compaction is the compaction class."
+      evidence:
+        test: src/semantic-router/pkg/extproc/router_copilot_identity_test.go::TestCopilotCLIIdentityWithoutConfig
+        docs: https://vllm-sr.ai/docs/tutorials/signal/heuristic/agent#what-each-harness-sends
+        versions: [Copilot CLI 1.0.129]
+    api:
+      status: done
+      note: connect's probes speak Chat Completions through the gateway, a basic reply then a streamed tool loop with its tool result. The Router translates Chat Completions to Responses and Messages backends and back, requests, replies and streams (src/semantic-router/pkg/protocolcodec/golden_matrix_test.go).
+      evidence:
+        test: src/vllm-sr/tests/test_connect_harnesses.py::test_connect_writes_probes_reports_and_undoes[copilot-cli]
+        docs: https://vllm-sr.ai/docs/installation/protocol-compatibility#client-to-backend-matrix
+        versions: [Copilot CLI 1.0.129]
+    recipes:
+      status: done
+      note: every routing recipe, in every style it supports, passes connect's Router check for Copilot CLI with no finding; the CI matrix behind "verified" on recipes.vllm-sr.ai.
+      evidence:
+        test: src/vllm-sr/tests/test_recipe_connect_matrix.py::test_every_harness_finds_what_it_needs
+        docs: https://vllm-sr.ai/docs/installation/agent-harness#start-from-a-recipe
+        versions: [Copilot CLI 1.0.129]
+    recording:
+      status: open
+      note: a recording needs a compaction, a turn the harness writes itself and a subagent.

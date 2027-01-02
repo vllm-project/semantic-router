@@ -427,7 +427,11 @@ class ModelSpec:
 
 @dataclass(frozen=True)
 class DeviceInfo:
-    """One device an accelerator offers. ``bf16``: the device computes BF16 natively."""
+    """One device an accelerator offers.
+
+    ``bf16``: the device computes BF16 natively. ``integrated``: a CUDA or ROCm GPU
+    that shares the host's memory.
+    """
 
     accelerator: str
     index: int | None
@@ -436,6 +440,7 @@ class DeviceInfo:
     free_memory: int | None = None
     bf16: bool = False
     arch: str | None = None
+    integrated: bool = False
 
     @property
     def label(self) -> str:
@@ -738,8 +743,10 @@ class EngineModel(ABC):
         """Whether decoder forwards replay captured device graphs."""
         return False
 
-    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
-        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
+    def replays_shape(
+        self, rows: int, width: int, padded: bool, adapter: AdapterGate | None = None
+    ) -> bool:
+        """Whether a decoder forward of this shape and adapter replays a captured graph or may still capture one."""
         return False
 
     @property
