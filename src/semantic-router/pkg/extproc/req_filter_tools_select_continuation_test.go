@@ -78,3 +78,104 @@ func TestContinuationToolResultsStopsAtTheLimit(t *testing.T) {
 		t.Fatalf("continuationToolResults read past the limit: %q", got)
 	}
 }
+
+func TestContinuationToolResultsCountsSeparatorInBudget(t *testing.T) {
+	tests := []struct {
+		name     string
+		messages []llmprotocol.Message
+		wantLen  int
+		want     string
+	}{
+		{
+			name: "exact fit with separator",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", 4096)),
+				toolText("call_2", strings.Repeat("b", 4094)),
+			},
+			wantLen: toolContinuationLimit,
+			want:    strings.Repeat("a", 4096) + "\n\n" + strings.Repeat("b", 4094),
+		},
+		{
+			name: "overflow trims second result to keep separator within budget",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", 4096)),
+				toolText("call_2", strings.Repeat("b", 4096)),
+			},
+			wantLen: toolContinuationLimit,
+			want:    strings.Repeat("a", 4096) + "\n\n" + strings.Repeat("b", 4094),
+		},
+		{
+			name: "no room for separator skips trailing rune",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", toolContinuationLimit-1)),
+				toolText("call_2", "界"),
+			},
+			wantLen: toolContinuationLimit - 1,
+			want:    strings.Repeat("a", toolContinuationLimit-1),
+		},
+		{
+			name: "one byte left after separator cannot fit multi-byte rune",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", toolContinuationLimit-3)),
+				toolText("call_2", "界"),
+			},
+			wantLen: toolContinuationLimit - 3,
+			want:    strings.Repeat("a", toolContinuationLimit-3),
+		},
+		{
+			name: "one byte left after separator fits single-byte rune before multi-byte rune",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", toolContinuationLimit-3)),
+				toolText("call_2", "b界"),
+			},
+			wantLen: toolContinuationLimit,
+			want:    strings.Repeat("a", toolContinuationLimit-3) + "\n\nb",
+		},
+		{
+			name: "exact multi-byte rune fit after separator",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", toolContinuationLimit-5)),
+				toolText("call_2", "界"),
+			},
+			wantLen: toolContinuationLimit,
+			want:    strings.Repeat("a", toolContinuationLimit-5) + "\n\n界",
+		},
+		{
+			name: "trimmed prefix containing only whitespace emits no separator",
+			messages: []llmprotocol.Message{
+				toolText("call_1", strings.Repeat("a", toolContinuationLimit-3)),
+				toolText("call_2", "   after"),
+			},
+			wantLen: toolContinuationLimit - 3,
+			want:    strings.Repeat("a", toolContinuationLimit-3),
+		},
+		{
+			name: "preserves order across three parallel results",
+			messages: []llmprotocol.Message{
+				toolText("call_1", "first"),
+				toolText("call_2", "second"),
+				toolText("call_3", "third"),
+			},
+			wantLen: len("first\n\nsecond\n\nthird"),
+			want:    "first\n\nsecond\n\nthird",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := continuationToolResults(tc.messages, toolContinuationLimit)
+			if !utf8.ValidString(got) {
+				t.Fatalf("continuationToolResults produced invalid UTF-8: %q", got)
+			}
+			if len(got) > toolContinuationLimit {
+				t.Fatalf("continuationToolResults length = %d, exceeds limit %d", len(got), toolContinuationLimit)
+			}
+			if len(got) != tc.wantLen {
+				t.Fatalf("continuationToolResults length = %d, want %d", len(got), tc.wantLen)
+			}
+			if got != tc.want {
+				t.Fatalf("continuationToolResults mismatch (got len %d, want len %d)", len(got), len(tc.want))
+			}
+		})
+	}
+}

@@ -118,15 +118,18 @@ func (r *OpenAIRouter) selectTools(request *llmprotocol.Request, plugin *config.
 // toolContinuationLimit bounds how much tool output one selection question
 // reads. A long agent session can carry hundreds of earlier results; the judge
 // only needs the ones this turn produced.
-const toolContinuationLimit = 8 << 10
+const (
+	toolContinuationLimit     = 8 << 10
+	toolContinuationSeparator = "\n\n"
+)
 
 // continuationToolResults are the tool results the current turn carries: the
-// trailing run of tool messages, in order, capped at limit bytes. A request
-// that does not end in tool results carries none, so an earlier turn's output
-// never stands in for the question, and the cap keeps the question bounded
-// however long the session has run. The text is untrusted: the judge only
-// chooses among the policy's candidates, so a result can steer which of them
-// the model sees and never reach past the policy.
+// trailing run of tool messages, in order, capped at limit bytes including
+// separators. A request that does not end in tool results carries none, so an
+// earlier turn's output never stands in for the question, and the cap keeps the
+// question bounded however long the session has run. The text is untrusted: the
+// judge only chooses among the policy's candidates, so a result can steer which
+// of them the model sees and never reach past the policy.
 func continuationToolResults(messages []llmprotocol.Message, limit int) string {
 	start := len(messages)
 	for start > 0 && messages[start-1].Role == llmprotocol.RoleTool {
@@ -135,9 +138,6 @@ func continuationToolResults(messages []llmprotocol.Message, limit int) string {
 	var results []string
 	total := 0
 	for _, message := range messages[start:] {
-		if total >= limit {
-			break
-		}
 		for _, content := range message.Content {
 			if content.Kind != llmprotocol.ContentToolResult || content.ToolResult == nil {
 				continue
@@ -146,19 +146,30 @@ func continuationToolResults(messages []llmprotocol.Message, limit int) string {
 			if text == "" {
 				continue
 			}
-			if room := limit - total; len(text) > room {
+			sepLen := 0
+			if len(results) > 0 {
+				sepLen = len(toolContinuationSeparator)
+			}
+			room := limit - total - sepLen
+			if room <= 0 {
+				return strings.Join(results, toolContinuationSeparator)
+			}
+			if len(text) > room {
 				// Trim to a rune boundary: a split rune would be mojibake in the question.
 				cut := room
 				for cut > 0 && !utf8.RuneStart(text[cut]) {
 					cut--
 				}
 				text = strings.TrimSpace(text[:cut])
+				if text == "" {
+					return strings.Join(results, toolContinuationSeparator)
+				}
 			}
 			results = append(results, text)
-			total += len(text)
+			total += sepLen + len(text)
 		}
 	}
-	return strings.Join(results, "\n\n")
+	return strings.Join(results, toolContinuationSeparator)
 }
 
 // toolsCandidates are the tools a selection chooses among: in filter mode
