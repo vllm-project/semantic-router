@@ -5,6 +5,20 @@ from cli import container_mounts, container_services
 from cli.runtime_stack import resolve_runtime_stack
 
 
+def test_replace_waits_for_a_container_the_runtime_is_removing(monkeypatch):
+    states = iter(["removing", "removing", "not found"])
+    monkeypatch.setattr(container_services, "container_status", lambda _name: next(states))
+    monkeypatch.setattr(container_services.time, "sleep", lambda _seconds: None)
+    for name in ("container_stop_container", "container_remove_container"):
+        monkeypatch.setattr(
+            container_services,
+            name,
+            lambda *_args, **_kwargs: pytest.fail("removal repeated"),
+        )
+
+    assert container_services._replace_existing_container("vllm-sr-router-container") is None
+
+
 def test_container_status_uses_exact_inspect_name(monkeypatch):
     calls = []
 
