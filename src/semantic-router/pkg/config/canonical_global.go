@@ -37,7 +37,7 @@ type CanonicalRouterGlobal struct {
 	ClearRouteCache   bool                     `yaml:"clear_route_cache"`
 	StreamedBody      CanonicalStreamedBody    `yaml:"streamed_body"`
 	SkipProcessing    SkipProcessingConfig     `yaml:"skip_processing"`
-	ModelSelection    ModelSelectionConfig     `yaml:"model_selection"`
+	ModelSelection    ModelSelectionSwitch     `yaml:"model_selection"`
 	Learning          RouterLearningConfig     `yaml:"learning,omitempty"`
 	Fallback          *fallback.FallbackPolicy `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 	// AllowLossyTranslation names protocol losses translated with a warning
@@ -79,6 +79,14 @@ type CanonicalStreamedBody struct {
 	MaxBytes   int64 `yaml:"max_bytes,omitempty"`
 	TimeoutSec int   `yaml:"timeout_sec,omitempty"`
 }
+
+// ModelSelectionSwitch is the written form of ModelSelectionConfig. A nil
+// Enabled is a block that does not set the switch, which leaves it on.
+type ModelSelectionSwitch struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+}
+
+func (s ModelSelectionSwitch) on() bool { return s.Enabled == nil || *s.Enabled }
 
 // CanonicalServiceGlobal groups shared runtime services exposed by the router.
 type CanonicalServiceGlobal struct {
@@ -259,7 +267,7 @@ func applyCanonicalRouterGlobal(cfg *RouterConfig, router CanonicalRouterGlobal)
 	cfg.MaxStreamedBodyBytes = router.StreamedBody.MaxBytes
 	cfg.StreamedBodyTimeoutSec = router.StreamedBody.TimeoutSec
 	cfg.SkipProcessing = router.SkipProcessing
-	cfg.ModelSelection = router.ModelSelection
+	cfg.ModelSelection.Enabled = router.ModelSelection.on()
 	cfg.RouterLearning = router.Learning
 	cfg.Fallback = router.Fallback.Clone()
 	cfg.AllowLossyTranslation = router.AllowLossyTranslation

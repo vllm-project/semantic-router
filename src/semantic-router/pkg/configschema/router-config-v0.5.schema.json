@@ -1272,7 +1272,7 @@
           "$ref": "#/$defs/SkipProcessingConfig"
         },
         "model_selection": {
-          "$ref": "#/$defs/ModelSelectionConfig"
+          "$ref": "#/$defs/ModelSelectionSwitch"
         },
         "learning": {
           "$ref": "#/$defs/RouterLearningConfig"
@@ -4882,7 +4882,7 @@
       "additionalProperties": false,
       "type": "object"
     },
-    "ModelSelectionConfig": {
+    "ModelSelectionSwitch": {
       "properties": {
         "enabled": {
           "type": "boolean"

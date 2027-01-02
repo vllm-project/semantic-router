@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/configprojection"
@@ -730,7 +732,9 @@ func canonicalizeYAMLForDiff(raw []byte) string {
 
 	if looksLikeFullBase, err := looksLikeFullCanonicalDeployBase(raw); err == nil && looksLikeFullBase {
 		if configData, decodeErr := decodeConfigDocument[routerconfig.CanonicalConfig](raw); decodeErr == nil {
-			if canonical, marshalErr := marshalYAMLBytes(configData); marshalErr == nil {
+			// The typed global would show an unset value as 0 or false.
+			shown := canonicalConfigTransport{CanonicalConfig: configData, globalOverrideRaw: writtenGlobal(raw)}
+			if canonical, marshalErr := marshalYAMLBytes(shown); marshalErr == nil {
 				return string(canonical)
 			}
 		}
@@ -741,4 +745,32 @@ func canonicalizeYAMLForDiff(raw []byte) string {
 		}
 	}
 	return text
+}
+
+var notPlainASCII = regexp.MustCompile(`[^ -~]`)
+
+// writtenGlobal is the global block as the config sets it, with keys sorted and
+// aliases resolved. It is not checked, so the preview also shows a value of the
+// right type that the Router refuses, and a ${VAR} reference in a string field.
+func writtenGlobal(raw []byte) *yaml.Node {
+	// This reads plain values as the Router does: no is false, a date is text.
+	values, err := sigsyaml.YAMLToJSON(raw)
+	if err != nil {
+		return nil
+	}
+	// YAML text cannot hold every character that JSON text can, such as DEL.
+	values = notPlainASCII.ReplaceAllFunc(values, func(char []byte) []byte {
+		return fmt.Appendf(nil, `\U%08x`, []rune(string(char))[0])
+	})
+	document, err := decodeConfigDocument[struct {
+		Global map[string]any `yaml:"global"`
+	}](values)
+	if err != nil || document.Global == nil {
+		return nil
+	}
+	var node yaml.Node
+	if node.Encode(document.Global) != nil {
+		return nil
+	}
+	return &node
 }
