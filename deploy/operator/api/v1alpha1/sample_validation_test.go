@@ -122,7 +122,8 @@ func TestSampleCRValidation(t *testing.T) {
 }
 
 func TestSampleCRsParseable(t *testing.T) {
-	// Test that all sample CRs can be parsed without errors
+	// Test that all sample CRs can be parsed without errors and set no field
+	// the CRD does not have
 	projectRoot := filepath.Join("..", "..")
 	samplesDir := filepath.Join(projectRoot, "config", "samples")
 
@@ -133,7 +134,7 @@ func TestSampleCRsParseable(t *testing.T) {
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Name() == "kustomization.yaml" {
 			continue
 		}
 		if filepath.Ext(entry.Name()) != ".yaml" && filepath.Ext(entry.Name()) != ".yml" {
@@ -148,7 +149,7 @@ func TestSampleCRsParseable(t *testing.T) {
 			}
 
 			var sr SemanticRouter
-			if err := yaml.Unmarshal(data, &sr); err != nil {
+			if err := yaml.UnmarshalStrict(data, &sr); err != nil {
 				t.Errorf("Failed to parse sample CR %s: %v", entry.Name(), err)
 			}
 		})

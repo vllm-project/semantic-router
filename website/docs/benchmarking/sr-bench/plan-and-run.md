@@ -154,11 +154,14 @@ The plan derives its evidence token ceiling from the frozen native limits:
 
 ## Answer grading
 
-The MMLU-Pro and GPQA adapters use `sr-bench-mcq-final-v2`. Capability
+The MMLU-Pro and GPQA adapters use `sr-bench-mcq-final-v4`. Capability
 scoring extracts an unambiguous answer from the visible final channel:
 
 - **Accepted:** a leading answer line, an explicit answer declaration, or a
-  boxed choice. Markdown emphasis doesn't change the answer.
+  boxed choice. Emphasizing the letter alone, as in `**a**`, marks it as a choice.
+- After `the answer is` or a comma, the grader treats an unmarked lowercase
+  `a` followed by one word at the end of a sentence or line as a description.
+  `Answer: B, a triangle.` selects B. `The answer is a triangle.` stays unparsed.
 - **Left unparsed:** conflicting declarations, and prose without an explicit
   answer. The grader doesn't guess from isolated letters, or use hidden
   reasoning.

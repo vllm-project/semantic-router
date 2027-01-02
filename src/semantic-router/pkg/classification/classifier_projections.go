@@ -25,6 +25,10 @@ func (c *Classifier) applyProjections(results *SignalResults) *SignalResults {
 	}
 
 	for _, score := range orderedScores {
+		if results.missesInput(score) {
+			results.leaveOutProjection(score.Name, mappingBySource[score.Name])
+			continue
+		}
 		if projectionScoreHasFailedInput(score, results) {
 			recordProjectionFailure(score.Name, mappingBySource[score.Name], results)
 			continue

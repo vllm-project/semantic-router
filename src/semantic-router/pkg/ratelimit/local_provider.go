@@ -180,7 +180,7 @@ func (l *LocalLimiter) ruleMatches(rule *Rule, ctx Context) bool {
 	if rule.Match.User != "" && rule.Match.User != "*" && rule.Match.User != ctx.UserID {
 		return false
 	}
-	if modelRule(rule) && rule.Match.Model != ctx.Model {
+	if modelRule(rule) && rule.Match.Model != ctx.Model && rule.Match.Model != ctx.NamedModel {
 		return false
 	}
 	if rule.Match.Group != "" && rule.Match.Group != "*" {
@@ -203,7 +203,10 @@ func modelRule(rule *Rule) bool {
 }
 
 func quotaModel(rule *Rule, ctx Context) string {
-	if ctx.RequestModel != "" && !modelRule(rule) {
+	if modelRule(rule) {
+		return rule.Match.Model
+	}
+	if ctx.RequestModel != "" {
 		return ctx.RequestModel
 	}
 	return ctx.Model

@@ -47,6 +47,7 @@ def antigravity(
         base._undo(path.parent, dry_run)
         return
     gateway, doc = base._gateway(router_config, base_url)
+    base._caller_login("antigravity", doc, model)
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     base._require_key(doc, base_url, from_env, api_key_env, False)
@@ -88,7 +89,18 @@ def antigravity(
     label = f"<${api_key_env}>" if from_env else ""
     secrets = [token] if from_env else []
     if not base._run(
-        "antigravity", changes, path.parent, label, doc, dry_run, yes, notes, (), model
+        "antigravity",
+        changes,
+        path.parent,
+        label,
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(gateway, key, models, env, secrets, written=False)
@@ -103,7 +115,6 @@ def antigravity(
             f"Your shell exports {', '.join(overriding)}, which agy takes over"
             f" {path}. Unset them to use what connect wrote."
         )
-    base._probe_or_say_why(gateway, "antigravity", model, token, doc)
     if check:
         _check(gateway, key, models, env, secrets)
     echo(f"Start Antigravity with: agy (or agy --model {model})")

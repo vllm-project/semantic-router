@@ -1,8 +1,8 @@
 """ROCm accelerator (MI300X / MI325X, gfx942). Validated by the parity records.
 
-On gfx942 and RDNA4 (gfx1201) with Triton installed it adds the fused
-element-wise kernels of ``triton_gfx942`` (bit-exact against the eager ops
-under BF16 autocast; their norms follow ATen's row reduction for the device's
+On gfx942, RDNA4 (gfx1201) and RDNA3.5 (gfx1151) with Triton installed it adds
+the fused element-wise kernels of ``triton_gfx942`` (bit-exact against the eager
+ops under BF16 autocast; their norms follow ATen's row reduction for the device's
 wavefront size) and the ``fp64_accumulate`` convolution variant of
 ``triton_fp64_conv``. The gated-delta prep reproduces causal-conv1d's ROCm
 build, so it is registered only where the convolution and the chunked gated
@@ -16,7 +16,7 @@ from typing import Any
 
 from ..plugins.base import DeviceInfo
 from .gpu import GPUAccelerator, _optional
-from .kernels import Kernel, KernelSet
+from .kernels import INVARIANT, Kernel, KernelSet
 
 FUSED = (
     "add_rmsnorm",
@@ -29,7 +29,7 @@ FUSED = (
 )
 FUSED_GATED_DELTA = ("gdn_prep",)
 # Architectures whose eager ops the fused kernels were checked against bit for bit.
-FUSED_ARCHS = ("gfx942", "gfx1201")
+FUSED_ARCHS = ("gfx942", "gfx1201", "gfx1151")
 # Architectures whose causal-conv1d build the fused gated-delta prep was checked
 # against. It rounds every product and sum of the convolution; a build that fuses
 # them into FMAs, as one for gfx1201 can, computes other values.
@@ -51,6 +51,53 @@ class ROCmAccelerator(GPUAccelerator):
         if device.arch not in FUSED_ARCHS or _optional("triton", "__version__") is None:
             return kernels
         from . import triton_gfx942 as fused
+
+        if device.arch == "gfx942":
+            from .triton_rms_norm import rms_norm
+
+            kernels.register(
+                Kernel("rms_norm", rms_norm, "triton", exact=True, variant=INVARIANT)
+            )
+            from . import triton_fp8 as fp8
+            from .transposed_linear import TRANSPOSED, lay_out
+            from .triton_branch_attention import branch_attention
+            from .triton_sandwich import norm_add_rmsnorm
+
+            # Checked against the eager ops on gfx942 only.
+            kernels.register(
+                Kernel("head_prep", fused.head_prep, "triton-gfx942", exact=True)
+            )
+            for name in ("silu_mul_codes", "sigmoid_gate_codes"):
+                kernels.register(
+                    Kernel(name, getattr(fp8, name), "triton-gfx942-fp8", exact=True)
+                )
+            # These round otherwise than what they replace: a flash call per segment, the exact fused norms,
+            # ``F.linear``.
+            kernels.register(
+                Kernel(
+                    "branch_attention",
+                    branch_attention,
+                    "triton-gfx942-tiles",
+                    exact=False,
+                )
+            )
+            kernels.register(
+                Kernel(
+                    "norm_add_rmsnorm",
+                    norm_add_rmsnorm,
+                    "triton-gfx942-rows",
+                    exact=False,
+                )
+            )
+            kernels.register(
+                Kernel(
+                    "linear",
+                    lay_out,
+                    "hipblaslt-transposed",
+                    exact=False,
+                    variant=TRANSPOSED,
+                )
+            )
 
         names = list(FUSED)
         if (

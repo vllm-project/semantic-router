@@ -44,6 +44,7 @@ def openclaw(
         base._undo(path.parent, dry_run)
         return
     gateway, doc = base._gateway(router_config, base_url)
+    base._caller_login("openclaw", doc, model)
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
     base._require_key(doc, base_url, from_env, api_key_env, False)
@@ -62,7 +63,18 @@ def openclaw(
     secrets = [token] if from_env else []
     change = hw.change(path, model, entry)
     if not base._run(
-        "openclaw", [change], path.parent, "", doc, dry_run, yes, notes, (), model
+        "openclaw",
+        [change],
+        path.parent,
+        "",
+        doc,
+        dry_run,
+        yes,
+        notes,
+        (),
+        model,
+        gateway=gateway,
+        token=token,
     ):
         if check:
             _check(model, entry, env, secrets, written=False)
@@ -72,7 +84,6 @@ def openclaw(
             f"OpenClaw reads the key from ${api_key_env} when it loads its"
             " configuration; keep it set where its gateway runs."
         )
-    base._probe_or_say_why(gateway, "openclaw", model, token, doc)
     if check:
         _check(model, entry, env, secrets)
     echo(

@@ -32,6 +32,7 @@ from tokenizers import (
 )
 from vllm_srun.api.app import create_app
 from vllm_srun.config import ModelConfig, ServeConfig
+from vllm_srun.families.decision3.family import MIN_COALESCED_TOKENS
 from vllm_srun.families.vela2.layout import Tokens, word_windows
 from vllm_srun.families.vela3_d3.package import SPAN_TARGET_TOKENS
 from vllm_srun.runtime import Runtime
@@ -648,10 +649,20 @@ def decision3_states(model) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
 def test_decision3_fails_a_long_state_as_it_fails_it_read_whole(
-    decision3_runtime, monkeypatch
+    decision3_runtime, monkeypatch, split
 ):
-    model = decision3_runtime.lookup(None).model
+    served = decision3_runtime.lookup(None)
+    model = served.model
+    # Compare the two readers at the same batch shape. A slow first pass can
+    # otherwise lower the token budget and split the second pass into rows.
+    budget = (
+        MIN_COALESCED_TOKENS
+        if split
+        else served.scheduler.batcher.max_num_batched_tokens
+    )
+    monkeypatch.setattr(model, "coalesced_token_budget", lambda lane="text": budget)
     limit = model.limit
     states = decision3_states(model)
     assert len(states["just over"]) < bounds.reach(limit + 1)
@@ -754,10 +765,10 @@ def test_decision3_reads_no_more_of_a_long_state_than_a_question_may_hold(
 
     # A prompt certainly over the cap is refused unread.
     assert read_of(certain) == (0, 0)
-    # Any other is read one token past the cap and no further: one prefix of
-    # each question's prompt.
+    # Any other is read one token past the cap and no further, once for the
+    # request's questions.
     longest, reads = read_of(over)
-    assert 0 < longest < len(over) // 2 and reads == len(questions)
+    assert 0 < longest < len(over) // 2 and reads == 1
 
 
 @pytest.fixture(scope="module")
