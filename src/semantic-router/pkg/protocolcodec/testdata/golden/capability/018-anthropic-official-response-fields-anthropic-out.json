@@ -523,25 +523,7 @@
             },
             "service_tier": "standard"
           }
-        },
-        "diagnostics": [
-          {
-            "field": "usage.inference_geo",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.server_tool_use",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.service_tier",
-            "action": "dropped"
-          },
-          {
-            "field": "usage.speed",
-            "action": "dropped"
-          }
-        ]
+        }
       }
     }
   ]

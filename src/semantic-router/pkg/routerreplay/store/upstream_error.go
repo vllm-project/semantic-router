@@ -88,27 +88,34 @@ func (q *QdrantStore) UpdateUpstreamError(ctx context.Context, id string, upstre
 // route diagnostics, keeping the rest of them. A record written without
 // route diagnostics gets them.
 func (p *PostgresStore) UpdateUpstreamError(ctx context.Context, id string, upstreamError UpstreamError) error {
-	encoded, err := json.Marshal(upstreamError)
+	return p.setRouteDiagnosticsMember(ctx, id, "upstream_error", upstreamError)
+}
+
+// setRouteDiagnosticsMember sets one member of a record's route diagnostics,
+// keeping the rest of them. A record written without route diagnostics gets
+// them. member is the JSON name of a RouteDiagnostics field.
+func (p *PostgresStore) setRouteDiagnosticsMember(ctx context.Context, id, member string, value any) error {
+	encoded, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("marshal upstream error: %w", err)
+		return fmt.Errorf("marshal %s: %w", member, err)
 	}
 	release, err := p.lifecycle.beginMutation()
 	if err != nil {
 		return err
 	}
 	defer release()
-	//nolint:gosec // tableName is validated during store creation
+	//nolint:gosec // tableName is validated during store creation and member names a RouteDiagnostics field
 	query := fmt.Sprintf(`
 		UPDATE %s
 		SET route_diagnostics = jsonb_set(
 		        CASE WHEN jsonb_typeof(route_diagnostics) = 'object' THEN route_diagnostics ELSE '{}'::jsonb END,
-		        '{upstream_error}', $2::jsonb)
+		        '{%s}', $2::jsonb)
 		WHERE id = $1
-	`, p.tableName)
+	`, p.tableName, member)
 	fn := func() error {
 		result, err := p.db.ExecContext(ctx, query, id, string(sanitizePostgresJSON(encoded)))
 		if err != nil {
-			return fmt.Errorf("failed to update upstream error: %w", err)
+			return fmt.Errorf("failed to update %s: %w", member, err)
 		}
 		rows, err := result.RowsAffected()
 		if err != nil {

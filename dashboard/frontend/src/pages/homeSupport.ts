@@ -1,6 +1,7 @@
 import { ListTree, Lock, ServerOff, type LucideIcon } from 'lucide-react'
 
 import type { Tone } from '../ui'
+import { localTimeTicks } from '../utils/dateTime'
 import { isInsightsNoCurrency } from '../utils/insightsCost'
 import { describeUnpricedReason } from './insightsCostAccounting'
 import type { InsightsUnavailableReason } from './insightsPageApi'
@@ -305,24 +306,7 @@ export function timeTicks(
 ): { ticks: number[]; stepMs: number } {
   const span = Math.max(0, end - start)
   const stepMs = TICK_STEPS.find((step) => span / step <= target) ?? DAY_MS
-  const unit = stepMs >= DAY_MS ? 'day' : stepMs >= HOUR_MS ? 'hour' : 'minute'
-  const cursor = new Date(start)
-  if (unit === 'day') cursor.setHours(0, 0, 0, 0)
-  else if (unit === 'hour') cursor.setMinutes(0, 0, 0)
-  else cursor.setSeconds(0, 0)
-  const ticks: number[] = []
-  while (cursor.getTime() <= end) {
-    const round =
-      unit === 'day' ||
-      (unit === 'hour'
-        ? cursor.getHours() % (stepMs / HOUR_MS) === 0
-        : cursor.getMinutes() % (stepMs / MINUTE_MS) === 0)
-    if (round && cursor.getTime() >= start) ticks.push(cursor.getTime())
-    if (unit === 'day') cursor.setDate(cursor.getDate() + 1)
-    else if (unit === 'hour') cursor.setHours(cursor.getHours() + 1)
-    else cursor.setMinutes(cursor.getMinutes() + 1)
-  }
-  return { ticks, stepMs }
+  return { ticks: localTimeTicks(start, end, stepMs), stepMs }
 }
 
 /** How long ago a refresh was, for the range control's tooltip. */

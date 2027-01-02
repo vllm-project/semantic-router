@@ -1,7 +1,7 @@
 ---
 title: "d3-mini"
 sidebar_label: "d3-mini"
-sidebar_position: 6
+sidebar_position: 7
 description: "A 4B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-mini."
 custom_edit_url: null
 ---
@@ -58,6 +58,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
 - Ascend NPU (`npu`)
 - Ascend 950DT (`npu:Ascend950DT`)
 - AMD GPU (ROCm) (`rocm`)
@@ -75,9 +76,6 @@ in BF16 and compares them with its own BF16 reference.
 
 Where a hardware reference and its device class's are both recorded, the
 hardware one is checked.
-
-On an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -107,7 +105,9 @@ image's PyTorch has no CPU LAPACK, which this backbone needs there.
 
 On an AMD x86-64 CPU with AVX-512 BF16, a CPU class with its own BF16 reference,
 it computes in BF16: 9.1 GB of weights. Any other CPU computes
-it in FP32: 18.2 GB, twice that. On a CPU that computes BF16
+it in FP32: 18.2 GB, twice that. Where that does not fit,
+the runtime keeps the BF16 weights and widens them as it computes: the same
+answers, a little slower. On a CPU that computes BF16
 natively a request takes 1.2 to 3.5 times as long in FP32, the larger sizes
 the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times faster.
 `--dtype float32` computes in FP32 on every CPU, and `--dtype bfloat16` in

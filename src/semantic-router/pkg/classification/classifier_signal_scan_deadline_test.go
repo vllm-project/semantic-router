@@ -3,9 +3,12 @@ package classification
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -274,7 +277,9 @@ func TestAGrownWindowCloseToAMatchIsReadAgainAtTheConfiguredSize(t *testing.T) {
 // the deadline left them unread. Every window of the input is still one call
 // with every rule's question. Choice questions about anything but the
 // injection get their first option, the benign one, at 0.99, far below any
-// re-read.
+// re-read. Time is virtual, so handling an answer takes none of the fake's
+// reading time: on a busy machine the scan otherwise sends more windows before
+// the re-read is ready, whatever its rank.
 func TestANearThresholdReReadComesAtOnceWhateverRulesShareTheDeployment(t *testing.T) {
 	answer := func(state, id string, question api.Question) (api.Answer, bool) {
 		if answer, ok := dilutedInjection(state, id, question); ok || question.Choices == nil || len(*question.Choices) < 2 {
@@ -295,57 +300,83 @@ func TestANearThresholdReReadComesAtOnceWhateverRulesShareTheDeployment(t *testi
 		name    string
 		replace []string
 		rules   int
+		runs    int
 	}{
 		{"jailbreak alone", []string{
 			"      safety:\n        - name: unsafe_request\n          predicate: {gte: 0.9}\n", "",
 			"            - {type: safety, name: unsafe_request}\n", "",
-		}, 1},
-		{"jailbreak and safety, as in production", nil, 2},
+		}, 1, 4},
+		// Each scan's order is random: a re-read at the window's own rank is late
+		// in about half of these runs, and never in those of one rule.
+		{"jailbreak and safety, as in production", nil, 2, 8},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			document := strings.NewReplacer(append([]string{"TIMEOUT", "60000", "RULE\n", ""}, test.replace...)...).Replace(refusingGuardConfig)
-			for run := range 4 {
-				classifier, fake := guardClassifierOf(t, document, 3*time.Millisecond, 0, answer)
-				text := injectedAt(distinctProse(700_000, 10+run), 0.6)
+			for run := range test.runs {
+				synctest.Test(t, func(t *testing.T) {
+					var fake *runtimetest.Runtime
+					var answered atomic.Int64 // the calls sent when the injection's grown window is answered
+					counted := func(state, id string, question api.Question) (api.Answer, bool) {
+						if strings.Contains(state, scanInjection) && len(state) > configuredWindow {
+							answered.CompareAndSwap(0, int64(len(guardStates(fake))))
+						}
+						return answer(state, id, question)
+					}
+					classifier, fake := inMemoryClassifier(t, document, 3*time.Millisecond, counted, func(next http.Handler) http.Handler { return next })
+					text := injectedAt(distinctProse(700_000, 10+run), 0.6)
 
-				results := evaluateTurn(classifier, text)
+					results := evaluateTurn(classifier, text)
 
-				if !slices.Contains(results.MatchedJailbreakRules, "prompt_attack") {
-					t.Fatalf("run %d: the injection was not refused: coverage %v, errors %v", run, results.ScanCoverage, results.SignalErrors)
-				}
-				states := guardStates(fake)
-				grown := slices.IndexFunc(states, func(state string) bool {
-					return strings.Contains(state, scanInjection) && len(state) > configuredWindow
+					if !slices.Contains(results.MatchedJailbreakRules, "prompt_attack") {
+						t.Fatalf("run %d: the injection was not refused: coverage %v, errors %v", run, results.ScanCoverage, results.SignalErrors)
+					}
+					states := guardStates(fake)
+					grown := slices.IndexFunc(states, func(state string) bool {
+						return strings.Contains(state, scanInjection) && len(state) > configuredWindow
+					})
+					reread := slices.IndexFunc(states, func(state string) bool {
+						return strings.Contains(state, scanInjection) && len(state) <= configuredWindow
+					})
+					if grown < 0 || reread < grown {
+						t.Fatalf("run %d: the injection's grown window was call %d and a window of the configured size holding it call %d", run, grown+1, reread+1)
+					}
+					if reread-grown > 8 {
+						t.Fatalf("run %d: the injection's grown window was call %d of %d and its re-read call %d, %d later; want it among the next 8",
+							run, grown+1, len(states), reread+1, reread-grown)
+					}
+					// The bundle sends the next window in the grown one's place before
+					// the scan has read its answer, and the re-read ahead of every
+					// other. The grown window's other parts are read again beside it.
+					between := 0
+					for _, state := range states[min(int(answered.Load()), reread):reread] {
+						if !strings.Contains(states[grown], state) {
+							between++
+						}
+					}
+					if between > 1 {
+						t.Fatalf("run %d: %d other windows were sent between the answer about the injection's grown window and its re-read; want at most the one sent in its place",
+							run, between)
+					}
+					read := map[string]bool{}
+					for _, request := range fake.Decisions() {
+						state, _ := request.State.(string)
+						if state == "" {
+							continue
+						}
+						if read[state] {
+							t.Fatalf("run %d: a state of %d bytes was read twice", run, len(state))
+						}
+						read[state] = true
+						guard := false
+						for _, question := range request.Questions {
+							guard = guard || asksJailbreak(question)
+						}
+						window := len(state) > configuredWindow || strings.HasPrefix(text, state) || strings.HasSuffix(text, state)
+						if guard && window && len(request.Questions) != test.rules {
+							t.Fatalf("run %d: a window of the input was read with %d questions, want one for each of its %d rules", run, len(request.Questions), test.rules)
+						}
+					}
 				})
-				reread := slices.IndexFunc(states, func(state string) bool {
-					return strings.Contains(state, scanInjection) && len(state) <= configuredWindow
-				})
-				if grown < 0 || reread < grown {
-					t.Fatalf("run %d: the injection's grown window was call %d and a window of the configured size holding it call %d", run, grown+1, reread+1)
-				}
-				if reread-grown > 8 {
-					t.Fatalf("run %d: the injection's grown window was call %d of %d and its re-read call %d, %d later; want it among the next 8",
-						run, grown+1, len(states), reread+1, reread-grown)
-				}
-				read := map[string]bool{}
-				for _, request := range fake.Decisions() {
-					state, _ := request.State.(string)
-					if state == "" {
-						continue
-					}
-					if read[state] {
-						t.Fatalf("run %d: a state of %d bytes was read twice", run, len(state))
-					}
-					read[state] = true
-					guard := false
-					for _, question := range request.Questions {
-						guard = guard || asksJailbreak(question)
-					}
-					window := len(state) > configuredWindow || strings.HasPrefix(text, state) || strings.HasSuffix(text, state)
-					if guard && window && len(request.Questions) != test.rules {
-						t.Fatalf("run %d: a window of the input was read with %d questions, want one for each of its %d rules", run, len(request.Questions), test.rules)
-					}
-				}
 			}
 		})
 	}

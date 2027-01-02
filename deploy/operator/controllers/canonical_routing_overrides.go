@@ -100,6 +100,9 @@ func overrideRecipe(target *routerconfig.CanonicalRecipe, recipe routerconfig.Ca
 	if keys["description"] {
 		target.Description = recipe.Description
 	}
+	if keys["session_namespace"] {
+		target.SessionNamespace = recipe.SessionNamespace
+	}
 	if keys["model_bindings"] {
 		target.ModelBindings = recipe.ModelBindings
 	}
@@ -123,6 +126,15 @@ func overrideRecipe(target *routerconfig.CanonicalRecipe, recipe routerconfig.Ca
 	}
 	if keys["candidate_requirements"] {
 		target.CandidateRequirements = recipe.CandidateRequirements
+	}
+	if keys["hosted_tool_executors"] {
+		target.HostedToolExecutors = recipe.HostedToolExecutors
+	}
+	if keys["no_reading"] {
+		target.NoReading = recipe.NoReading
+	}
+	if keys["on_refusal"] {
+		target.OnRefusal = recipe.OnRefusal
 	}
 }
 

@@ -63,23 +63,5 @@
       },
       "total_tokens": 18
     }
-  },
-  "diagnostics": [
-    {
-      "field": "parallel_tool_calls",
-      "action": "dropped"
-    },
-    {
-      "field": "tool_choice",
-      "action": "dropped"
-    },
-    {
-      "field": "tools",
-      "action": "dropped"
-    },
-    {
-      "field": "output.status",
-      "action": "dropped"
-    }
-  ]
+  }
 }

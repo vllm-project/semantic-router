@@ -3,7 +3,7 @@
 This record measures how long `vllm-sr/d3-mini`'s decision takes on a CPU for
 each of the routing recipes' instructions, with the questions the recipes ask:
 the Agent turn reading judgment set, six choice questions per instruction in one
-System One call (`recipes/judgments/agent-turn-reading`). It also times faster
+System One call ([`recipes/judgments/agent-turn-reading`](https://github.com/vllm-project/semantic-router/tree/26e2218d21ea6fd8c18a060bef9ec3bb2eec3488/recipes/judgments/agent-turn-reading)). It also times faster
 models on the same probes.
 
 - **Date:** 2026-12-20.

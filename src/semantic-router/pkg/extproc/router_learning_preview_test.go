@@ -57,6 +57,18 @@ func TestLearningPreviewProtectionMatchesLiveWithoutUpdatingState(t *testing.T) 
 	if err != nil || live == nil || live.Model != preview.SelectedModel {
 		t.Fatalf("live selection = %v, %v; preview=%s", live, err, preview.SelectedModel)
 	}
+	// The loop's model leaves the decision: Preview goes on without it, as
+	// live routing does.
+	without := *d
+	without.ModelRefs = d.ModelRefs[1:]
+	input.Decision = &without
+	logs := observeRouterEvents(t)
+	if preview = router.SelectModelForEval(input); preview.Status != services.EvalSelectionSelected || preview.SelectedModel != "frontier" {
+		t.Fatalf("preview of a loop without its model = %+v", preview)
+	}
+	if logs.FilterMessage("tool_loop_released").Len() != 0 {
+		t.Fatal("preview logged a loop it did not move")
+	}
 }
 
 func TestLearningPreviewMissingIdentityIsActualProtectionNoop(t *testing.T) {

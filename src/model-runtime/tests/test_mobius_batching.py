@@ -1,4 +1,5 @@
-"""The mobius family's batching: requests run whole, so every forward encodes each state it reads once."""
+"""The mobius family's batching: whole requests share forwards, and a request over the token budget runs in several
+that encode its state once."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import math
 from pathlib import Path
 
 import pytest
+import torch
 from vllm_srun.accel.cpu import on_device_thread
 from vllm_srun.config import EngineArgs, ModelConfig, ServeConfig
 from vllm_srun.plugins.base import BranchBatch, Job
@@ -120,6 +122,138 @@ def test_a_shared_batch_encodes_each_state_once(
         job.items[0].state.ids for job in jobs
     ]
     assert len(branched[0].blocks) == len(items)
+
+
+def _many(count: int) -> dict[str, dict]:
+    kinds = list(QUESTIONS.values())
+    return {
+        f"q{i}": {**kinds[i % 3], "instructions": f"About item {i}: urgent, or not?"}
+        for i in range(count)
+    }
+
+
+STATE = "Order 7: charged twice, refund please. " * 4
+
+
+def test_a_long_request_splits_and_encodes_its_state_once(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = runtime.lookup(None).model
+    engine = model.engine_model
+    items = list(model.plan(STATE, _many(40)).items)
+    state = len(items[0].state.ids)
+    budget = state + sum(len(item.block) for item in items[:9])
+    forwards = model.context_split(items, budget)
+    assert forwards is not None and len(forwards) > 2
+    assert [i for part, _ in forwards for i in part] == list(range(len(items)))
+    for number, (part, tokens) in enumerate(forwards):
+        size = sum(len(items[index].block) for index in part)
+        assert tokens == size + (state if number == 0 else 0) <= budget
+    assert model.context_split(items, 1 << 30) is None
+
+    whole = model.run(items)
+    rows: list[int] = []
+    forward = engine.backbone.forward_branches
+
+    def recorded(embeds, *args, **kwargs):
+        rows.append(embeds.shape[1])
+        return forward(embeds, *args, **kwargs)
+
+    monkeypatch.setattr(engine.backbone, "forward_branches", recorded)
+    split: list = [None] * len(items)
+    for part, _ in forwards:
+        for index, value in zip(part, model.run([items[i] for i in part]), strict=True):
+            split[index] = value
+    assert sum(rows) == state + sum(len(item.block) for item in items)
+    for mine, reference in zip(split, whole, strict=True):
+        assert mine == pytest.approx(reference, abs=1e-5)
+
+
+def test_a_dropped_state_is_encoded_again(runtime: Runtime) -> None:
+    """Kept states are a cache: a forward whose state was dropped in between answers the same."""
+    model = runtime.lookup(None).model
+    engine = model.engine_model
+    items = list(model.plan(STATE + "Again.", _many(12)).items)
+    first = model.run(items[:6])
+    assert engine.contexts is not None and len(engine.contexts) > 0
+    assert engine.contexts.bytes <= engine.contexts.limit
+    engine.contexts.clear()
+    again = [*first, *model.run(items[6:])]
+    for mine, reference in zip(again, model.run(items), strict=True):
+        assert mine == pytest.approx(reference, abs=1e-5)
+
+
+def test_kept_states_make_room_for_a_forward(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forward out of memory runs again once the kept states are dropped; with none kept, it fails."""
+    model = runtime.lookup(None).model
+    engine = model.engine_model
+    items = list(model.plan(STATE + "Room.", _many(12)).items)
+    first = model.run(items[:6])
+    assert engine.contexts
+    forward = engine.backbone.forward_branches
+    failures = iter([torch.OutOfMemoryError("no room")])
+
+    def cramped(*args, **kwargs):
+        for error in failures:
+            raise error
+        return forward(*args, **kwargs)
+
+    monkeypatch.setattr(engine.backbone, "forward_branches", cramped)
+    again = [*first, *model.run(items[6:])]
+    monkeypatch.undo()
+    for mine, reference in zip(again, model.run(items), strict=True):
+        assert mine == pytest.approx(reference, abs=1e-5)
+    engine.contexts.clear()
+
+    def full_device(*args, **kwargs):
+        raise torch.OutOfMemoryError("no room")
+
+    monkeypatch.setattr(engine.backbone, "forward_branches", full_device)
+    with pytest.raises(torch.OutOfMemoryError):
+        model.run(items)
+
+
+def test_the_batcher_splits_a_long_request_and_packs_beside_it(
+    runtime: Runtime,
+) -> None:
+    """Its forwards keep to the budget, and a short request joins one of them instead of waiting for them all."""
+    model = runtime.lookup(None).model
+    long = Job(items=list(model.plan(STATE, _many(40)).items), deadline=None, enqueued=0.0)  # fmt: skip
+    short = _jobs(model, 1)[0]
+    state = len(long.items[0].state.ids)
+    tokens = 2 * state
+    batcher = Batcher(
+        EngineArgs(max_num_seqs=1024, max_num_batched_tokens=tokens), SharedContext()
+    )
+    batcher.bind(model)
+    parts = model.context_split(long.items, tokens)
+    batches = batcher.plan([long, short], None)
+    assert parts is not None and len(batches) in (len(parts), len(parts) + 1)
+    assert sorted(i for part in _holders(batches, long) for i in part) == list(
+        range(len(long.items))
+    )
+    assert _holders(batches, short) == [list(range(len(short.items)))]
+    assert all(batch.shared_prefix > 0 for batch in batches)
+    # What each forward really holds: the long state once, in the forward that runs first.
+    for number, batch in enumerate(batches):
+        held = 0
+        for job, indices in batch.parts:
+            held += sum(len(job.items[i].block) for i in indices)
+            held += len(job.items[0].state.ids) if indices[0] == 0 else 0
+        assert held <= tokens
+        assert number == 0 or all(j is short or i[0] > 0 for j, i in batch.parts)
+
+
+def test_a_long_request_is_served(runtime: Runtime) -> None:
+    questions = _many(300)
+    status, body = asyncio.run(
+        runtime.call("decisions", {"state": STATE, "questions": questions})
+    )
+    assert status == 200
+    assert list(body["answers"]) == list(questions)
+    assert not any("error" in answer for answer in body["answers"].values())
 
 
 def test_a_request_alone_answers_as_its_released_forward(runtime: Runtime) -> None:
