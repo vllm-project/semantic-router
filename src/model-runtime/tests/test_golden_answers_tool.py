@@ -410,9 +410,9 @@ def test_auto_serves_fp32_where_the_bf16_answers_are_not_deterministic(
         assert served.health.golden.reference == "cpu"
         card = served.card([])
         assert card["dtype"] == "fp32"
-        assert card["reason"] == (
-            "BF16 golden answers are not deterministic; computes in FP32"
-        )
+        reason = card["reason"]
+        assert reason.startswith("BF16 golden answers are not deterministic (cpu:")
+        assert reason.endswith("the most at run, 0 then 1; computes in FP32")
     finally:
         runtime.stop()
 

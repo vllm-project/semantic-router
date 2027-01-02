@@ -100,7 +100,14 @@ jobs:
         # 16 GB; without swap the kernel kills it while it loads or answers.
         if: runner.environment == 'github-hosted'
         run: |
-          sudo fallocate -l 16G /mnt/recipe-conformance.swap
+          # The runners on AWS keep / on a device-mapper snapshot, which allocates memory for each block written
+          # for the first time. Swapping to such blocks while memory is out stopped about half of them (#9825),
+          # so there every block of the file is written before it is used.
+          if [[ "$(findmnt -no SOURCE -T /mnt)" == /dev/mapper/* ]]; then
+            sudo dd if=/dev/zero of=/mnt/recipe-conformance.swap bs=1M count=16384 status=none
+          else
+            sudo fallocate -l 16G /mnt/recipe-conformance.swap
+          fi
           sudo chmod 600 /mnt/recipe-conformance.swap
           sudo mkswap /mnt/recipe-conformance.swap
           sudo swapon /mnt/recipe-conformance.swap

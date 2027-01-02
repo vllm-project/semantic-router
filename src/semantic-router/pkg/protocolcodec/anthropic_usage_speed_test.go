@@ -10,8 +10,7 @@ import (
 
 // Anthropic reports the inference speed mode ("standard" or "fast") in usage,
 // on buffered replies and in message_start. It has no neutral accounting
-// bucket, so it decodes, the usage counts are untouched, and the drop is
-// reported.
+// bucket, so it decodes, the usage counts are untouched, and nobody loses it.
 const anthropicSpeedResponseFixture = `{"id":"msg_1","type":"message","role":"assistant","model":"provider-model","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":4,"service_tier":"standard","inference_geo":"global","speed":"fast"}}`
 
 func TestAnthropicResponseAcceptsUsageSpeed(t *testing.T) {
@@ -25,7 +24,7 @@ func TestAnthropicResponseAcceptsUsageSpeed(t *testing.T) {
 		if string(translated.Body) != anthropicSpeedResponseFixture {
 			t.Fatalf("same-format reply was not replayed byte-for-byte:\n%s", translated.Body)
 		}
-		assertDiagnosticFields(t, translated.Diagnostics, "usage.inference_geo", "usage.service_tier", "usage.speed")
+		assertNotReported(t, translated.Diagnostics, "usage.inference_geo", "usage.service_tier", "usage.speed")
 	})
 	t.Run("cross format keeps the usage", func(t *testing.T) {
 		response, _, diagnostics, err := engine.DecodeResponse(llmprotocol.AnthropicMessagesV1, []byte(anthropicSpeedResponseFixture))
@@ -36,9 +35,7 @@ func TestAnthropicResponseAcceptsUsageSpeed(t *testing.T) {
 			response.Usage.OutputTotal.Value == nil || *response.Usage.OutputTotal.Value != 4 {
 			t.Fatalf("usage changed: %+v", response.Usage)
 		}
-		if !hasDiagnostic(diagnostics, "usage.speed", llmprotocol.DiagnosticDropped) {
-			t.Fatalf("speed omission was not reported: %+v", diagnostics)
-		}
+		assertNotReported(t, diagnostics, "usage.speed")
 		translated, err := engine.TranslateResponse(llmprotocol.AnthropicMessagesV1, llmprotocol.OpenAIChatV1,
 			[]byte(anthropicSpeedResponseFixture), nil)
 		if err != nil || strings.Contains(string(translated.Body), "speed") {
@@ -55,9 +52,7 @@ func TestAnthropicResponseUsageSpeedStaysStrict(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DecodeResponse() error = %v", err)
 		}
-		if hasDiagnostic(diagnostics, "usage.speed", llmprotocol.DiagnosticDropped) {
-			t.Fatalf("null speed was reported: %+v", diagnostics)
-		}
+		assertNotReported(t, diagnostics, "usage.speed")
 	})
 	t.Run("unrelated unknown usage field", func(t *testing.T) {
 		body := strings.Replace(anthropicSpeedResponseFixture, `"speed":"fast"`, `"speed":"fast","x_unknown":1`, 1)
@@ -92,15 +87,8 @@ func TestAnthropicStreamAcceptsUsageSpeed(t *testing.T) {
 	if _, _, err := decoder.Finalize(nil); err != nil {
 		t.Fatal(err)
 	}
-	var fields []string
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Action == llmprotocol.DiagnosticDropped {
-			fields = append(fields, diagnostic.Field)
-		}
-	}
-	want := "stream.message.usage.inference_geo,stream.message.usage.service_tier,stream.message.usage.speed"
-	if strings.Join(fields, ",") != want {
-		t.Fatalf("dropped fields = %v, want %s", fields, want)
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want none: how the reply was served is no part of the answer", diagnostics)
 	}
 }
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,6 +82,38 @@ func topLevelKeys(t *testing.T, raw []byte) map[string]bool {
 	return keys
 }
 
+// deployUneditedDraft is what a Builder deploy makes of a config that the
+// Builder loaded and nobody edited: its DSL, compiled, in place of its routing
+// scopes.
+func deployUneditedDraft(t *testing.T, original []byte) []byte {
+	t.Helper()
+	cfg, err := routerconfig.ParseYAMLBytes(original)
+	if err != nil {
+		t.Fatalf("ParseYAMLBytes: %v", err)
+	}
+	text, err := dsl.Decompile(cfg)
+	if err != nil {
+		t.Fatalf("Decompile: %v", err)
+	}
+	compiled, errs := dsl.Compile(text)
+	if len(errs) > 0 {
+		t.Fatalf("Compile: %v", errs)
+	}
+	fragment, err := dsl.EmitRoutingYAMLFromConfig(compiled)
+	if err != nil {
+		t.Fatalf("EmitRoutingYAMLFromConfig: %v", err)
+	}
+	merged, err := mergeDeployPayload(original, DeployRequest{
+		YAML:     string(fragment),
+		BaseYAML: string(original),
+		Mode:     DeployModeReplace,
+	})
+	if err != nil {
+		t.Fatalf("mergeDeployPayload: %v", err)
+	}
+	return merged
+}
+
 // A Builder deploy decompiles the active config to DSL, compiles it and
 // replaces the routing scopes with the result. Every field of a recipe,
 // decision, provider model or entrypoint that the shipped configs set must
@@ -99,30 +132,7 @@ func TestBuilderReplaceDeployKeepsEveryFieldOfTheShippedConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read config: %v", err)
 			}
-			cfg, err := routerconfig.ParseYAMLBytes(original)
-			if err != nil {
-				t.Fatalf("ParseYAMLBytes: %v", err)
-			}
-			text, err := dsl.Decompile(cfg)
-			if err != nil {
-				t.Fatalf("Decompile: %v", err)
-			}
-			compiled, errs := dsl.Compile(text)
-			if len(errs) > 0 {
-				t.Fatalf("Compile: %v", errs)
-			}
-			fragment, err := dsl.EmitRoutingYAMLFromConfig(compiled)
-			if err != nil {
-				t.Fatalf("EmitRoutingYAMLFromConfig: %v", err)
-			}
-			merged, err := mergeDeployPayload(original, DeployRequest{
-				YAML:     string(fragment),
-				BaseYAML: string(original),
-				Mode:     DeployModeReplace,
-			})
-			if err != nil {
-				t.Fatalf("mergeDeployPayload: %v", err)
-			}
+			merged := deployUneditedDraft(t, original)
 			if _, err := routerconfig.ParseYAMLBytes(merged); err != nil {
 				t.Fatalf("merged config does not parse: %v", err)
 			}
@@ -138,5 +148,55 @@ func TestBuilderReplaceDeployKeepsEveryFieldOfTheShippedConfigs(t *testing.T) {
 				t.Fatalf("a Builder replace deploy dropped %d field(s):\n  %s", len(lost), strings.Join(lost, "\n  "))
 			}
 		})
+	}
+}
+
+// A decision's plugin merges field by field into its recipe's. A deploy that
+// adds enabled: false to a decision that leaves it out turns the inherited
+// plugin off: masking stops and personal data reaches the provider.
+func TestBuilderReplaceDeployKeepsInheritedPlugins(t *testing.T) {
+	original := []byte(`version: v0.5
+listeners: [{name: http, address: 127.0.0.1, port: 8899, timeout: 20s}]
+providers:
+  defaults: {model: model-a}
+  models:
+    - {name: model-a, context_window_size: 32768, backend_refs: [{endpoint: "127.0.0.1:8000", protocol: http, provider: vllm}]}
+global:
+  model_catalog:
+    deployments: {primary: {provider: model_runtime, endpoint: "http://127.0.0.1:8100", model: served}}
+    system: {decision_model: {deployment: primary}}
+entrypoints: [{model_names: [auto], recipe: default, default: true}]
+recipes:
+  - name: default
+    signals:
+      pii: [{name: contact, description: Contact details, predicate: {gte: 0.8}}]
+      jailbreak: [{name: bad_answer, description: An unsafe answer, predicate: {gte: 0.9}, stage: response}]
+    plugins:
+      - {type: masking, configuration: {enabled: true, signal: contact}}
+      - {type: response_guard, configuration: {rules: [{when: {type: jailbreak, name: bad_answer}, action: block}]}}
+      - {type: context, configuration: {enabled: true, compress: {mode: auto}}}
+    decisions:
+      - name: support
+        priority: 1
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: model-a}]
+        plugins:
+          - {type: masking, configuration: {signal: contact, entity_types: [EMAIL_ADDRESS]}}
+          - {type: response_guard, configuration: {on_unknown: block}}
+          - {type: context, configuration: {budget: {max_tokens: 1000}}}
+`)
+	plugins := func(document []byte) string {
+		cfg, err := routerconfig.ParseYAMLBytes(document)
+		if err != nil {
+			t.Fatalf("ParseYAMLBytes: %v", err)
+		}
+		effective, err := json.MarshalIndent(cfg.Decisions[0].Plugins, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(effective)
+	}
+	if before, after := plugins(original), plugins(deployUneditedDraft(t, original)); after != before {
+		t.Fatalf("a deploy of an unedited draft changed the decision's plugins to\n%s\nfrom\n%s", after, before)
 	}
 }

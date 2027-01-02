@@ -98,7 +98,7 @@ func TestCopilotCLIIdentityWithoutConfig(t *testing.T) {
 			}
 			r := &OpenAIRouter{Config: cfg}
 			ctx := antigravityContext(t, &OpenAIRouter{Config: reviewEntrypointConfig()}, tc.headers, copilotCall(t))
-			sessionID, _ := protectionSessionID(ctx, cfg.RouterLearning.Protection)
+			sessionID, _ := namedSession(ctx, cfg.RouterLearning.Protection)
 			agentID, _ := protectionAgentID(ctx, cfg.RouterLearning.Protection)
 			require.Equal(t, tc.session, sessionID)
 			require.Equal(t, tc.agent, agentID)
@@ -153,7 +153,7 @@ func TestCursorCLIIsCursorAndNamesItsChat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := &RequestContext{Headers: tc.headers}
 			require.Equal(t, tc.harness, requestHarness(ctx))
-			session, _ := protectionSessionID(ctx, config.RouterLearningProtectionConfig{})
+			session, _ := namedSession(ctx, config.RouterLearningProtectionConfig{})
 			require.Equal(t, tc.session, session)
 			populatePinnedSessionFromHeaders(ctx)
 			require.Equal(t, tc.session, ctx.SessionID)

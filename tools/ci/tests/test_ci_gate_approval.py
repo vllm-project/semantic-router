@@ -5,12 +5,15 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/ci"))
@@ -243,11 +246,12 @@ class GateApprovalCLITests(unittest.TestCase):
         self.outputs = self.directory / "outputs.txt"
         self.report = self.directory / "report" / "ci-gate.json"
 
-    def run_gate(self, *arguments, **environment):
+    def run_gate(self, *arguments, checkout=ROOT, **environment):
         env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith("GITHUB_") and key != "EXECUTOR_RESULTS"
+            if not key.startswith("GITHUB_")
+            and key not in {"EXECUTOR_RESULTS", "PYTHONPATH"}
         }
         env.update(
             GITHUB_SHA=SHA,
@@ -261,7 +265,7 @@ class GateApprovalCLITests(unittest.TestCase):
         return subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "tools/ci/check_ci_gate.py"),
+                "tools/ci/check_ci_gate.py",
                 "--plan",
                 str(self.plan_path),
                 "--results",
@@ -270,11 +274,58 @@ class GateApprovalCLITests(unittest.TestCase):
                 str(self.report),
                 *arguments,
             ],
+            cwd=checkout,
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def sparse_checkout(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        checkouts = [
+            step
+            for step in workflow["jobs"]["gate"]["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkouts), 1)
+        inputs = checkouts[0].get("with", {})
+        self.assertNotIn("ref", inputs)
+        self.assertIs(inputs.get("sparse-checkout-cone-mode"), False)
+        checkout = self.directory / "checkout"
+        for path in inputs["sparse-checkout"].splitlines():
+            self.assertRegex(
+                path,
+                r"^(tools/ci/[a-z0-9_]+\.(py|yaml)|tools/agent/domains\.yaml|"
+                r"e2e/profiles/all/imports\.go)$",
+            )
+            target = checkout / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, target)
+        return checkout
+
+    def test_sparse_checkout_matches_full_gate_on_a_deferred_pr(self):
+        # Deferred PRs also reclassify paths and resolve E2E image dependencies.
+        def reconcile(checkout):
+            self.outputs.write_text("")
+            self.report.unlink(missing_ok=True)
+            result = self.run_gate(
+                "--allow-deferred", checkout=checkout, PR_HEAD_SHA=HEAD
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return self.report.read_bytes(), self.outputs.read_bytes()
+
+        self.assertEqual(reconcile(self.sparse_checkout()), reconcile(ROOT))
+
+    def test_missing_profile_registration_cannot_publish_a_revision(self):
+        checkout = self.sparse_checkout()
+        (checkout / "e2e/profiles/all/imports.go").unlink()
+        result = self.run_gate("--allow-deferred", checkout=checkout, PR_HEAD_SHA=HEAD)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        report = json.loads(self.report.read_text())
+        self.assertEqual(report["status"], "failure")
+        self.assertIn("imports.go", " ".join(report["errors"]))
+        self.assertNotIn("reconciled_revision=", self.outputs.read_text())
 
     def test_default_cli_remains_strict_while_reporting_waiting(self):
         result = self.run_gate()

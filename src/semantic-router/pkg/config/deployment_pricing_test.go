@@ -70,7 +70,7 @@ global:
       priced:
         provider: model_runtime
         artifact: vllm-sr/vela3-fast
-        pricing: {currency: USD, prompt_per_1m: 2, completion_per_1m: 4, cache_write_per_1m: 0}
+        pricing: {currency: USD, prompt_per_1m: 2, completion_per_1m: 4, cached_input_per_1m: 0.5, cache_write_per_1m: 0}
       free:
         provider: model_runtime
         artifact: vllm-sr/vela3-fast
@@ -96,8 +96,10 @@ global:
 	if !ok || pricing.Currency != "USD" {
 		t.Fatalf("free = %+v", pricing)
 	}
-	exported.Global.ModelCatalog.Deployments["priced"].Pricing.PromptPer1M = 100
-	if pricing, _ := cfg.DeploymentPricing("priced"); pricing.PromptPer1M != 2 {
+	exportedPricing := exported.Global.ModelCatalog.Deployments["priced"].Pricing
+	exportedPricing.PromptPer1M = 100
+	*exportedPricing.CachedInputPer1M = 100
+	if pricing, _ := cfg.DeploymentPricing("priced"); pricing.PromptPer1M != 2 || *pricing.CachedInputPer1M != 0.5 {
 		t.Fatal("export changed runtime pricing")
 	}
 }

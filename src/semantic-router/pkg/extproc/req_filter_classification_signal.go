@@ -26,9 +26,10 @@ type signalEvaluationInput struct {
 	conversationFacts        classification.ConversationFacts
 	requestFacts             classification.RequestFacts
 	compression              promptCompressionRun
-	// toolResultGuards, when set, are the only rules evaluated: the recipe's
-	// tool-result guards on a tool turn that holds its decision.
-	toolResultGuards map[string]bool
+	// toolTurnSignals, when set, are the only signals evaluated: the recipe's
+	// tool-result guards and the request-stage conditions of the decision's
+	// response_guard, on a tool turn that holds its decision.
+	toolTurnSignals map[string]bool
 }
 
 // promptCompressionRun reports what prompt compression did to the evaluation
@@ -65,6 +66,8 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			LastMessageToolResult:     history.lastMessageToolResult,
 			LastMessageFlowToolResult: history.lastMessageFlowToolResult,
 			LastAssistantToolCall:     history.lastAssistantToolCall,
+			LastAssistantToolNames:    history.lastAssistantToolNames,
+			LastAssistantToolArgs:     history.lastAssistantToolArgs,
 			LastUserAfterToolResult:   history.lastUserAfterToolResult,
 			FailedToolResults:         history.failedToolResults,
 			InvalidToolCalls:          history.invalidToolCalls,
@@ -76,9 +79,7 @@ func (r *OpenAIRouter) prepareSignalEvaluationInput(history signalConversationHi
 			RoutingInput:           history.routingInput,
 			Metadata:               cloneRoutingMetadata(history.metadata),
 			ContextTokenFloor:      history.contextTokenFloor,
-			ContextTextBytes:       history.contextTextBytes,
 			ContextEquivalentBytes: history.contextEquivalentBytes,
-			ContextHasNonText:      history.contextHasNonText,
 			ContextReserveTokens:   history.contextReserveTokens,
 			InputModality:          history.inputModality,
 			Turns:                  append([]classification.ConversationTurn(nil), history.turns...),
