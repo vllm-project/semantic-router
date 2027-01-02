@@ -171,3 +171,156 @@ func TestStdioCloseHelper(t *testing.T) {
 		}
 	}
 }
+
+func TestStdioTimeoutStopsHangingOperations(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX stdio helper")
+	}
+
+	t.Run("initialize", func(t *testing.T) {
+		instance := newStdioTimeoutTestClient(t, "initialize", 100)
+		started := time.Now()
+		err := instance.Connect(context.Background())
+		elapsed := time.Since(started)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Connect() error = %v, want context deadline exceeded", err)
+		}
+		if elapsed > 3*time.Second {
+			t.Fatalf("Connect() exceeded configured timeout by too much: %s", elapsed)
+		}
+	})
+
+	t.Run("tool call", func(t *testing.T) {
+		instance := newStdioTimeoutTestClient(t, "tools/call", 1_000)
+		connectCtx, cancel := context.WithTimeout(context.Background(), preconditionBudget)
+		if err := instance.Connect(connectCtx); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		cancel()
+
+		started := time.Now()
+		_, err := instance.CallTool(context.Background(), "hang", nil)
+		elapsed := time.Since(started)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CallTool() error = %v, want context deadline exceeded", err)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("CallTool() exceeded configured timeout by too much: %s", elapsed)
+		}
+	})
+
+	t.Run("tool discovery", func(t *testing.T) {
+		instance := newStdioTimeoutTestClient(t, "tools/list", 1_000)
+		started := time.Now()
+		err := instance.Connect(context.Background())
+		elapsed := time.Since(started)
+		if err != nil {
+			t.Fatalf("Connect() returned a tool-discovery warning as an error: %v", err)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("Connect() exceeded configured discovery timeout by too much: %s", elapsed)
+		}
+		if tools := instance.GetTools(); len(tools) != 0 {
+			t.Fatalf("hanging tool discovery returned tools: %#v", tools)
+		}
+	})
+
+	t.Run("parent deadline wins", func(t *testing.T) {
+		instance := newStdioTimeoutTestClient(t, "tools/call", 5_000)
+		connectCtx, cancelConnect := context.WithTimeout(context.Background(), preconditionBudget)
+		if err := instance.Connect(connectCtx); err != nil {
+			cancelConnect()
+			t.Fatal(err)
+		}
+		cancelConnect()
+
+		callCtx, cancelCall := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancelCall()
+		started := time.Now()
+		_, err := instance.CallTool(callCtx, "hang", nil)
+		elapsed := time.Since(started)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CallTool() error = %v, want parent deadline exceeded", err)
+		}
+		if elapsed > time.Second {
+			t.Fatalf("CallTool() ignored the earlier parent deadline: %s", elapsed)
+		}
+	})
+}
+
+func newStdioTimeoutTestClient(t *testing.T, mode string, timeoutMS int) *Client {
+	t.Helper()
+	instance, err := NewClient(&ServerConfig{
+		ID:        "stdio-timeout-test",
+		Name:      "Stdio timeout test",
+		Transport: TransportStdio,
+		Connection: ConnectionConfig{
+			Command: os.Args[0],
+			Args:    []string{"-test.run=^TestStdioTimeoutHelper$"},
+			Env: map[string]string{
+				"SEMANTIC_ROUTER_STDIO_TIMEOUT_HELPER": "1",
+				"SEMANTIC_ROUTER_STDIO_TIMEOUT_MODE":   mode,
+				"GORACE":                               "atexit_sleep_ms=0",
+			},
+		},
+		Options: &ServerOptions{Timeout: timeoutMS},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = instance.Disconnect() })
+	return instance
+}
+
+func TestStdioTimeoutHelper(t *testing.T) {
+	if os.Getenv("SEMANTIC_ROUTER_STDIO_TIMEOUT_HELPER") == "" {
+		return
+	}
+
+	mode := os.Getenv("SEMANTIC_ROUTER_STDIO_TIMEOUT_MODE")
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil || len(request.ID) == 0 {
+			continue
+		}
+		if request.Method == mode {
+			time.Sleep(time.Hour)
+		}
+
+		var result interface{}
+		switch request.Method {
+		case "initialize":
+			result = map[string]interface{}{
+				"protocolVersion": "2025-06-18",
+				"serverInfo":      map[string]string{"name": "stdio-timeout-test", "version": "1.0.0"},
+				"capabilities":    map[string]interface{}{},
+			}
+		case "tools/list":
+			result = map[string]interface{}{
+				"tools": []interface{}{
+					map[string]interface{}{
+						"name":        "hang",
+						"description": "Waits until the client cancels.",
+						"inputSchema": map[string]interface{}{"type": "object"},
+					},
+				},
+			}
+		default:
+			result = map[string]interface{}{}
+		}
+		response, err := json.Marshal(map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      request.ID,
+			"result":  result,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "%s\n", response)
+	}
+}

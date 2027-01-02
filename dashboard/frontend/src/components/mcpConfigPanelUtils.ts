@@ -35,7 +35,8 @@ import type {
   UnifiedToolParameter,
 } from './mcpConfigPanelTypes'
 
-const DEFAULT_TIMEOUT_MS = 30000
+export const DEFAULT_MCP_TIMEOUT_MS = 30_000
+export const MAX_MCP_TIMEOUT_MS = 9_223_372_036_854
 export const MCP_REDACTED_ARGUMENTS = '__VLLM_SR_REDACTED__'
 
 export interface ServerFormValues {
@@ -49,6 +50,24 @@ export interface ServerFormValues {
   url: string
   headers: Record<string, string>
   timeout: string
+}
+
+export function mcpTimeoutError(value: string): string | undefined {
+  if (value.trim() === '') return 'Timeout is required.'
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return 'Timeout must be a positive whole number of milliseconds.'
+  }
+  if (parsed > MAX_MCP_TIMEOUT_MS) {
+    return `Timeout must be at most ${MAX_MCP_TIMEOUT_MS} milliseconds.`
+  }
+  return undefined
+}
+
+function serverTimeout(value: string): number {
+  const error = mcpTimeoutError(value)
+  if (error) throw new Error(error)
+  return Number(value)
 }
 
 export function hiddenArgumentsBlockCommandChange(
@@ -241,7 +260,7 @@ export function buildServerConfig(values: ServerFormValues): Omit<MCPServerConfi
             headers: normalizeHeaders(values.headers) || {},
           },
     options: {
-      timeout: parseInt(values.timeout, 10) || DEFAULT_TIMEOUT_MS,
+      timeout: serverTimeout(values.timeout),
     },
   }
 }
@@ -267,7 +286,7 @@ export function buildTestServerConfig(
             headers: normalizeHeaders(values.headers) || {},
           },
     options: {
-      timeout: parseInt(values.timeout, 10) || DEFAULT_TIMEOUT_MS,
+      timeout: serverTimeout(values.timeout),
     },
   }
 }

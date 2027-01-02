@@ -25,9 +25,12 @@ import { KeyValueEditor } from './KeyValueEditor'
 import { StringListEditor } from './StringListEditor'
 import {
   MCP_REDACTED_ARGUMENTS,
+  DEFAULT_MCP_TIMEOUT_MS,
+  MAX_MCP_TIMEOUT_MS,
   buildServerConfig,
   buildTestServerConfig,
   hiddenArgumentsBlockCommandChange,
+  mcpTimeoutError,
   type ServerFormValues,
 } from './mcpConfigPanelUtils'
 
@@ -68,6 +71,7 @@ interface FormBodyProps {
 /** The fields of the server editor; the dialog owns saving and testing. */
 export function MCPServerFormBody({ server, values, busy, onChange }: FormBodyProps) {
   const id = useId()
+  const timeoutError = mcpTimeoutError(values.timeout)
   const hiddenArgumentsNeedResolution = hiddenArgumentsBlockCommandChange(
     server,
     values.command,
@@ -234,14 +238,23 @@ export function MCPServerFormBody({ server, values, busy, onChange }: FormBodyPr
       )}
 
       <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-        <Field label="Timeout" htmlFor={`${id}-timeout`} hint="Milliseconds a call may take.">
+        <Field
+          label="Timeout"
+          htmlFor={`${id}-timeout`}
+          hint={timeoutError ? undefined : 'Milliseconds a call may take.'}
+          error={timeoutError}
+        >
           <InputGroup
             id={`${id}-timeout`}
             type="number"
+            min={1}
+            max={MAX_MCP_TIMEOUT_MS}
+            step={1}
             value={values.timeout}
             onChange={(event) => onChange({ timeout: event.target.value })}
             placeholder="30000"
             disabled={busy}
+            aria-invalid={timeoutError ? 'true' : undefined}
             className="font-mono text-[12.5px] tabular"
             trailing={<span className="pr-1 text-xs text-subtle-foreground">ms</span>}
           />
@@ -273,7 +286,7 @@ function initialValues(server: MCPServerConfig | null): ServerFormValues {
     preserveArguments: Boolean(hasHiddenArguments),
     url: server?.connection?.url || '',
     headers: { ...(server?.connection?.headers || {}) },
-    timeout: server?.options?.timeout?.toString() || '30000',
+    timeout: server?.options?.timeout?.toString() || String(DEFAULT_MCP_TIMEOUT_MS),
   }
 }
 
@@ -292,6 +305,7 @@ export const MCPServerDialog: React.FC<MCPServerDialogProps> = ({
   const isInvalid =
     !values.name.trim() ||
     (values.transport === 'stdio' ? !values.command.trim() : !values.url.trim()) ||
+    Boolean(mcpTimeoutError(values.timeout)) ||
     hiddenArgumentsBlockCommandChange(server, values.command, values.preserveArguments)
 
   const handleSave = async () => {
