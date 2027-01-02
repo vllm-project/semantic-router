@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -344,7 +345,6 @@ func (engine *Engine) projectResponse(
 		projectReasoningContinuity(source, target, capabilities, response),
 		projectReasoningSignature(engine.policy, source, target, capabilities, response),
 		projectToolCallNamespaces(source, target, response),
-		projectMessagePhases(source, target, response),
 	} {
 		diagnostics = appendDiagnostics(diagnostics, losses, engine.policy.Limits.Diagnostics)
 	}
@@ -559,6 +559,8 @@ func (engine *Engine) NewStreamWithMutation(
 		targetFormat:       target,
 		targetCapabilities: targetPair.buffered.Capabilities(),
 		maxDiagnostics:     engine.policy.Limits.Diagnostics,
+		dropsSignatures: !targetPair.buffered.Capabilities().Supports(llmprotocol.CapabilityReasoningSignature) &&
+			slices.Contains(engine.policy.AllowedLossyFields, llmprotocol.LossyFieldReasoningSignature),
 	}, nil
 }
 
@@ -758,6 +760,10 @@ type StreamEngine struct {
 	answerSeparator    answerSeparator
 	// continuityDropped reports the continuity drop once per stream.
 	continuityDropped bool
+	// dropsSignatures says that the operator accepts the loss of reasoning
+	// signatures for this client, and redacted is the item left out over it.
+	dropsSignatures bool
+	redacted        map[int]bool
 }
 
 func (engine *StreamEngine) Push(frame []byte) ([][]byte, []llmprotocol.Event, llmprotocol.Diagnostics, error) {
@@ -847,6 +853,9 @@ func (engine *StreamEngine) prepareEvent(event *llmprotocol.Event) (llmprotocol.
 	var diagnostics llmprotocol.Diagnostics
 	if !engine.targetCapabilities.Supports(llmprotocol.CapabilityMatchedStopSequence) {
 		diagnostics = projectMatchedStopSequenceEvent(engine.sourceFormat, engine.targetFormat, event)
+	}
+	if dropped, omitted := engine.omitRedactedReasoning(event); omitted {
+		return append(diagnostics, dropped...), ErrOmitStreamEvent
 	}
 	if err := projectReasoningContinuityEvent(engine.targetFormat, engine.targetCapabilities, *event); err != nil {
 		if !engine.continuityDropped {
@@ -981,7 +990,7 @@ func (engine *StreamEngine) transportFailureEvents(
 	return append(events, llmprotocol.Event{
 		Type:       llmprotocol.EventResponseFailed,
 		StopReason: llmprotocol.StopError,
-		Error:      streamFinalizationError(reason, "stream ended before completion"),
+		Error:      streamFinalizationError(reason),
 		Failure:    llmprotocol.FailureTransport,
 	})
 }

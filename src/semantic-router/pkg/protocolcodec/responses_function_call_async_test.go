@@ -11,9 +11,9 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
 
-// The function_call item as vLLM 0.32 writes it: the official async, caller
-// and namespace fields are present and null.
-const functionCallWithAsync = `{"arguments":"{\"command\": \"ls /tmp\"}","call_id":"call_1","name":"bash","type":"function_call","id":"fc_1","async":null,"caller":null,"namespace":null,"status":"completed"}`
+// A function_call item with the official async field set, and caller and
+// namespace present and null, as vLLM 0.32 writes all three by default.
+const functionCallWithAsync = `{"arguments":"{\"command\": \"ls /tmp\"}","call_id":"call_1","name":"bash","type":"function_call","id":"fc_1","async":true,"caller":null,"namespace":null,"status":"completed"}`
 
 func TestResponsesFunctionCallAsyncDecodesAsDroppedMetadata(t *testing.T) {
 	body := `{"id":"resp_1","object":"response","created_at":1,"model":"m","status":"completed","output":[` + functionCallWithAsync + `]}`
@@ -33,7 +33,7 @@ func TestResponsesFunctionCallAsyncDecodesAsDroppedMetadata(t *testing.T) {
 // custom_tool_call carries the same official field.
 func TestResponsesCustomToolCallAsyncDecodesAsDroppedMetadata(t *testing.T) {
 	body := `{"id":"resp_1","object":"response","created_at":1,"model":"m","status":"completed","output":[` +
-		`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"diff","async":null,"status":"completed"}]}`
+		`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"diff","async":true,"status":"completed"}]}`
 	response, _, diagnostics, err := (OpenAIResponsesCodec{}).DecodeResponse([]byte(body), llmprotocol.DefaultPolicy())
 	if err != nil {
 		t.Fatalf("DecodeResponse() error = %v", err)
@@ -46,8 +46,8 @@ func TestResponsesCustomToolCallAsyncDecodesAsDroppedMetadata(t *testing.T) {
 	}
 }
 
-// The added item of a streamed call, as vLLM 0.32 writes it.
-const functionCallWithAsyncAdded = `{"arguments":"","call_id":"call_1","name":"bash","type":"function_call","id":"fc_1","async":null,"caller":null,"namespace":null,"status":"in_progress"}`
+// The added item of the same call in a stream.
+const functionCallWithAsyncAdded = `{"arguments":"","call_id":"call_1","name":"bash","type":"function_call","id":"fc_1","async":true,"caller":null,"namespace":null,"status":"in_progress"}`
 
 const functionCallArgumentsDone = "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"fc_1\",\"arguments\":\"{\\\"command\\\": \\\"ls /tmp\\\"}\"}\n\n"
 
@@ -99,9 +99,9 @@ func TestResponsesStreamedToolCallReportsDroppedMetadataLikeBuffered(t *testing.
 		{"function_call", functionCallWithAsyncAdded, functionCallArgumentsDone, functionCallWithAsync, allTargets},
 		{
 			"custom_tool_call",
-			`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"","async":null,"status":"in_progress"}`,
+			`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"","async":true,"status":"in_progress"}`,
 			"event: response.custom_tool_call_input.done\ndata: {\"type\":\"response.custom_tool_call_input.done\",\"sequence_number\":2,\"output_index\":0,\"item_id\":\"ctc_1\",\"input\":\"diff\"}\n\n",
-			`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"diff","async":null,"status":"completed"}`,
+			`{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"apply_patch","input":"diff","async":true,"status":"completed"}`,
 			// Anthropic Messages has no custom tools.
 			[]llmprotocol.WireFormat{llmprotocol.OpenAIResponsesV1, llmprotocol.OpenAIChatV1},
 		},

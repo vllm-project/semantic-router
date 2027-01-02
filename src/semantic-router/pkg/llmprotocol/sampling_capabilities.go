@@ -25,6 +25,7 @@ var optionalSamplingControls = []optionalFields{
 // it, as Mistral's does for user.
 var optionalRequestOptions = []optionalFields{
 	{CapabilityEndUserID, []string{"user"}},
+	{CapabilityParticipantNames, []string{participantNames}},
 	{CapabilityRequestMetadata, []string{"metadata"}},
 	{CapabilityRequestStorage, []string{"store"}},
 	{CapabilityPromptCacheKey, []string{"prompt_cache_key"}},
@@ -33,6 +34,9 @@ var optionalRequestOptions = []optionalFields{
 	{CapabilityTextVerbosity, []string{"verbosity"}},
 	{CapabilityChatTemplateKwargs, []string{"chat_template_kwargs"}},
 }
+
+// participantNames are the names of those who speak in a Chat request.
+const participantNames = "messages[].name"
 
 // optionalFields are the request fields that carry a capability a backend may
 // lack.
@@ -85,7 +89,12 @@ func dropOptionalFields(request Request, target WireFormat, optional []optionalF
 			if why == "" {
 				continue
 			}
-			dropped, _ := BlockRequestField(&projected, field)
+			dropped := false
+			if field == participantNames {
+				dropped = dropParticipantNames(&projected)
+			} else {
+				dropped, _ = BlockRequestField(&projected, field)
+			}
 			changed = changed || dropped
 			if dropped && (field != "store" || *request.Store) {
 				diagnostics = append(diagnostics, Diagnostic{
@@ -100,6 +109,27 @@ func dropOptionalFields(request Request, target WireFormat, optional []optionalF
 	}
 	projected.Generation++ // The source envelope still carries the dropped fields.
 	return projected, diagnostics
+}
+
+// HasParticipantNames reports whether a message or an instruction has a name.
+func HasParticipantNames(request Request) bool {
+	return slices.ContainsFunc(request.Instructions, func(instruction InstructionBlock) bool { return instruction.Name != "" }) ||
+		slices.ContainsFunc(request.Messages, func(message Message) bool { return message.Name != "" })
+}
+
+// dropParticipantNames never edits the caller's messages.
+func dropParticipantNames(request *Request) bool {
+	if !HasParticipantNames(*request) {
+		return false
+	}
+	request.Instructions, request.Messages = slices.Clone(request.Instructions), slices.Clone(request.Messages)
+	for index := range request.Instructions {
+		request.Instructions[index].Name = ""
+	}
+	for index := range request.Messages {
+		request.Messages[index].Name = ""
+	}
+	return true
 }
 
 func validateLogitBias(bias map[string]float64, limits Limits) error {

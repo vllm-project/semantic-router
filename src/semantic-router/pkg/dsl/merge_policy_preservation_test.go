@@ -176,6 +176,7 @@ recipes:
         algorithm: {type: static}
   - name: alpha
     fallback: {enabled: true, max_attempts: 2}
+    session_token_budget: {limit: 1000}
     decisions:
       - name: shared
         priority: 1
@@ -212,6 +213,7 @@ entrypoints:
 		got, _ := merged.RecipeByName(name)
 		if !reflect.DeepEqual(want.Profile.HostedToolExecutors, got.Profile.HostedToolExecutors) ||
 			want.Profile.OnRefusal != got.Profile.OnRefusal ||
+			!reflect.DeepEqual(want.Profile.SessionTokenBudget, got.Profile.SessionTokenBudget) ||
 			!reflect.DeepEqual(want.Profile.Fallback, got.Profile.Fallback) {
 			t.Fatalf("recipe %s lost a base-only recipe field:\nwant %+v\ngot  %+v\n%s",
 				name, want.Profile, got.Profile, mergedBytes)

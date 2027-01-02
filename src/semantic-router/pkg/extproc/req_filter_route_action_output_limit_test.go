@@ -19,9 +19,9 @@ import (
 )
 
 // The requests count about 17,940 input tokens. Beside a 128,000-token output
-// limit, tiny cannot hold the input, narrow and mid hold only the input, band
-// holds both once final admission lowers the limit, and the wide models hold
-// both. No decision lists outsider, the default model.
+// limit, tiny cannot hold the input, narrow and mid hold it with a lower limit,
+// band holds both within the count's margin, and the wide models hold both. No
+// decision lists outsider, the default model.
 var routeLimitModels = []struct{ name, fields string }{
 	{"outsider", "context_window_size: 4194304"},
 	{"tiny", "context_window_size: 8192"},
@@ -140,6 +140,22 @@ func (g *routeLimitGateway) send(path string, body map[string]any, header ...str
 	return reply, calls
 }
 
+// requireCall asserts the one backend call, or its start when want ends in an
+// ellipsis: a limit that came down to what the window holds. Only a client that
+// set the limit hears of that.
+func requireCall(t *testing.T, want string, calls []string, body map[string]any, reply *httptest.ResponseRecorder) {
+	t.Helper()
+	require.Len(t, calls, 1)
+	start, lowered := strings.CutSuffix(want, "…")
+	if lowered {
+		require.Contains(t, calls[0], start)
+	} else {
+		require.Equal(t, want, calls[0])
+	}
+	_, limited := body["max_tokens"]
+	require.Equal(t, lowered && limited, strings.Contains(reply.Header().Get(headers.VSRWarnings), "max_tokens"))
+}
+
 var routeLimitPrompt = toolInjection + strings.Repeat(" a", 17_900)
 
 func routeLimitChat(limit int) map[string]any {
@@ -147,6 +163,14 @@ func routeLimitChat(limit int) map[string]any {
 	if limit > 0 {
 		body["max_tokens"] = limit
 	}
+	return body
+}
+
+// routeLimitShort counts about 6,040 input tokens, which leave tiny more than an
+// eighth of its window.
+func routeLimitShort() map[string]any {
+	body := routeLimitChat(0)
+	body["messages"] = []any{map[string]any{"role": "user", "content": toolInjection + strings.Repeat(" a", 6_000)}}
 	return body
 }
 
@@ -188,17 +212,19 @@ func TestRouteActionCountsTheOutputLimit(t *testing.T) {
 		{"last candidate holds only the input", routeLimitAction{destination: "tiny", refs: []string{"wide", "narrow"}}, routeLimitChat(large), "wide:128000"},
 		{"no candidate before the last holds both", routeLimitAction{destination: "narrow", refs: []string{"tiny", "narrow", "mid", "wide"}}, routeLimitChat(large), "wide:128000"},
 		{"first of two that hold both", routeLimitAction{destination: "narrow", refs: []string{"wider", "wide"}}, routeLimitChat(large), "wider:128000"},
-		{"nothing holds both", routeLimitAction{destination: "narrow", refs: []string{"tiny", "mid"}}, routeLimitChat(large), ""},
-		{"no other candidate", routeLimitAction{destination: "narrow", refs: []string{"narrow"}}, routeLimitChat(large), ""},
+		{"nothing holds both", routeLimitAction{destination: "narrow", refs: []string{"tiny", "mid"}}, routeLimitChat(large), "narrow:113…"},
+		{"no other candidate", routeLimitAction{destination: "narrow", refs: []string{"narrow"}}, routeLimitChat(large), "narrow:113…"},
+		{"nothing holds the input", routeLimitAction{destination: "tiny", refs: []string{"tiny"}}, routeLimitChat(large), ""},
 		{"no output limit", routeLimitAction{destination: "narrow", refs: []string{"wide"}}, routeLimitChat(0), "narrow:none"},
 		{"destination without a declared window", routeLimitAction{destination: "undeclared", refs: []string{"wide"}}, routeLimitChat(large), "undeclared:128000"},
 		{"candidate without a declared window", routeLimitAction{destination: "narrow", refs: []string{"undeclared", "wide"}}, routeLimitChat(large), "undeclared:128000"},
 		{"tool loop", routeLimitAction{destination: "narrow", refs: []string{"wide"}}, routeLimitToolLoop(large), "wide:128000"},
 		{"image above the destination's window", routeLimitAction{destination: "narrow", refs: []string{"wide"}}, routeLimitImage(huge), "wide:140000"},
 		{"candidate that reads no images", routeLimitAction{destination: "narrow", refs: []string{"chat-only", "wide"}}, routeLimitImage(huge), "wide:140000"},
-		{"no candidate reads images", routeLimitAction{destination: "narrow", refs: []string{"chat-only"}}, routeLimitImage(huge), ""},
+		{"no candidate reads images", routeLimitAction{destination: "narrow", refs: []string{"chat-only"}}, routeLimitImage(huge), "narrow:101…"},
 		{"decision caps the limit", routeLimitAction{destination: "narrow", refs: []string{"wide"}, plugins: requestParams("max_tokens_limit: 8192")}, routeLimitChat(large), "narrow:8192"},
-		{"decision sets the limit", routeLimitAction{destination: "narrow", refs: []string{"wide"}, plugins: requestParams("default_max_tokens: 128000")}, routeLimitChat(0), "wide:128000"},
+		{"decision sets the limit", routeLimitAction{destination: "narrow", refs: []string{"wide"}, plugins: requestParams("default_max_tokens: 128000")}, routeLimitChat(0), "narrow:113…"},
+		{"decision sets the limit, small window", routeLimitAction{destination: "tiny", refs: []string{"wide"}, plugins: requestParams("default_max_tokens: 128000")}, routeLimitShort(), "tiny:1…"},
 		{"decision drops the limit", routeLimitAction{destination: "narrow", refs: []string{"wide"}, plugins: requestParams("blocked_params: [max_tokens]")}, routeLimitChat(large), "narrow:none"},
 		{"declared limits", routeLimitAction{destination: "narrow", refs: []string{"wide"}, requirements: declared}, routeLimitChat(large), "wide:128000"},
 		{"declared limits, destination holds both", routeLimitAction{destination: "narrow", refs: []string{"wide"}, requirements: declared}, routeLimitChat(small), "narrow:8192"},
@@ -213,16 +239,16 @@ func TestRouteActionCountsTheOutputLimit(t *testing.T) {
 				return
 			}
 			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
-			require.Equal(t, []string{test.want}, calls)
+			requireCall(t, test.want, calls, test.body, reply)
 			require.Equal(t, "attack", reply.Header().Get(headers.VSRSelectedDecision))
 			require.Equal(t, strings.Split(test.want, ":")[0], reply.Header().Get(headers.VSRSelectedModel))
-			require.NotContains(t, reply.Header().Get(headers.VSRWarnings), "max_tokens")
 		})
 	}
 }
 
-// Every API is refused in its own error format and served by the candidate
-// that holds the request, streamed or not.
+// Every API is served by the candidate that holds the request, or by the
+// destination with a lower limit, and refused in its own error format, streamed
+// or not.
 func TestRouteActionCountsTheOutputLimitOnEveryAPI(t *testing.T) {
 	messages := routeLimitChat(0)["messages"]
 	for _, api := range []struct {
@@ -244,6 +270,12 @@ func TestRouteActionCountsTheOutputLimitOnEveryAPI(t *testing.T) {
 					require.Equal(t, stream, strings.HasPrefix(reply.Header().Get("Content-Type"), "text/event-stream"))
 
 					reply, calls = newRouteLimitGateway(t, adapter, routeLimitAction{destination: "narrow", refs: []string{"mid"}}).send(api.path, body)
+					require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+					require.Len(t, calls, 1)
+					require.Contains(t, calls[0], "narrow:113")
+					require.Contains(t, reply.Header().Get(headers.VSRWarnings), fittedWarning(api.limit))
+
+					reply, calls = newRouteLimitGateway(t, adapter, routeLimitAction{destination: "tiny", refs: []string{"tiny"}}).send(api.path, body)
 					require.Equal(t, http.StatusBadRequest, reply.Code, reply.Body.String())
 					require.Contains(t, reply.Body.String(), api.refusal)
 					require.Empty(t, calls)
@@ -253,9 +285,10 @@ func TestRouteActionCountsTheOutputLimitOnEveryAPI(t *testing.T) {
 	}
 }
 
-// Requests final admission passes on the destination stay there: one whose
-// limit it lowers into the window, one it cannot count, one the backend
-// truncates, and one the decision compresses to fit.
+// Requests that fit the destination by the margin of the count stay there, and
+// so do those it cannot count: one whose limit comes down into the window, one
+// with an image, one the backend truncates, and one the decision compresses to
+// fit.
 func TestRouteActionKeepsADestinationFinalAdmissionPasses(t *testing.T) {
 	t.Run("lowered limit", func(t *testing.T) {
 		reply, calls := newRouteLimitGateway(t, "sessions", routeLimitAction{destination: "band", refs: []string{"wide"}}).
@@ -269,7 +302,7 @@ func TestRouteActionKeepsADestinationFinalAdmissionPasses(t *testing.T) {
 		reply, calls := newRouteLimitGateway(t, "sessions", routeLimitAction{destination: "narrow", refs: []string{"wide"}}).
 			send("/v1/chat/completions", routeLimitImage(128_000))
 		require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
-		require.Equal(t, []string{"narrow:128000"}, calls)
+		requireCall(t, "narrow:101…", calls, routeLimitImage(128_000), reply)
 	})
 	t.Run("truncation", func(t *testing.T) {
 		reply, calls := newRouteLimitGateway(t, "sessions", routeLimitAction{destination: "responses", refs: []string{"wide"}}).
@@ -390,8 +423,9 @@ func TestRouteActionCountsTheOutputLimitWhenCompressionIsBypassed(t *testing.T) 
 		{"bypassed, last candidate holds only the input", routeLimitAction{destination: "tiny", refs: []string{"wide", "narrow"}, plugins: truncates}, routeLimitChat(large), bypass, "wide:128000"},
 		{"bypassed, first of two that hold both", narrow(truncates, "mid", "wider", "wide"), routeLimitChat(large), bypass, "wider:128000"},
 		{"bypassed, the two reversed", narrow(truncates, "wide", "wider", "mid"), routeLimitChat(large), bypass, "wide:128000"},
-		{"bypassed, nothing holds both", narrow(truncates, "tiny", "mid"), routeLimitChat(large), bypass, ""},
-		{"bypassed, nothing holds both, reversed", narrow(truncates, "mid", "tiny"), routeLimitChat(large), bypass, ""},
+		{"bypassed, nothing holds both", narrow(truncates, "tiny", "mid"), routeLimitChat(large), bypass, "narrow:113…"},
+		{"bypassed, nothing holds both, reversed", narrow(truncates, "mid", "tiny"), routeLimitChat(large), bypass, "narrow:113…"},
+		{"bypassed, nothing holds the input", routeLimitAction{destination: "tiny", refs: []string{"tiny"}, plugins: truncates}, routeLimitChat(large), bypass, ""},
 		{"bypassed, destination without a declared window", routeLimitAction{destination: "undeclared", refs: []string{"wide"}, plugins: truncates}, routeLimitChat(large), bypass, "undeclared:128000"},
 		{"bypassed, candidate without a declared window", narrow(truncates, "undeclared", "wide"), routeLimitChat(large), bypass, "undeclared:128000"},
 		{"bypassed, candidate that reads no images", narrow(extracts, "chat-only", "wide"), routeLimitImage(140_000), bypass, "wide:140000"},
@@ -405,10 +439,9 @@ func TestRouteActionCountsTheOutputLimitWhenCompressionIsBypassed(t *testing.T) 
 				return
 			}
 			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
-			require.Equal(t, []string{test.want}, calls)
+			requireCall(t, test.want, calls, test.body, reply)
 			require.Equal(t, "attack", reply.Header().Get(headers.VSRSelectedDecision))
 			require.Equal(t, strings.Split(test.want, ":")[0], reply.Header().Get(headers.VSRSelectedModel))
-			require.NotContains(t, reply.Header().Get(headers.VSRWarnings), "max_tokens")
 		})
 	}
 }

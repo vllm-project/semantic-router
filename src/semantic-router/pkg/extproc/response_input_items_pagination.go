@@ -9,6 +9,34 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
+// canonicalInputItemIDs makes cursors unique over the entire fresh read projection,
+// before its order or page is chosen. The synthesized instructions item, if
+// present, retains its established ID even when a stored input collides with it.
+func canonicalInputItemIDs(items []responseapi.InputItem, responseID string, hasInstructions bool) {
+	counts := make(map[string]int, len(items))
+	for _, item := range items {
+		if item.ID != "" {
+			counts[item.ID]++
+		}
+	}
+	for i := range items {
+		id := items[i].ID
+		if (hasInstructions && i == 0) || (id != "" && counts[id] == 1) {
+			continue
+		}
+		// Reserve original IDs (including duplicates and replacement-looking
+		// values) before allocating, so an obsolete ambiguous ID cannot acquire
+		// a new meaning and a unique original cursor is never displaced.
+		base := responseapi.ItemIDPrefix + "input_" + responseID + "_" + strconv.Itoa(i)
+		candidate := base
+		for suffix := 1; counts[candidate] != 0; suffix++ {
+			candidate = base + "_" + strconv.Itoa(suffix)
+		}
+		counts[candidate] = 1
+		items[i].ID = candidate
+	}
+}
+
 // paginateInputItems selects a page from the response's own freshly built list.
 // It runs only after the response has been found and authorized.
 func paginateInputItems(items []responseapi.InputItem, rawQuery string) (responseapi.InputItemsListResponse, error) {

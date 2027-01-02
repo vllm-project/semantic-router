@@ -53,6 +53,7 @@ func TestAChangedConversationHasTheToolsOfNow(t *testing.T) {
 	request, _ := decodeChangedConversation(t, changedConversation)
 	require.Equal(t, "clock docs weather", toolNames(request.Tools))
 	require.Equal(t, "read clock docs", toolNames(request.ToolChanges.Declared))
+	require.Equal(t, []string{"docs", "weather"}, request.ToolChanges.Offered, "a definition offers its tool, too")
 	require.Len(t, request.Messages, 7, "a system message with nothing but changes is no message of its own")
 }
 

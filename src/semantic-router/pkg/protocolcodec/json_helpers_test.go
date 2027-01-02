@@ -127,3 +127,18 @@ func TestTypedWireValuesRejectCaseFoldedFieldNames(t *testing.T) {
 		})
 	}
 }
+
+// A member of nothing but nulls and empty containers says nothing: zero, false
+// and a blank do, and so does what can't be read.
+func TestOnlyAMemberThatSaysSomethingCarriesAValue(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"": false, "null": false, " null\n": false, `""`: false, "[]": false, "[ ]": false, "{}": false, "{ }": false,
+		"[null]": false, `[[],{},""]`: false, `{"type":null,"results":[{"url":""},{}]}`: false,
+		"0": true, "false": true, `" "`: true, "[0]": true, `[[],[null,false]]`: true, `{"type":null,"results":[{},{"url":"u"}]}`: true,
+		`{"type"`: true, "[1": true,
+	} {
+		if got := carriesValue([]byte(raw)); got != want {
+			t.Errorf("carriesValue(%q) = %t, want %t", raw, got, want)
+		}
+	}
+}

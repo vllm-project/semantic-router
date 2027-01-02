@@ -8,8 +8,9 @@ import "strings"
 // does, OpenCode 1.x sends "Attached media from tool result:" with the images
 // and PDFs of the tool results before it, and Pi, and the agents built on it,
 // "Attached image(s) from tool result:" with their images. OpenCode 2.x puts
-// the file's name before each (namesReadFile).
-var toolResultMediaLabels = []string{"attached media from tool result:", "attached image(s) from tool result:"}
+// the file's name before each (namesReadFile). The last label is the Router's own,
+// which it reads in the calls of its algorithms and behind another Router.
+var toolResultMediaLabels = []string{"attached media from tool result:", "attached image(s) from tool result:", "the tool results above returned these images."}
 
 // MarkToolResultMedia marks the user messages that only carry the media of
 // the tool results right before them: at least one image, audio, video or

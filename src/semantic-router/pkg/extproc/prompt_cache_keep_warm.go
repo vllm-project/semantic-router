@@ -75,6 +75,8 @@ type sentPrompt struct {
 	// of providers.models that serves it.
 	model, backend string
 	body           []byte
+	// effort is where body sets its effort, which can take a header.
+	effort *placedEffort
 	// at is when the provider was sent the prompt.
 	at time.Time
 }
@@ -144,7 +146,7 @@ func (r *OpenAIRouter) noteSentPrompt(ctx *RequestContext, dispatch *providerDis
 		return
 	}
 	ctx.sentPrompt = &sentPrompt{
-		thread: thread, turn: turn, model: dispatch.logicalModel, backend: backend, body: body, at: time.Now(),
+		thread: thread, turn: turn, model: dispatch.logicalModel, backend: backend, body: body, effort: dispatch.placedEffort, at: time.Now(),
 	}
 }
 
@@ -152,12 +154,23 @@ func (r *OpenAIRouter) noteSentPrompt(ctx *RequestContext, dispatch *providerDis
 // session: the main agent's and each subagent's, apart from the housekeeping
 // calls the harness makes over the same conversation.
 func agentThread(ctx *RequestContext) (sessionMemoKey, bool) {
+	thread, ok := conversationThread(ctx)
+	if !ok {
+		return sessionMemoKey{}, false
+	}
+	thread.id += "\x00" + protectionSideRequestClass(ctx)
+	return thread, true
+}
+
+// conversationThread is agentThread with the housekeeping calls, which read the
+// conversation's cached prompt.
+func conversationThread(ctx *RequestContext) (sessionMemoKey, bool) {
 	scope, start := sessionMemoScope(ctx), ctx.conversationStart()
 	if scope == "" || start == "" {
 		return sessionMemoKey{}, false
 	}
 	agent, _ := protectionAgentID(ctx, ctx.protection)
-	return sessionMemoKey{scope: scope, id: start + "\x00" + agent + "\x00" + protectionSideRequestClass(ctx)}, true
+	return sessionMemoKey{scope: scope, id: start + "\x00" + agent}, true
 }
 
 // keepPromptWarm has the prompt the answer was given to read again for as long
@@ -349,6 +362,7 @@ func (r *OpenAIRouter) sendWarmRead(ctx context.Context, prompt *warmPrompt) (re
 	if err != nil {
 		return responseUsageMetrics{}, err
 	}
+	dispatch.placedEffort = prompt.effort
 	body, err := warmReadBody(prompt.body)
 	if err != nil {
 		return responseUsageMetrics{}, err

@@ -1,6 +1,9 @@
 from dataclasses import replace
 from shutil import copytree
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from vllm_srun.errors import PackageError
 from vllm_srun.families.decision3 import gguf
@@ -21,7 +24,7 @@ def package(tmp_path, d3_text_package, monkeypatch):
     )
     weight = tmp_path / gguf.WEIGHT
     weight.write_bytes(b"GGUF")
-    monkeypatch.setattr(gguf, "DIGEST", sha256_file(weight))
+    monkeypatch.setitem(gguf.DIGESTS, gguf.WEIGHT, sha256_file(weight))
     return Decision3Family(RegistryOptions(base_path=str(root))), PackageRef(tmp_path)
 
 
@@ -78,3 +81,68 @@ def test_gguf_requires_pinned_revision(tmp_path):
         Decision3Family(RegistryOptions()).fetch(
             PackageRef(tmp_path, gguf.REPO, "main")
         )
+
+
+@pytest.mark.parametrize("fmt", ["BF16", "Q4_K_M"])
+def test_explicit_format(package, monkeypatch, fmt):
+    family, ref = package
+    name = f"d3-nano-{fmt}.gguf"
+    weight = ref.root / name
+    weight.write_bytes(fmt.encode())
+    monkeypatch.setitem(gguf.DIGESTS, name, sha256_file(weight))
+    with pytest.raises(PackageError, match="gguf_format"):
+        family.verify(ref)
+    selected = Decision3Family(
+        replace(family.options, model_options={"gguf_format": fmt})
+    )
+    spec = selected.describe(selected.verify(ref))
+    assert spec.backbone.weight_files == (weight,)
+    assert spec.name == weight.stem
+
+
+def test_unknown_gguf_format(package):
+    family, ref = package
+    with pytest.raises(PackageError, match="gguf_format"):
+        gguf.weight_name(
+            ref, replace(family.options, model_options={"gguf_format": "auto"})
+        )
+
+
+def test_gguf_readout_skips_source_weights(package):
+    family, ref = package
+    (ref.root / "source/readout.safetensors").unlink()
+    selected = Decision3Family(
+        replace(family.options, model_options={"gguf_readout": True})
+    )
+    verified = selected.verify(ref)
+    assert "readout.safetensors" not in verified.manifest["files_sha256"]
+
+
+def test_gguf_readout_uses_output_type_and_code_order(tmp_path, monkeypatch):
+    tensor = SimpleNamespace(
+        name="output.weight",
+        shape=[2, 256, 1, 1],
+        data=np.arange(512, dtype=np.float32).reshape(256, 2),
+        tensor_type="Q6_K",
+    )
+    dequantize = Mock(side_effect=lambda data, kind: data)
+    reader = SimpleNamespace(tensors=[tensor])
+    monkeypatch.setattr(
+        gguf,
+        "import_module",
+        lambda name: SimpleNamespace(
+            GGUFReader=lambda path: reader, dequantize=dequantize
+        ),
+    )
+    ids = list(range(255, 0, -1))
+    rows = gguf.readout(tmp_path, ids, 256, 2)
+    assert rows.tolist() == tensor.data[ids].tolist()
+    assert dequantize.call_args.args[1] == "Q6_K"
+    with pytest.raises(PackageError, match=r"output\.weight"):
+        gguf.readout(tmp_path, ids, 256, 3)
+
+
+@pytest.mark.parametrize("bad", [-1, 1, 256])
+def test_gguf_readout_checks_code_ids(tmp_path, bad):
+    with pytest.raises(PackageError, match="token IDs"):
+        gguf.readout(tmp_path, [bad, *range(1, 255)], 256, 2)

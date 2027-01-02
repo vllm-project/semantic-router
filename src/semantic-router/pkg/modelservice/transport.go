@@ -18,6 +18,10 @@ const (
 	idleConnTimeout     = 90 * time.Second
 )
 
+// DialRuntime opens a connection to a runtime's http or https endpoint. A test
+// may replace it, to serve a runtime in memory.
+var DialRuntime = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+
 // authorizingTransport sets an attached runtime's headers and credential on
 // each request.
 type authorizingTransport struct {
@@ -59,7 +63,9 @@ func newHTTPClient(endpoint string, tlsConfig *tls.Config) (string, *http.Client
 			transport.TLSClientConfig = tlsConfig
 		}
 		transport.Proxy = http.ProxyFromEnvironment
-		transport.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			return DialRuntime(ctx, network, address)
+		}
 		return strings.TrimRight(endpoint, "/"), &http.Client{Transport: transport}, nil
 	default:
 		return "", nil, fmt.Errorf("model runtime endpoint must use unix://, http:// or https://")

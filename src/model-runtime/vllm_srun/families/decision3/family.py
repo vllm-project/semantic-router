@@ -274,13 +274,13 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
-        if details.weights == (gguf.WEIGHT,):
+        if gguf.detects(package.ref):
             return ModelSpec(
                 name=package.model_name,
                 backbone=BackboneSpec(
                     model_type="qwen3_5_text_gguf",
                     config=text,
-                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                    weight_files=(package.ref.root / details.weights[0],),
                 ),
                 dtype=DtypePolicy(autocast=None, bf16_resident=False),
                 max_input_tokens=package.max_input_tokens,
@@ -401,9 +401,22 @@ class Decision3Family(ModelFamily):
             if held == "bfloat16"
             else "float32"
         )
-        readout = load_file(str(root / "readout.safetensors"))["weight"].to(
-            engine_model.device, getattr(torch, readout_dtype)
+        embedded = (
+            details.manifest.get("gguf_readout")
+            and spec.backbone.model_type == "qwen3_5_text_gguf"
         )
+        if embedded:
+            text = spec.backbone.config
+            readout = gguf.readout(
+                spec.backbone.weight_files[0],
+                decision["token_ids"],
+                text["vocab_size"],
+                text["hidden_size"],
+            )
+        else:
+            readout = load_file(str(root / "readout.safetensors"))["weight"].to(
+                engine_model.device, getattr(torch, readout_dtype)
+            )
         parameters = engine_model.parameter_count() + readout.numel()
         expected = package.manifest["parameters"]["loaded"]
         reads_images = VISION_TOWER in spec.towers
@@ -503,7 +516,7 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "Q8_0/fp32-readout"
+                f"{package.model_name.removeprefix('d3-nano-')}/{'gguf' if embedded else 'fp32'}-readout"
                 if spec.backbone.model_type == "qwen3_5_text_gguf"
                 else (
                     "fp32"
@@ -1187,6 +1200,10 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         ends = torch.tensor(list(itertools.accumulate(len(item.ids) for item in items)))
         return ids, ends - 1
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        """The gated adapters a text pass of ``items`` runs."""
+        return None
+
     def _padded(
         self, items: list[Item], bucket: int = 1
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -1194,7 +1211,7 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         rows = len(items)
         bucketed = -(-width // bucket) * bucket
         if bucketed != width and self.engine_model.replays_shape(
-            rows, bucketed, padded=True
+            rows, bucketed, True, self._gate(items)
         ):
             width = bucketed
         ids = torch.full((rows, width), self.pad_id, dtype=torch.long)
