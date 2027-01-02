@@ -13,7 +13,7 @@ meta:
   description: The smallest Decision 3.0 model, a pruned d3-lite. It answers your own questions about text, images and video
     on a small GPU.
   date_added: '2026-10-10'
-  date_updated: '2026-12-27'
+  date_updated: '2026-12-21'
   tasks:
   - decision
   hardware:
