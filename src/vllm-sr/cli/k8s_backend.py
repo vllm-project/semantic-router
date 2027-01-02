@@ -819,7 +819,6 @@ class K8sBackend:
             self.release_name,
             "--namespace",
             self.namespace,
-            "--show-desc",
         ]
         helm_result = self._run_display(helm_cmd)
         decision_model = self._live_decision_model()

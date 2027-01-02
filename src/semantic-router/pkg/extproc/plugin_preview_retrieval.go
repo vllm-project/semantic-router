@@ -34,7 +34,7 @@ func (r *OpenAIRouter) PreviewRAG(ctx context.Context, input pluginruntime.RAGPr
 	}
 	requestContext.SemanticRequest = &request
 	requestContext.RequestID = "plugin-preview"
-	snapshot := extractSemanticRequestSignalsWith(&request, r.routingInputSelector())
+	snapshot := r.requestSignals(requestContext, &request)
 	requestContext.UserContent, requestContext.RoutingInput = snapshot.UserContent, snapshot.RoutingInput
 	plugin := requestContext.VSRSelectedDecision.GetContextConfig()
 	source := plugin.Source(config.ContextSourceRAG)

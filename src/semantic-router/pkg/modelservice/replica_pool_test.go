@@ -229,6 +229,24 @@ func TestReplicaPoolHoldsEveryReplicaToPinnedBatchLimits(t *testing.T) {
 	}
 }
 
+func TestABatchInvariantReplicaMayRunEachRowAlone(t *testing.T) {
+	seqs, invariant := 128, true
+	declaration := config.ModelDeployment{MaxNumSeqs: &seqs, BatchInvariant: &invariant}
+	for _, test := range []struct {
+		args EngineArgs
+		want string
+	}{
+		{EngineArgs{MaxNumSeqs: 128, BatchInvariant: true}, ""},
+		{EngineArgs{MaxNumSeqs: 1, BatchInvariant: true}, ""},
+		{EngineArgs{MaxNumSeqs: 64, BatchInvariant: true}, "max_num_seqs"},
+		{EngineArgs{MaxNumSeqs: 128}, "batch_invariant"},
+	} {
+		if got := engineArgsMismatch(declaration, test.args); got != test.want {
+			t.Fatalf("mismatch of %+v = %q, want %q", test.args, got, test.want)
+		}
+	}
+}
+
 func TestReplicaPoolDrainsAcceptedExchangeAcrossLeaseClose(t *testing.T) {
 	started, finish := make(chan struct{}), make(chan struct{})
 	runtime := runtimetest.New(runtimetest.Model{ID: "worker", Repo: poolArtifact, ModelSHA256: strings.Repeat("a", 64)})

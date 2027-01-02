@@ -3,6 +3,7 @@ import type * as Preset from '@docusaurus/preset-classic'
 import type { PrismTheme } from 'prism-react-renderer'
 import { SITE_SOCIAL_PREVIEW_IMAGE } from './src/data/socialPreview'
 import blogSearchIndexPlugin from './src/plugins/blogSearchIndex'
+import configSchemaPlugin from './src/plugins/configSchema'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 
@@ -495,6 +496,8 @@ const config: Config = {
     // Publishes every published blog post as global data so the blog list page can
     // search the whole archive instead of just the posts on the current page.
     blogSearchIndexPlugin,
+    // Serves the router configuration schema at the address its `$id` names.
+    configSchemaPlugin,
     [
       '@docusaurus/plugin-client-redirects',
       {

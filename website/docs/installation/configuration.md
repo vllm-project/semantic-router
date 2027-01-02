@@ -34,7 +34,7 @@ global:
 | `listeners` | Public Router listeners: address, port, timeouts, client API keys, model allowlists, TLS and trusted identity. See [Listeners](#listeners). |
 | `providers` | Logical provider models: their backend endpoints, pricing, defaults, and the facts routing reads about each model (`capabilities`, `modalities`, context window, LoRA adapters). |
 | `evaluation` | Optional operator-owned benchmark definitions, versioned index DAGs, and model-linked records. |
-| `recipes` | Isolated routing profiles: each recipe's signals, projections, decisions, strategy, fallback, candidate requirements, model bindings, and default plugins. |
+| `recipes` | Isolated routing profiles: each recipe's signals, projections, decisions, strategy, fallback, candidate requirements, model bindings, default plugins, and the `session_namespace` its versions share. |
 | `entrypoints` | Public virtual model names mapped to a recipe; with several recipes, exactly one chat entrypoint is the default. |
 | `global` | Router services, stores, integrations, observability, learning, the default plugins every request runs (`global.plugins`), and the models the Router asks (`global.model_catalog`). |
 
@@ -341,6 +341,7 @@ entrypoints:
 | --- | --- |
 | `entrypoints[].model_names` | The public model aliases. |
 | `entrypoints[].recipe` | The recipe those aliases enter. |
+| `entrypoints[].targets` | Weighted `{recipe, weight}` splits for a chat entrypoint, mutually exclusive with `recipe`; each target names a distinct recipe with a positive integer `weight`, and traffic splits in proportion to the weights. Sessions identified by an accepted session header, an agent harness session, or a Responses API conversation or `previous_response_id` chain stay on one recipe; other requests draw per request. |
 | `entrypoints[].default` | Marks the default chat entrypoint. |
 | `entrypoints[].review_model` | Optional model name of another entrypoint in the same API namespace for agent approval reviews. The target cannot have its own `review_model` or `memory_model`. See [Approve for me](agent-harness-features#approve-for-me-reviews). |
 | `entrypoints[].memory_model` | Optional model name of another entrypoint in the same API namespace for agent memory extraction and consolidation. The target cannot have its own `review_model` or `memory_model`. See [Codex memories](agent-harness-features#codex-memories). |

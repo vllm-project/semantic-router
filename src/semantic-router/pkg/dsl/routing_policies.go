@@ -41,6 +41,9 @@ func applyRoutingPolicies(prog *Program, fields map[string]Value) error {
 }
 
 func (d *decompiler) decompileRoutingPolicies() {
+	if d.cfg.SessionNamespace != "" {
+		d.write("  session_namespace: %q\n", d.cfg.SessionNamespace)
+	}
 	if policy := d.cfg.CandidateRequirements; policy != nil {
 		fields := map[string]interface{}{}
 		if policy.Capabilities != "" {

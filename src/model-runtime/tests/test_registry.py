@@ -119,6 +119,10 @@ def test_mobius_has_its_mi300x_golden_answers():
     from vllm_srun.plugins.decisions import well_formed
 
     for model in builtin.all_models("mobius"):
+        if model.repo_id.endswith("-NVFP4"):
+            # MI300X cannot run it, and its answers move by more than GPU_TOLERANCE between PyTorch stacks
+            assert not model.golden_answers
+            continue
         answers = model.golden_answers["rocm:gfx942"]
         assert set(answers) == {"domain", "reasoning", "difficulty"}, model.repo_id
         assert all(well_formed(answer) for answer in answers.values())
@@ -167,6 +171,12 @@ def test_every_family_has_a_table_and_lookups_cover_them():
     assert all(model.family == "decision2" for model in builtin.all_models("decision2"))
     assert {model.repo_id for model in builtin.all_models("mobius")} == {
         "vllm-sr/mobius-1",
+        "vllm-sr/mobius-1-FP8",
+        "vllm-sr/mobius-1-INT4",
+        "vllm-sr/mobius-1-flash",
+        "vllm-sr/mobius-1-flash-FP8",
+        "vllm-sr/mobius-1-flash-INT4",
+        "vllm-sr/mobius-1-flash-NVFP4",
     }
     assert {model.repo_id for model in builtin.all_models("vela3_pico")} == {
         "vllm-sr/vela3.1-pico-380m",

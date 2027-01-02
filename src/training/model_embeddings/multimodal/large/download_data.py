@@ -1,20 +1,37 @@
 #!/usr/bin/env python3
 import argparse
+import io
 import json
 import os
 import zipfile
 from collections.abc import Iterable
 from glob import glob
 
+import librosa
 import requests
 import soundfile as sf
-from datasets import Audio, concatenate_datasets, load_dataset
+from datasets import (
+    Audio,
+    Dataset,
+    DownloadManager,
+    Image,
+    concatenate_datasets,
+    load_dataset,
+)
 from tqdm import tqdm
 
 LLAVA_CHAT_URL = "https://huggingface.co/datasets/liuhaotian/LLaVA-CC3M-Pretrain-595K/resolve/main/chat.json"
 LLAVA_IMAGES_URL = "https://huggingface.co/datasets/liuhaotian/LLaVA-CC3M-Pretrain-595K/resolve/main/images.zip"
 LLAVA_READY_THRESHOLD = 500000
+COCO_CAPTIONS_URL = (
+    "https://cs.stanford.edu/people/karpathy/deepimagesent/caption_datasets.zip"
+)
+COCO_IMAGE_URLS = {
+    "train2014": "http://images.cocodataset.org/zips/train2014.zip",
+    "val2014": "http://images.cocodataset.org/zips/val2014.zip",
+}
 HTTP_PARTIAL_CONTENT = 206
+AUDIO_SAMPLE_RATE = 16000
 
 AUDIO_DATASET_CONFIGS = {
     "librispeech_clean": {
@@ -222,13 +239,38 @@ def build_text_records(num_samples: int):
     return records
 
 
+def _load_coco_dataset() -> Dataset:
+    """Build the train split of HuggingFaceM4/COCO, whose loading script datasets 4 dropped."""
+    manager = DownloadManager()
+    captions_dir = manager.download_and_extract(COCO_CAPTIONS_URL)
+    image_dirs = manager.download_and_extract(COCO_IMAGE_URLS)
+    with open(
+        os.path.join(captions_dir, "dataset_coco.json"), encoding="utf-8"
+    ) as handle:
+        images = json.load(handle)["images"]
+
+    rows = []
+    for image in images:
+        if image["split"] not in ("train", "restval"):
+            continue
+        filename = image["filename"]
+        folder = "val2014" if "val2014" in filename else "train2014"
+        path = os.path.join(image_dirs[folder], folder, filename)
+        rows.extend(
+            {
+                "image": path,
+                "filename": filename,
+                "sentences": {"raw": sentence["raw"]},
+            }
+            for sentence in image["sentences"]
+        )
+    return Dataset.from_list(rows).cast_column("image", Image())
+
+
 def build_coco_records(num_samples: int):
-    split = "train" if num_samples <= 0 else f"train[:{num_samples}]"
-    dataset = load_dataset(
-        "HuggingFaceM4/COCO",
-        split=split,
-        trust_remote_code=True,
-    )
+    dataset = _load_coco_dataset()
+    if num_samples > 0:
+        dataset = dataset.select(range(min(num_samples, len(dataset))))
 
     image_root = None
     if len(dataset) > 0:
@@ -331,16 +373,20 @@ def _load_audio_dataset(dataset_name: str):
         raise ValueError(f"Unsupported audio dataset '{dataset_name}'")
     cfg = AUDIO_DATASET_CONFIGS[dataset_name]
     datasets = [
-        load_dataset(
-            cfg["path"],
-            cfg["config"],
-            split=split,
-            trust_remote_code=True,
-        )
-        for split in cfg["splits"]
+        load_dataset(cfg["path"], cfg["config"], split=split) for split in cfg["splits"]
     ]
     dataset = datasets[0] if len(datasets) == 1 else concatenate_datasets(datasets)
-    return dataset.cast_column(cfg["audio_col"], Audio(sampling_rate=16000)), cfg
+    return dataset.cast_column(cfg["audio_col"], Audio(decode=False)), cfg
+
+
+def _decode_audio(audio: dict):
+    """Decode to 16 kHz mono with soundfile; datasets 4 and later need torchcodec and FFmpeg."""
+    source = audio["path"] if audio["bytes"] is None else io.BytesIO(audio["bytes"])
+    wave, sample_rate = sf.read(source)
+    wave = librosa.to_mono(wave.T)
+    if sample_rate != AUDIO_SAMPLE_RATE:
+        wave = librosa.resample(wave, orig_sr=sample_rate, target_sr=AUDIO_SAMPLE_RATE)
+    return wave
 
 
 def build_audio_records(
@@ -392,13 +438,12 @@ def build_audio_records(
     pending_records = []
     for idx in range(resume_count, len(dataset)):
         item = dataset[idx]
-        audio = item[cfg["audio_col"]]
         text = item.get(cfg["text_col"], "")
         if not text:
             continue
         rel_path = f"{prefix}_{idx:06d}.wav"
         abs_path = os.path.join(audio_root, rel_path)
-        sf.write(abs_path, audio["array"], audio["sampling_rate"])
+        sf.write(abs_path, _decode_audio(item[cfg["audio_col"]]), AUDIO_SAMPLE_RATE)
         rows.append({"path": abs_path, "text": text})
         pending_records.append(
             {

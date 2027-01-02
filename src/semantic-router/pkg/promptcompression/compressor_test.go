@@ -1177,9 +1177,7 @@ func TestCompressLargeMessageGCPressure(t *testing.T) {
 	t.Logf("  Bytes per call: %d KB", bytesPerCall/1024)
 	t.Logf("  GC pauses during test: %d", after.NumGC-before.NumGC)
 
-	// Sanity check: allocations should be bounded, not proportional to O(n²)
-	// For 200 sentences, TextRank matrix is 200*200*8 = 320KB.
-	// Total should be well under 10MB per call.
+	// All scoring and selection allocations should total well under 10 MB per call.
 	if bytesPerCall > 10*1024*1024 {
 		t.Errorf("excessive allocations: %d KB per call (expected < 10 MB)", bytesPerCall/1024)
 	}

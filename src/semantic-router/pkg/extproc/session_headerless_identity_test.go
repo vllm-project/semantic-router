@@ -67,6 +67,7 @@ func headerlessTurn(conversation *agentConversation, requestHeaders map[string]s
 		RequestID: fmt.Sprintf("request-%d", turn), RequestModel: model,
 		Headers: requestHeaders, SemanticRequest: conversation.request(),
 	}
+	ctx.Routing.SelectRecipe(&config.RoutingRecipe{Name: config.DefaultRecipeName})
 	populateSessionTransitionFields(ctx)
 	return ctx
 }

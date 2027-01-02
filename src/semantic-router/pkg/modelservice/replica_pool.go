@@ -476,9 +476,11 @@ func (l *Lease) assemblePools(declarations map[string]config.ModelDeployment) {
 
 // engineArgsMismatch names the first engine argument the deployment declares
 // that a replica's card reports otherwise, or "" when every declared one matches.
+// A batch-invariant replica may report max_num_seqs 1: it runs each row alone
+// where a batch would change an answer.
 func engineArgsMismatch(declaration config.ModelDeployment, args EngineArgs) string {
 	switch {
-	case declaration.MaxNumSeqs != nil && *declaration.MaxNumSeqs != args.MaxNumSeqs:
+	case declaration.MaxNumSeqs != nil && *declaration.MaxNumSeqs != args.MaxNumSeqs && (!args.BatchInvariant || args.MaxNumSeqs != 1):
 		return "max_num_seqs"
 	case declaration.MaxNumBatchedTokens != nil && *declaration.MaxNumBatchedTokens != args.MaxNumBatchedTokens:
 		return "max_num_batched_tokens"
@@ -488,6 +490,8 @@ func engineArgsMismatch(declaration config.ModelDeployment, args EngineArgs) str
 		return "dtype"
 	case declaration.EnableSharedContext != nil && *declaration.EnableSharedContext != args.EnableSharedContext:
 		return "enable_shared_context"
+	case declaration.BatchInvariant != nil && *declaration.BatchInvariant != args.BatchInvariant:
+		return "batch_invariant"
 	}
 	return ""
 }

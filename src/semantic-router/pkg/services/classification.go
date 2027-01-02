@@ -11,6 +11,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/decision"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/binding"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routinginput"
 )
@@ -36,6 +37,20 @@ type ClassificationService struct {
 	modelPool    *binding.Pool
 	closed       bool
 	evalSelector EvalModelSelector
+	writerOf     MessageWriter
+}
+
+// MessageWriter tells who wrote a user message of an agent's conversation, as
+// the data plane knows it, so a preview reads past the harness's own too.
+type MessageWriter func(message llmprotocol.Message, agent classification.AgentFacts) routinginput.Writer
+
+func (s *ClassificationService) SetMessageWriter(writerOf MessageWriter) {
+	if s == nil {
+		return
+	}
+	s.configMutex.Lock()
+	s.writerOf = writerOf
+	s.configMutex.Unlock()
 }
 
 func (s *ClassificationService) SetEvalModelSelector(selector EvalModelSelector) {
@@ -56,16 +71,18 @@ func (s *ClassificationService) evalModelSelectorSnapshot() EvalModelSelector {
 	return s.evalSelector
 }
 
-func (s *ClassificationService) routingInputSelectorSnapshot() *routinginput.Selector {
+// routingInputSnapshot is what chooses the text a preview scores: the
+// configured routing_input and who wrote each message.
+func (s *ClassificationService) routingInputSnapshot() (*routinginput.Selector, MessageWriter) {
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	s.configMutex.RLock()
 	defer s.configMutex.RUnlock()
 	if s.config == nil {
-		return nil
+		return nil, s.writerOf
 	}
-	return routinginput.For(s.config.RoutingInput)
+	return routinginput.For(s.config.RoutingInput), s.writerOf
 }
 
 // NewRecipeClassificationService creates a model-aware service backed by
@@ -175,7 +192,7 @@ func (s *ClassificationService) ClassifyIntent(ctx context.Context, req IntentRe
 	defer s.runtimeMutex.RUnlock()
 	start := time.Now()
 
-	input, err := req.resolveSignalInputWith(s.routingInputSelectorSnapshot())
+	input, err := req.resolveSignalInputWith(s.routingInputSnapshot())
 	if err != nil {
 		return nil, err
 	}

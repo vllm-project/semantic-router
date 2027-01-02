@@ -3,7 +3,9 @@ package selection
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,29 +49,39 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 	filtered := *input
 	filtered.CandidateModels = make([]config.ModelRef, 0, len(input.CandidateModels))
 	models := make(map[string]runtimemetrics.Model, len(input.CandidateModels))
+	peerQueues := make(map[string]uint64)
 	for _, candidate := range input.CandidateModels {
 		id := candidate.Model
 		if mapped := s.config.RuntimeModelIDs[id]; mapped != "" {
 			id = mapped
 		}
-		if model, ok := snapshot.Models[id]; ok && model.HealthyReplicas > 0 {
-			// Keep immediate feedback for this SR process between fleet refreshes.
-			// Local and fleet counters overlap, so summing would double-count.
-			// Their maximum is a lower bound on the combined outstanding demand.
-			local := s.getInflight(candidate.Model)
-			model.Inflight = max(model.Inflight, local)
-			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
-			models[candidate.Model] = model
-			filtered.CandidateModels = append(filtered.CandidateModels, candidate)
+		model, ok := snapshot.Models[id]
+		if !ok || (model.HealthyReplicas <= 0 && !model.HealthyPool) {
+			continue
 		}
+		// Aliases and reasoning efforts share one queue sample per pool.
+		if q := model.Pressure.QueuedRequests; q != nil {
+			peerQueues[id] = *q
+		}
+		// Keep immediate feedback for this SR process between fleet refreshes.
+		// Local and fleet counters overlap, so summing would double-count.
+		// Their maximum is a lower bound on the combined outstanding demand.
+		local := s.getInflight(candidate.Model)
+		model.Inflight = max(model.Inflight, local)
+		if model.HealthyReplicas > 0 {
+			model.Load = math.Max(model.Load, float64(local)/float64(model.HealthyReplicas))
+		}
+		models[candidate.Model] = model
+		filtered.CandidateModels = append(filtered.CandidateModels, candidate)
 	}
 	if len(filtered.CandidateModels) == 0 {
 		// Do not let cheapest/first resurrect a model with no healthy replica.
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics report no available candidates", ErrNoEligibleCandidates)
 	}
-
 	demand := requestDemand(input, s.config.ExpectedOutputTokens)
-	admitted, admitDiag := admitCandidates(filtered.CandidateModels, models, demand)
+	admitted, admitDiag := admitCandidates(
+		filtered.CandidateModels, models, demand, slices.Collect(maps.Values(peerQueues)),
+	)
 	if len(admitted) == 0 {
 		return nil, nil, "", fmt.Errorf("%w: runtime metrics admit excluded every healthy candidate", ErrNoEligibleCandidates)
 	}
@@ -77,10 +89,50 @@ func (s *MultiFactorSelector) runtimeMetricsView(ctx context.Context, input *Sel
 
 	view.getInflight = func(model string) int { return models[model].Inflight }
 	view.getLoad = func(model string) float64 { return models[model].Load }
+	view.runtimeLoadUnknown = func(model string) bool {
+		observed := models[model]
+		return observed.HealthyPool && observed.HealthyReplicas == 0
+	}
 	// getPressure intentionally unset: scoring must not read capacity evidence.
 	diag := fmt.Sprintf("runtime_metrics=external snapshot_age_ms=%d demand_tokens=%d %s",
 		time.Since(snapshot.ObservedAt).Milliseconds(), demand.TokensNeeded, admitDiag)
 	return view, &filtered, diag, nil
+}
+
+func (s *MultiFactorSelector) applyRuntimeLoadRanking(candidates []config.ModelRef) func() {
+	if s.runtimeLoadUnknown == nil {
+		return func() {}
+	}
+	s.runtimeLoadRankingDisabled = false
+	for _, candidate := range candidates {
+		if !s.runtimeLoadUnknown(candidate.Model) {
+			continue
+		}
+		weights := s.config.Weights
+		priorities := append([]MultiFactorPriority(nil), s.config.Objective.Priorities...)
+		disableRuntimeLoadRanking(s.config)
+		s.runtimeLoadRankingDisabled = true
+		return func() {
+			s.config.Weights = weights
+			s.config.Objective.Priorities = priorities
+		}
+	}
+	return func() {}
+}
+
+func disableRuntimeLoadRanking(cfg *MultiFactorConfig) {
+	cfg.Weights.Load = 0
+	if cfg.Objective.Strategy != config.MultiFactorObjectiveLexicographic {
+		return
+	}
+	priorities := append([]MultiFactorPriority(nil), cfg.Objective.Priorities...)
+	filtered := priorities[:0]
+	for _, priority := range priorities {
+		if priority.Factor != config.MultiFactorFactorLoad {
+			filtered = append(filtered, priority)
+		}
+	}
+	cfg.Objective.Priorities = filtered
 }
 
 func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand {
@@ -104,18 +156,15 @@ func requestDemand(input *SelectionContext, expected *int) runtimemetrics.Demand
 	return runtimemetrics.Demand{TokensNeeded: in + out, Affinity: affinity}
 }
 
-// admitCandidates keeps feasible and unknown pools. Infeasible pools are
-// dropped. Queue hotspots prefer peer-relative comparison among pools that
-// actually exposed a queue. Unobserved peers are omitted so missing
-// diagnostics cannot invent idle (0) and distort relativity; when fewer than
-// two observations remain, QueueHot falls back to the absolute depth.
-func admitCandidates(candidates []config.ModelRef, models map[string]runtimemetrics.Model, demand runtimemetrics.Demand) ([]config.ModelRef, string) {
-	peerQueues := make([]uint64, 0, len(candidates))
-	for _, candidate := range candidates {
-		if q := models[candidate.Model].Pressure.QueuedRequests; q != nil {
-			peerQueues = append(peerQueues, *q)
-		}
-	}
+// admitCandidates keeps feasible and unknown candidates. peerQueues contains
+// one observation per healthy candidate pool that reported a queue, including
+// explicit zeros. QueueHot uses the absolute depth for a lone observation.
+func admitCandidates(
+	candidates []config.ModelRef,
+	models map[string]runtimemetrics.Model,
+	demand runtimemetrics.Demand,
+	peerQueues []uint64,
+) ([]config.ModelRef, string) {
 	kept := make([]config.ModelRef, 0, len(candidates))
 	reasons := make([]string, 0, len(candidates))
 	infeasible := 0
@@ -158,6 +207,9 @@ func (s *MultiFactorSelector) selectWithRuntimeMetrics(ctx context.Context, inpu
 	result, err := view.Select(ctx, filtered)
 	if err != nil {
 		return nil, err
+	}
+	if view.runtimeLoadRankingDisabled {
+		diagnostic += " load=unknown_pd"
 	}
 	result.Reasoning += "; " + diagnostic
 	if result.EligibleModels == nil && filtered != input {

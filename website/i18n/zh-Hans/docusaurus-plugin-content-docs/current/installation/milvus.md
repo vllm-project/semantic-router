@@ -4,7 +4,7 @@ title: Milvus 向量库
 sidebar_label: Milvus 向量库
 description: 将 Milvus 用作响应缓存和其他 Router 存储功能的持久向量后端。
 translation:
-  source_commit: "e56591a9cb24f073bf159927e87116ba6d278741"
+  source_commit: "ef4a437acbded2fd2931fd4e5aea1e1522902a4d"
   source_file: "docs/installation/milvus.md"
   outdated: false
 ---
@@ -160,6 +160,20 @@ vllm-sr config validate --config config.yaml
 
 对持久 collection 使用 Milvus 项目支持的备份工具，并在隔离环境中测试恢复。将 Milvus 版本、collection schema、嵌入模型和维度与备份一起记录。
 
+## 跨副本更新 Router 记忆
+
+每次调用 `MilvusStore.Update` 时，Router 都会解析一次配置的 collection 名称或别名。即使更新期间别名指向了其他 collection，本次读写仍在同一个物理 collection 上完成。下一次更新会使用新的绑定。
+
+Router 会在同一个 Milvus 数据库中为每个物理 collection 创建或加载独立的 `sr_memory_updates_<collection ID>`，用于存放写入声明（claim）。每个写入方都需要查看记忆 collection 元数据的权限，以及创建和加载声明 collection、建立索引、插入、查询和删除声明的权限。启用并发更新前，请先升级共享该记忆 collection 的所有写入方。
+
+每次更新会先为记忆 ID 登记一条唯一的写入声明，再读取记忆。如果已有其他声明，调用方会收到 `memory.ErrMemoryUpdateConflict`，可以在退避等待后重试原始修改。声明只协调 `Update` 调用。直接写入 Milvus 或从其他副本删除记忆仍可能与更新冲突。
+
+Router 只发送一次合并后的整行数据。如果写入超时或回复丢失，写入仍可能完成，因此 Router 会保留声明。封装 Milvus SDK 的自定义 Go 客户端需要实现 `memory.MilvusUpdateWriter`，确保每次更新最多发起一次写入。
+
+对于配置为会话一致性的 collection，Router 记忆使用强一致性读取，确保写入方能读到自己的修改。其他 collection 的默认一致性设置保持不变。
+
+写入方暂停后可能恢复执行，因此声明不会自动过期。写入方崩溃、写入结果不明或清理失败，都可能留下阻塞该记忆 ID 后续更新的声明。如果冲突持续，请暂停向该 collection 写入的所有客户端，确认在途写入已经结束。使用强一致性读取受影响的记忆，按 `claim_id` 从声明 collection 中删除遗留的声明，再恢复写入。
+
 ## 故障排查
 
 ### `milvus configuration is required`
@@ -173,6 +187,66 @@ vllm-sr config validate --config config.yaml
 ### 现有 collection 的向量维度不匹配
 
 启动时，响应缓存和 Router Memory 会检查现有 collection 的向量字段维度是否与实际使用的嵌入维度一致。不一致时，错误会指出 collection 名称、当前维度和预期维度。请为新维度使用新的 collection，或迁移现有数据并重新生成嵌入。此检查不会修改 collection。
+
+### 用余弦重建向量存储的索引
+
+通用向量存储按余弦相似度为匹配结果评分。早期版本创建的 collection 使用内积（`IP`）索引。Router 会继续用内积搜索这些 collection，并记录一条包含 collection 名称的警告。如果嵌入向量不是单位长度，其分数就与配置的相似度阈值不匹配，结果排序也可能出错。
+
+重建索引即可解决此问题，无需重新生成嵌入或重新插入数据。从 `release_collection` 到 `load_collection` 完成期间，对该 collection 的搜索会失败，因此请在维护窗口内执行：
+
+```python
+from pymilvus import MilvusClient
+
+client = MilvusClient(uri="http://localhost:19530")
+name = "vsr_vs_<vector-store-id>"
+
+client.release_collection(name)
+for index_name in client.list_indexes(name, field_name="embedding"):
+    client.drop_index(name, index_name)
+
+index_params = client.prepare_index_params()
+index_params.add_index(
+    field_name="embedding",
+    index_type="HNSW",
+    metric_type="COSINE",
+    params={"M": 16, "efConstruction": 200},
+)
+client.create_index(name, index_params)
+client.load_collection(name)
+```
+
+Router 副本会在下一次搜索时使用新索引，无需重启。
+
+### 使用余弦向量存储时的升级和回滚
+
+创建 `IP` 索引的旧版本会用内积搜索所有 collection，因此无法搜索 `COSINE` collection，Milvus 会以 `metric type not match` 拒绝搜索。新旧版本都可以搜索 `IP` collection。
+
+要在升级期间避免搜索失败：
+
+1. 升级所有 Router 副本。现有的 `IP` collection 在整个过程中都可以搜索。
+2. 在最后一个旧副本下线之前，不要创建向量存储，也不要用余弦重建索引。
+3. 如有需要，再用余弦重建现有索引。
+
+要回滚：
+
+1. 停止创建向量存储，并让升级后的 Router 继续运行。
+2. 列出每个向量存储 collection 的度量。如果配置了其他 `collection_prefix`，请替换 `vsr_vs_`：
+
+   ```python
+   from pymilvus import MilvusClient
+
+   client = MilvusClient(uri="http://localhost:19530")
+   for name in client.list_collections():
+       if name.startswith("vsr_vs_"):
+           for index_name in client.list_indexes(name, field_name="embedding"):
+               index = client.describe_index(name, index_name)
+               print(name, index["metric_type"])
+   ```
+
+3. 对每个 `COSINE` collection，将上面重建脚本中的参数改为 `metric_type="IP"` 后运行。脚本完成之前，对该 collection 的搜索会失败；完成后，升级后的 Router 会用内积搜索它。
+4. 回滚 Router 副本。
+
+如果已经回滚，仍需执行第 2 步和第 3 步，在此之前对 `COSINE` collection 的搜索会失败。使用 `IP` 索引时，非单位长度的嵌入向量会再次出现评分错误。
 
 ### 连接超时
 
