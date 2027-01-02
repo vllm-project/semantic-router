@@ -124,7 +124,7 @@ func TestTheUsersMessageAmongToolResultsIsReadAsTheUsers(t *testing.T) {
 			require.Equal(t, headers.TurnKindInstruction, requestTurnKind(request.Messages, turnAuthors{}))
 			require.Equal(t, 1, replayUserTurnIndex(&RequestContext{SemanticRequest: request}))
 			require.Equal(t, untouched.Messages, request.Messages)
-			require.Equal(t, llmprotocol.EstimateInput(untouched).TextBytes, got.ContextTextBytes)
+			require.Equal(t, llmprotocol.EstimateInput(untouched).Tokens, got.ContextTokenFloor)
 		})
 	}
 }

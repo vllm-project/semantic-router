@@ -49,11 +49,14 @@ global:
   it off to keep the decision's own choice. `vllm-sr connect` asks for one or
   the other.
 - **`tools.defer_loading`:** Claude Code's tool search marks tools for loading
-  on demand. An `anthropic` backend gets them so. Without this loss the Router
-  refuses the first calls of a session that goes to any other. Toward an
-  `openai` backend, also accept `tool_result.is_error`,
+  on demand. An `anthropic` backend and a GPT on `responses` get them so.
+  Without this loss the Router refuses the first calls of a session that goes
+  to any other. Toward an `openai` backend, also accept `tool_result.is_error`,
   `messages[].role` and `content.file`
   ([why](protocol-compatibility#validation-and-failure-behavior)).
+- **A model's own reasoning** comes back to it in the next step of a tool loop. With a
+  client of another API than its own the model needs `sealed_reasoning`
+  ([how](protocol-compatibility#reasoning-that-the-client-carries)).
 - **WebSearch** goes to a model whose backend runs web search: `anthropic`,
   `anthropic-compatible`, or an OpenAI Responses model with `server_tools`. See
   [Web search across vendors](protocol-compatibility#web-search-across-vendors).
@@ -99,9 +102,12 @@ global:
 **Pi, OpenCode, OpenClaw, DeepSeek Harness and Antigravity** use Chat
 Completions and send their own output limit. They need the same `learning`
 block, and `reasoning.signature` only when a decision can pick an `anthropic`
-model. Pi and OpenCode send their session in `x-session-id`; OpenClaw and
-DeepSeek Harness send it as `prompt_cache_key`, and Antigravity names it in
-its system prompt. Protection reads each without identity headers configured.
+model. Pi sends its session in `x-session-id`. OpenCode sends it in
+`x-opencode-session-id`, and a subagent's parent in
+`x-opencode-parent-session-id`, falling back to `x-session-id` and
+`x-parent-session-id`. OpenClaw and DeepSeek Harness send it as
+`prompt_cache_key`, and Antigravity names it in its system prompt. Protection
+reads each without identity headers configured.
 
 ## One gateway for Claude Code and Codex
 
@@ -337,16 +343,23 @@ agent entrypoint. See [Model Reasoning](model-reasoning#select-reasoning-in-a-de
 ## Keep agent calls on a warm prompt cache
 
 An agent resends its conversation on every call, so a cached prefix decides
-much of a call's latency and cost. Three things lose it:
+much of a call's latency and cost. Five things lose it:
 
 - **A model change:** a cache belongs to one model. Keep each run on one model
   with session protection; the
   [multi_factor selector](../tutorials/algorithm/selection/multi-factor#cache-affinity)
   also favors the model that served the previous turn.
+- **An effort change:** the providers read the effort before the conversation.
+  Models that take
+  [another effort in the conversation](model-reasoning#change-the-effort-in-a-conversation)
+  keep the prompt.
 - **A replica change:** each replica keeps its own cache. For several
   replicas, route the model to a pool whose scheduler places requests by
   prefix, such as [llm-d](k8s/llm-d), rather than listing replicas as
   `backend_refs`.
+- **A provider's other machine:** hosted providers and gateways spread calls
+  too. The Router [names the session](protocol-compatibility#the-sessions-name-in-the-providers-cache)
+  to them, for every harness whose session it knows.
 - **Eviction:** a CPU offload tier on the backend, such as LMCache for vLLM,
   returns evicted prefixes.
 

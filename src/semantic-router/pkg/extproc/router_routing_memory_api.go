@@ -7,18 +7,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
@@ -114,113 +113,58 @@ func (w routingMemoryWindow) at(now time.Time) store.QueryFilters {
 	return filters
 }
 
-// A routing-memory read answers from the last finished scan of its window,
-// whose session views are built once when it finishes. A
-// scan older than routingMemoryScanTTL is replaced in the background, on the
-// Replay store's own read budget, so no read waits on it; only the first read
-// of a window waits, at most routingMemoryColdWait, and then answers 503.
-// routingMemoryIdle drops the scans of windows nobody read for that long.
-var (
-	routingMemoryScanTTL  = 30 * time.Second
-	routingMemoryColdWait = 2 * time.Second
-	routingMemoryIdle     = 30 * time.Minute
-)
+// key names the window among the scans a router keeps.
+func (w routingMemoryWindow) key() string {
+	return fmt.Sprintf("%q %q %s %s", w.filters.Recipe, w.filters.Harness, w.filters.Since.UTC().Format(time.RFC3339Nano), w.relative)
+}
+
+// routingMemoryColdWait bounds how long the first read of a window waits for
+// its scan before it answers 503. The scan goes on and serves the next read.
+var routingMemoryColdWait = 2 * time.Second
 
 var errRoutingMemoryWarming = errors.New("routing memory is still reading Router Replay; retry shortly")
 
-type routingMemoryScanKey struct {
-	router   *OpenAIRouter
-	filters  store.QueryFilters
-	relative time.Duration
-}
-
-// routingMemoryScan is one window's last finished scan, each session's view
-// built once from it, and the refresh in progress, if any (closed when it
-// ends). routingMemoryScans' lock guards it.
+// routingMemoryScan is one finished scan of a window: each session's view,
+// built once from it, and what it read.
 type routingMemoryScan struct {
-	views      map[string]routerreplay.RoutingMemorySessionView
-	info       routerreplay.RoutingMemoryScanInfo
-	finished   time.Time
-	err        error
-	refreshing chan struct{}
-	readAt     time.Time
+	views map[string]routerreplay.RoutingMemorySessionView
+	info  routerreplay.RoutingMemoryScanInfo
 }
-
-var routingMemoryScans = struct {
-	sync.Mutex
-	entries map[routingMemoryScanKey]*routingMemoryScan
-}{entries: map[routingMemoryScanKey]*routingMemoryScan{}}
 
 // routingMemoryViews is the view of each session the window selects, from the
-// window's last finished scan. Callers must not change the views.
+// window's last finished scan (replayWindowScans). Callers must not change the
+// views.
 func (r *OpenAIRouter) routingMemoryViews(ctx context.Context, window routingMemoryWindow) (map[string]routerreplay.RoutingMemorySessionView, routerreplay.RoutingMemoryScanInfo, error) {
-	key := routingMemoryScanKey{router: r, filters: window.filters, relative: window.relative}
-	routingMemoryScans.Lock()
-	now := time.Now()
-	for cached, scan := range routingMemoryScans.entries {
-		if now.Sub(scan.readAt) >= routingMemoryIdle && scan.refreshing == nil {
-			delete(routingMemoryScans.entries, cached)
+	cold, cancel := context.WithTimeout(ctx, routingMemoryColdWait)
+	defer cancel()
+	scan, finished, err := r.routingMemory.get(cold, window.key(), func(ctx context.Context) (routingMemoryScan, error) {
+		return r.scanRoutingMemory(ctx, window.at(time.Now()))
+	})
+	if err != nil {
+		if cold.Err() != nil && ctx.Err() == nil {
+			err = errRoutingMemoryWarming
 		}
+		return nil, routerreplay.RoutingMemoryScanInfo{}, err
 	}
-	scan := routingMemoryScans.entries[key]
-	if scan == nil {
-		scan = &routingMemoryScan{}
-		routingMemoryScans.entries[key] = scan
-	}
-	scan.readAt = now
-	if scan.refreshing == nil && (scan.views == nil || now.Sub(scan.finished) >= routingMemoryScanTTL) {
-		scan.refreshing = make(chan struct{})
-		go r.refreshRoutingMemory(context.WithoutCancel(ctx), window, scan)
-	}
-	if scan.views != nil {
-		views, info := scan.views, scan.info
-		routingMemoryScans.Unlock()
-		return views, info, nil
-	}
-	refreshing := scan.refreshing
-	routingMemoryScans.Unlock()
-	select {
-	case <-refreshing:
-	case <-time.After(routingMemoryColdWait):
-		return nil, routerreplay.RoutingMemoryScanInfo{}, errRoutingMemoryWarming
-	case <-ctx.Done():
-		return nil, routerreplay.RoutingMemoryScanInfo{}, ctx.Err()
-	}
-	routingMemoryScans.Lock()
-	defer routingMemoryScans.Unlock()
-	if scan.views == nil {
-		return nil, routerreplay.RoutingMemoryScanInfo{}, scan.err
-	}
+	scan.info.RefreshedAt = finished.UTC().Format(time.RFC3339)
 	return scan.views, scan.info, nil
 }
 
-// refreshRoutingMemory scans the window again, on a context the request that
-// started it doesn't cancel; a failed scan keeps the last finished one.
-func (r *OpenAIRouter) refreshRoutingMemory(ctx context.Context, window routingMemoryWindow, scan *routingMemoryScan) {
-	filters := window.at(time.Now())
+// scanRoutingMemory reads the sessions the filters select and builds the view
+// of each.
+func (r *OpenAIRouter) scanRoutingMemory(ctx context.Context, filters store.QueryFilters) (routingMemoryScan, error) {
 	sessions, err := r.scanRoutingMemorySessions(ctx, filters)
-	var views map[string]routerreplay.RoutingMemorySessionView
-	if err == nil {
-		views = make(map[string]routerreplay.RoutingMemorySessionView, len(sessions))
-		for id, records := range sessions {
-			views[id] = r.buildRoutingMemoryView(id, records)
-		}
-	} else {
-		logging.ComponentWarnEvent("extproc", "routing_memory_scan_failed", map[string]interface{}{"error": err.Error()})
+	if err != nil {
+		return routingMemoryScan{}, err
 	}
-	finished := time.Now()
-	routingMemoryScans.Lock()
-	defer routingMemoryScans.Unlock()
-	scan.err = err
-	if err == nil {
-		scan.views, scan.finished = views, finished
-		scan.info = routerreplay.RoutingMemoryScanInfo{RefreshedAt: finished.UTC().Format(time.RFC3339)}
-		if !filters.Since.IsZero() {
-			scan.info.Since = filters.Since.UTC().Format(time.RFC3339)
-		}
+	scan := routingMemoryScan{views: make(map[string]routerreplay.RoutingMemorySessionView, len(sessions))}
+	for id, records := range sessions {
+		scan.views[id] = r.buildRoutingMemoryView(id, records)
 	}
-	close(scan.refreshing)
-	scan.refreshing = nil
+	if !filters.Since.IsZero() {
+		scan.info.Since = filters.Since.UTC().Format(time.RFC3339)
+	}
+	return scan, nil
 }
 
 // routingMemoryReadError answers a read that has no scan to serve.

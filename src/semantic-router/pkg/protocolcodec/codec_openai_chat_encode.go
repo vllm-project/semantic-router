@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
 )
 
 func (OpenAIChatCodec) EncodeRequest(request llmprotocol.Request, envelope llmprotocol.Envelope, policy llmprotocol.Policy) ([]byte, llmprotocol.Diagnostics, error) {
@@ -80,14 +81,8 @@ func chatRequestDiagnostics(request llmprotocol.Request, policy llmprotocol.Poli
 				"messages[].output_config.effort", "Chat Completions cannot apply Anthropic per-message effort")
 		}
 	}
-	if request.ReasoningSummary != "" {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.summary", "Chat Completions cannot request a reasoning summary")
-	}
 	if request.ReasoningContext != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "reasoning.context", "Chat Completions cannot choose which turns' reasoning a model reads")
-	}
-	if hasMessagePhases(request) {
-		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "input.phase", "Chat Completions has no message phases")
 	}
 	if request.ReasoningPrefixMismatch != "" {
 		appendProviderFieldOmission(&diagnostics, policy, request.Trusted.SourceFormat, "thinking.block_binding", "only Anthropic binds thinking to its conversation")
@@ -193,7 +188,7 @@ func appendChatMessages(wire *chatRequestWire, request llmprotocol.Request) erro
 		if len(toolImages) == 0 {
 			return
 		}
-		content, _ := json.Marshal(append([]chatContentWire{{Type: "text", Text: chatToolResultImagesNote}}, toolImages...))
+		content, _ := wirejson.Marshal(append([]chatContentWire{{Type: "text", Text: chatToolResultImagesNote}}, toolImages...))
 		wire.Messages = append(wire.Messages, chatMessageWire{Role: string(llmprotocol.RoleUser), Content: content})
 		toolImages = nil
 	}
@@ -261,9 +256,9 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 	if err != nil {
 		return chatMessageWire{}, nil, err
 	}
-	wire := chatMessageWire{ID: message.ID, Role: role}
+	wire := chatMessageWire{ID: message.ID, Role: role, ExtraContent: message.ExtraContent}
 	if message.Name != "" {
-		wire.Name, _ = json.Marshal(message.Name)
+		wire.Name, _ = wirejson.Marshal(message.Name)
 	}
 	state := chatMessageEncodingState{wire: &wire, parts: make([]chatContentWire, 0, len(message.Content))}
 	for _, content := range message.Content {
@@ -275,9 +270,9 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 		return chatMessageWire{}, nil, llmprotocol.NewError(llmprotocol.ErrorUnsupportedFeature, "citation_text_ambiguous", "Chat Completions citations require one text block", nil)
 	}
 	if len(state.parts) == 1 && state.parts[0].Type == "text" && state.parts[0].CacheControl == nil {
-		wire.Content, _ = json.Marshal(state.parts[0].Text)
+		wire.Content, _ = wirejson.Marshal(state.parts[0].Text)
 	} else if len(state.parts) > 0 {
-		wire.Content, _ = json.Marshal(state.parts)
+		wire.Content, _ = wirejson.Marshal(state.parts)
 	} else if message.Role == llmprotocol.RoleTool {
 		// Chat tool messages require content even when the result has no parts.
 		wire.Content = json.RawMessage(`""`)

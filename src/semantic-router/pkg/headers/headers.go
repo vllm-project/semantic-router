@@ -62,13 +62,17 @@ const (
 
 	// XParentSessionID names the session that spawned an OpenCode subagent's
 	// session. OpenCode sends it on every call of the child session, whose
-	// own id travels in x-opencode-session-id (OpenCode 1.x: x-session-id).
+	// own id travels in x-session-id before 2.0.19 and in
+	// x-opencode-session-id on 1.18.34+ and 2.0.21+.
 	XParentSessionID = "x-parent-session-id"
 
-	// XOpenCodeSessionID names the session an OpenCode 2.x call belongs to:
-	// a subagent's own child session, while its x-session-id names the
-	// session that spawned it.
-	XOpenCodeSessionID = "x-opencode-session-id"
+	// XOpenCodeSessionID and XOpenCodeParentSessionID are the session an
+	// OpenCode call belongs to and, for a subagent's, the session that spawned
+	// it. OpenCode 1.18.34 and later 1.x and 2.0.21+ send them; from 2.0.19 x-session-id
+	// carries the session OpenCode shares a prompt cache with instead, the
+	// parent for a child and the source for a fork.
+	XOpenCodeSessionID       = "x-opencode-session-id"
+	XOpenCodeParentSessionID = "x-opencode-parent-session-id"
 
 	// XClientSessionID is the session Copilot CLI sends on every call, and
 	// XInteractionType the kind of call: conversation-user,
@@ -329,9 +333,9 @@ var warningCodes = []WarningCode{
 	{WarningSearchUnavailable, "No model the request may reach runs the hosted web search it is made for, so the Router answered with the search's failure instead of calling a model, with the `reason`."},
 	{WarningHostedToolExecutor, "No candidate of the decision runs the hosted tool the request is made for, so a model of its `hosted_tool_executors` answered it, with the `model` and the `reason`."},
 	{WarningSignalFailed, "One or more routing signals failed or timed out at runtime during request classification; per-signal details stay in the replay record."},
-	{WarningThinkingLeftOut, "Blocks of thinking in the request's history are bound to another conversation, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names the part that differs from when they were written: `system`, `tools`, `messages` or `unknown`. The session's later answers have `remembered` in its place."},
+	{WarningThinkingLeftOut, "Blocks of thinking in the request's history are bound to another conversation, or encrypted by another provider or account, so the model answered without them, with the number of `blocks`. When the provider refused the request for them and the Router sent it again, `changed` names what differs from when they were written: `system`, `tools`, `messages`, `provider` or `unknown`. The session's later answers have `remembered` in its place."},
 	{WarningFallback, "A model failed before the fallback candidate that answered, or in a chain that ended with no candidate answering, with its `model` and HTTP `status`; a candidate the chain passed over carries the reason it was `skipped` instead, such as `circuit_open` for a backend whose circuit breaker, or the session's own backoff from it, is open."},
-	{WarningProtocol, "Protocol translation changed or dropped part of the request, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
+	{WarningProtocol, "Protocol translation changed or dropped part of the request or of the reply, or router-learning protection refused a release (`field` names the release header), with its `action`, `reason` and `field`."},
 	{WarningTruncated, "Protocol warnings left out to keep the header within 4 KB, with their `count`."},
 }
 

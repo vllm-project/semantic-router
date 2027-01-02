@@ -333,7 +333,7 @@ func TestResponsesMixedEndpointPoolDropsBlob(t *testing.T) {
 	router.Config.ModelConfig["worker"] = params
 	request, envelope, _, err := protocolcodec.NewBuiltinEngine().DecodeRequest(llmprotocol.OpenAIResponsesV1, []byte(responsesReplayInput))
 	require.NoError(t, err)
-	projected, _ := router.projectResponsesReasoningForBackend(request, "worker", llmprotocol.OpenAIResponsesV1)
+	projected, _ := router.projectResponsesReasoningForBackend(nil, request, "worker", llmprotocol.OpenAIResponsesV1)
 	require.False(t, projected.IncludeEncryptedReasoning)
 	ctx := routingTestContext(llmprotocol.OpenAIResponsesV1, &request)
 	ctx.ProtocolEnvelope = envelope

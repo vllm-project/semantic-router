@@ -13,14 +13,11 @@ func (decoder *responsesStreamDecoder) decodeResponsesEvent(
 	frame []byte,
 ) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
 	var providerDiagnostics llmprotocol.Diagnostics
-	if len(wire.Logprobs) > 0 && !bytes.Equal(bytes.TrimSpace(wire.Logprobs), []byte("null")) {
-		appendProviderFieldOmission(
-			&providerDiagnostics,
-			decoder.policy,
-			llmprotocol.OpenAIResponsesV1,
-			"stream.logprobs",
-			"token log probabilities have no protocol-neutral representation",
-		)
+	if carriesValue(wire.Logprobs) {
+		var logprobs llmprotocol.Diagnostics
+		appendProviderFieldOmission(&logprobs, decoder.policy, llmprotocol.OpenAIResponsesV1, "stream.logprobs",
+			"token log probabilities have no protocol-neutral representation")
+		decoder.appendProviderFieldsOnce(&providerDiagnostics, logprobs)
 	}
 	outputIndex := responsesWireOutputIndex(wire)
 	event := llmprotocol.Event{

@@ -7,6 +7,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/ratelimit"
@@ -102,6 +103,8 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, usage, r.sessionTurnPricing(ctx.RequestModel))
+	} else if responseUsageHasPricableBreakdown(usage) {
+		endSessionHold(ctx, false) // the provider counted, and counted nothing
 	}
 
 	if ctx.RequestModel == "" {
@@ -133,28 +136,17 @@ func (r *OpenAIRouter) reportNonStreamingUsage(
 	r.keepPromptWarm(ctx, usage)
 }
 
+// calibrateTokenEstimator has the backend's count of a request teach the Router how many
+// bytes a token takes: of text, and for context compression of the request's JSON.
 func (r *OpenAIRouter) calibrateTokenEstimator(ctx *RequestContext, actualPromptTokens int) {
-	if r == nil || ctx == nil {
+	if r == nil || ctx == nil || ctx.responseGroundingRequest == nil || actualPromptTokens <= 0 {
 		return
 	}
-	r.calibrateTokenEstimatorForModel(
-		ctx,
-		calibrationTargetModel(ctx),
-		tokenCalibrationByteLen(ctx),
-		actualPromptTokens,
-	)
-}
-
-func (r *OpenAIRouter) calibrateTokenEstimatorForModel(
-	ctx *RequestContext,
-	targetModel string,
-	byteLen int,
-	actualPromptTokens int,
-) {
-	if r == nil || ctx == nil || actualPromptTokens <= 0 || byteLen <= 0 {
+	sent := llmprotocol.EstimateInput(ctx.responseGroundingRequest)
+	if sent.HasNonText {
 		return
 	}
-	model := strings.TrimSpace(targetModel)
+	model := calibrationTargetModel(ctx)
 	if ctx.LooperStreamingActive && model == "" {
 		return
 	}
@@ -166,12 +158,14 @@ func (r *OpenAIRouter) calibrateTokenEstimatorForModel(
 		return
 	}
 
-	classifier.ObserveTokenUsage("", byteLen, actualPromptTokens)
-	if model != "" {
-		classifier.ObserveTokenUsage("model:"+model, byteLen, actualPromptTokens)
-	}
-	if category := tokenCalibrationCategory(ctx); category != "" {
-		classifier.ObserveTokenUsage(category, byteLen, actualPromptTokens)
+	if countedTextOnly(ctx, sent) {
+		classifier.ObserveTokenUsage("", sent.TextBytes, actualPromptTokens)
+		if model != "" {
+			classifier.ObserveTokenUsage("model:"+model, sent.TextBytes, actualPromptTokens)
+		}
+		if category := tokenCalibrationCategory(ctx); category != "" {
+			classifier.ObserveTokenUsage(category, sent.TextBytes, actualPromptTokens)
+		}
 	}
 	if compressionCategory := contextCompressionTokenCalibrationCategoryForModel(ctx, model); compressionCategory != "" {
 		classifier.ObserveTokenUsage(
@@ -238,23 +232,13 @@ func contextCompressionTokenCalibrationCategoryForModel(ctx *RequestContext, tar
 	return "context_compression:" + model
 }
 
-func tokenCalibrationByteLen(ctx *RequestContext) int {
-	if ctx == nil {
-		return 0
-	}
-	// Structured JSON uses a separate dense-token floor and images use a fixed
-	// reserve. Treating either as prose bytes would poison the online 4B/token
-	// calibrator with provider-specific schema/vision costs.
-	if ctx.VSRContextHasNonText {
-		return 0
-	}
-	if ctx.VSRContextTextBytes > 0 {
-		return ctx.VSRContextTextBytes
-	}
-	if ctx.RequestQuery != "" {
-		return len(ctx.RequestQuery)
-	}
-	return ctx.IngressBodyBytes
+// countedTextOnly reports whether what the backend counted is text that people write, and
+// nothing beside it. Tools and an output schema are counted too, and so is what a provider's
+// own tool reads. A compaction is the calls and results of an agent's session written out,
+// which take far more tokens than such text.
+func countedTextOnly(ctx *RequestContext, sent llmprotocol.InputEstimate) bool {
+	request := ctx.responseGroundingRequest
+	return !ctx.compacts && sent.StructuredBytes == 0 && len(request.Tools) == 0 && request.ImageGeneration == nil
 }
 
 func tokenCalibrationCategory(ctx *RequestContext) string {

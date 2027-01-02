@@ -25,6 +25,7 @@ import { FIRST_CALL, MATRIX_EXTENSIONS, QUESTION_MATRIX, TRAINING_LOOP } from '@
 
 <LaunchHero
   poster="/img/blog/mobius-1/hero.jpg"
+  av1="/videos/mobius-1/hero-loop.av1.mp4"
   webm="/videos/mobius-1/hero-loop.webm"
   mp4="/videos/mobius-1/hero-loop.mp4"
   width={2400} height={1350}
@@ -202,6 +203,8 @@ MOBIUS fits wherever a system has to decide quickly. It can route a request to t
 
 MOBIUS 1.0 was trained and served on **AMD Instinct™ GPUs**, with multi-agent autoresearch.
 
+Built by the AMD SR Team, led by Andy Luo and Xunzhuo Liu.
+
 <TrainedOnAmd loop={TRAINING_LOOP} />
 
 ## Get started
@@ -222,7 +225,7 @@ Get a free key at [app.vllm-sr.ai](https://app.vllm-sr.ai) and ask your first qu
 ```bibtex
 @misc{mobius1_2026,
   title        = {{MOBIUS 1.0}: Open Foundation Decision Models},
-  author       = {{The MOBIUS Team}},
+  author       = {{The AMD SR Team}},
   year         = {2026},
   howpublished = {\url{https://huggingface.co/vllm-sr/mobius-1}}
 }

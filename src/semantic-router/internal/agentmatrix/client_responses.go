@@ -52,6 +52,9 @@ func (reply *Reply) item(raw json.RawMessage) {
 		if list(item["summary"]) == nil {
 			reply.fault("a reasoning item without a summary")
 		}
+		for _, part := range list(item["summary"]) {
+			reply.Seen += text(object(part)["text"])
+		}
 		for _, part := range append(list(item["summary"]), list(item["content"])...) {
 			reply.Thinking += text(object(part)["text"])
 		}

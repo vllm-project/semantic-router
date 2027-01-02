@@ -450,6 +450,7 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 			}
 		}
 	}
+	reconcileDerivedTotals(&current, update)
 	currentCounts := usageCounts(current)
 	updateCounts := usageCounts(update)
 	merged := make([]llmprotocol.TokenCount, len(currentCounts))
@@ -473,6 +474,7 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 			result.InputCacheWrite1h = llmprotocol.TokenCount{}
 		}
 	}
+	clearStaleOutputBreakdown(&result, update)
 	if update.InputTotal.Value == nil {
 		refreshInputTotal(&result)
 	}
@@ -488,6 +490,85 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 func sameInputTotal(current, update llmprotocol.Usage) bool {
 	return current.InputTotal.Value != nil && update.InputTotal.Value != nil &&
 		update.InputUncached.Value != nil && *current.InputTotal.Value == *update.InputTotal.Value
+}
+
+// clearStaleOutputBreakdown drops retained output split fields when a later
+// update raises OutputTotal without repeating them. Otherwise an earlier
+// complete breakdown (for example reasoning=1, other=3 from completion=4)
+// would look smaller than the fresh total (10) and make ReconcileUsageTotals
+// pull the valid new total back down.
+func clearStaleOutputBreakdown(result *llmprotocol.Usage, update llmprotocol.Usage) {
+	if result.OutputTotal.Value == nil || result.OutputReasoning.Value == nil || result.OutputOther.Value == nil {
+		return
+	}
+	reasoning, other := *result.OutputReasoning.Value, *result.OutputOther.Value
+	if reasoning < 0 || other < 0 || reasoning > math.MaxInt64-other {
+		return
+	}
+	if reasoning+other >= *result.OutputTotal.Value {
+		return
+	}
+	if update.OutputReasoning.Value == nil {
+		result.OutputReasoning = llmprotocol.TokenCount{}
+	}
+	if update.OutputOther.Value == nil {
+		result.OutputOther = llmprotocol.TokenCount{}
+	}
+}
+
+// reconcileDerivedTotals lets a non-decreasing derived total produced by
+// ReconcileUsageTotals replace an earlier authoritative total (such as
+// Anthropic's provisional message_start output count or an earlier consistent
+// usage chunk) without tripping usage_evidence_decreased.
+func reconcileDerivedTotals(current *llmprotocol.Usage, update llmprotocol.Usage) {
+	reconcileDerivedTotal(
+		&current.OutputTotal,
+		update.OutputTotal,
+		effectiveTokenCount(current.OutputReasoning, update.OutputReasoning),
+		effectiveTokenCount(current.OutputOther, update.OutputOther),
+	)
+	reconcileDerivedTotal(
+		&current.Total,
+		update.Total,
+		effectiveTokenCount(current.InputTotal, update.InputTotal),
+		effectiveTokenCount(current.OutputTotal, update.OutputTotal),
+	)
+}
+
+func reconcileDerivedTotal(current *llmprotocol.TokenCount, update llmprotocol.TokenCount, parts ...llmprotocol.TokenCount) {
+	if current.Value == nil || update.Value == nil ||
+		current.Provenance != llmprotocol.UsageAuthoritative ||
+		update.Provenance != llmprotocol.UsageDerived ||
+		*update.Value < *current.Value {
+		return
+	}
+	if !derivedTotalMatchesParts(*update.Value, parts...) {
+		return
+	}
+	current.Provenance = llmprotocol.UsageDerived
+}
+
+func effectiveTokenCount(current, update llmprotocol.TokenCount) llmprotocol.TokenCount {
+	if update.Value != nil {
+		return update
+	}
+	return current
+}
+
+func derivedTotalMatchesParts(total int64, parts ...llmprotocol.TokenCount) bool {
+	var sum int64
+	known := false
+	for _, part := range parts {
+		if part.Value == nil {
+			continue
+		}
+		if usageEvidenceRank(part.Provenance) < usageEvidenceRank(llmprotocol.UsageDerived) || *part.Value < 0 || *part.Value > math.MaxInt64-sum {
+			return false
+		}
+		sum += *part.Value
+		known = true
+	}
+	return known && sum == total
 }
 
 // refreshInputTotal re-derives the input total from its buckets after an
@@ -591,7 +672,7 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	if reason == nil {
 		reason = errors.New("upstream stream ended without a terminal event")
 	}
-	protocolError := streamFinalizationError(reason, "upstream stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	event, err := state.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: protocolError, StopReason: llmprotocol.StopError})
 	if err != nil {
 		return nil, err
@@ -599,12 +680,17 @@ func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	return []llmprotocol.Event{event}, nil
 }
 
-func streamFinalizationError(reason error, incompleteMessage string) *llmprotocol.ProtocolError {
+// streamIncomplete is what a client reads of a stream that ended before its answer did.
+// The second sentence is OpenAI's: some clients go by an error's words whether they ask
+// again, such as the coding agent Pi.
+const streamIncomplete = "The upstream stream ended before completion. You can retry your request."
+
+func streamFinalizationError(reason error) *llmprotocol.ProtocolError {
 	var protocolError *llmprotocol.ProtocolError
 	if errors.As(reason, &protocolError) {
 		return protocolError
 	}
-	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", incompleteMessage, reason)
+	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", streamIncomplete, reason)
 	switch {
 	case errors.Is(reason, context.Canceled):
 		protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_canceled", "stream was canceled", reason)

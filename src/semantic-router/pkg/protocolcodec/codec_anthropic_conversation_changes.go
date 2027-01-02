@@ -109,7 +109,7 @@ func keepAnthropicToolChanges(earlier, message []llmprotocol.Message, changes []
 	}
 	last := &holder[len(holder)-1]
 	for _, change := range changes {
-		last.ToolChanges = append(last.ToolChanges, change.raw)
+		last.ToolChanges = append(last.ToolChanges, llmprotocol.ToolChange{Raw: change.raw, Name: change.name, Removes: change.removes})
 	}
 	return true
 }
@@ -198,20 +198,17 @@ type anthropicToolReferenceWire struct {
 
 // decodeAnthropicToolReference reads a tool search result that names a deferred
 // tool (llmprotocol.ProjectConversationChanges).
-func decodeAnthropicToolReference(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, bool, error) {
+func decodeAnthropicToolReference(body json.RawMessage, policy llmprotocol.Policy) (llmprotocol.Content, error) {
 	var reference anthropicToolReferenceWire
-	if typeName, _ := anthropicContentDiscriminator(body); typeName != "tool_reference" {
-		return llmprotocol.Content{}, false, nil
-	}
 	if err := decodeWireValue(body, &reference, policy); err != nil {
-		return llmprotocol.Content{}, true, err
+		return llmprotocol.Content{}, err
 	}
 	if reference.ToolName == "" {
-		return llmprotocol.Content{}, true, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_content_variant", "Anthropic tool_reference requires tool_name", nil)
+		return llmprotocol.Content{}, llmprotocol.NewError(llmprotocol.ErrorInvalidRequest, "invalid_content_variant", "Anthropic tool_reference requires tool_name", nil)
 	}
 	return llmprotocol.Content{
 		Kind: llmprotocol.ContentText, Text: reference.ToolName, ToolReference: reference.ToolName, Cache: decodeAnthropicCacheControl(reference.CacheControl),
-	}, true, nil
+	}, nil
 }
 
 func encodeAnthropicToolReference(content llmprotocol.Content) (anthropicContentWire, error) {
@@ -245,7 +242,7 @@ func anthropicRequestTools(request llmprotocol.Request) []llmprotocol.Tool {
 
 // appendAnthropicToolChanges writes a message's tool changes: into its own
 // content if it is a system message, else as a system message behind it.
-func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []json.RawMessage) ([]anthropicMessageWire, error) {
+func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []llmprotocol.ToolChange) ([]anthropicMessageWire, error) {
 	if len(changes) == 0 {
 		return messages, nil
 	}
@@ -257,7 +254,10 @@ func appendAnthropicToolChanges(messages []anthropicMessageWire, changes []json.
 	if err := json.Unmarshal(system.Content, &blocks); err != nil {
 		return nil, err
 	}
-	content, err := json.Marshal(append(blocks, changes...))
+	for _, change := range changes {
+		blocks = append(blocks, change.Raw)
+	}
+	content, err := json.Marshal(blocks)
 	system.Content = content
 	return messages, err
 }

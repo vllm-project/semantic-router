@@ -105,6 +105,7 @@ func (r *OpenAIRouter) Process(stream ext_proc.ExternalProcessor_ProcessServer) 
 		// making this a no-op.
 		releaseInflightAdmission(ctx)
 		r.finishRequestSpend(ctx)
+		finishSessionTokens(ctx)
 		releaseStreamedBody(ctx)
 		finishRequestWork(ctx)
 		// The lookup's singleflight lease ends with the request: a store
@@ -175,6 +176,10 @@ func (r *OpenAIRouter) handleProcessReceiveError(ctx *RequestContext, err error)
 		// A terminal response closes the span before the next Recv. EOF with
 		// an open request therefore means the response was never completed.
 		ctx.TraceReceiveError = io.ErrUnexpectedEOF
+	}
+	if state := ctx.SemanticStreamState; ctx.IsStreamingResponse && !ctx.StreamingComplete && state != nil && state.failed != nil {
+		// An error had ended the answer, and the client left at that.
+		r.finalizeSemanticStreamingResponse(ctx, nil)
 	}
 	if ctx.IsStreamingResponse && !ctx.StreamingComplete {
 		ctx.StreamingAborted = true

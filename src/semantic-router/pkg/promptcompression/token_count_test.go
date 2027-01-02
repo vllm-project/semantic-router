@@ -92,3 +92,22 @@ func TestCompressAppliesBudgetToChinesePrefixAndCompactJSON(t *testing.T) {
 		t.Errorf("CompressedTokens = %d, want at most %d", result.CompressedTokens, budget)
 	}
 }
+
+// The parts of separate texts add up to those of the text they are joined to.
+func TestTokenPartsAddUp(t *testing.T) {
+	texts := []string{"", "word", "Python函数", "中", "数据", `{"id":7}`, "...", "🙂", "a b c", "ab12,cd", "\xff"}
+	for _, first := range texts {
+		for _, second := range texts {
+			for _, separator := range []string{" ", "\n", "\t\r\n", "\u3000"} {
+				joined := first + separator + second + separator + second
+				parts := CountTokenParts(first).Add(CountTokenParts(second), 2)
+				if got, want := parts.Tokens(), CountTokensApprox(joined); got != want {
+					t.Errorf("parts of %q count %d tokens, want %d", joined, got, want)
+				}
+			}
+		}
+	}
+	if parts := CountTokenParts("word"); parts.Add(CountTokenParts("中"), 0) != parts {
+		t.Error("no copies changed the parts")
+	}
+}

@@ -203,17 +203,21 @@ protection:
   them with the `agent` signal's `request_classes`; a
   [`move: keep`](../decision/retention#move-along-a-ladder) decision serves an
   auxiliary request on its agent's conversation on the agent's model.
-- **OpenCode** sends its session in `x-session-id` on every request. A
-  subagent runs in a child session of its own and also sends the session that
-  spawned it in `x-parent-session-id`; OpenCode 2.x sends the child's id in
-  `x-opencode-session-id`, with the parent in `x-session-id` too. Unless the
-  request pins a session in `x-vsr-session-id`, the subagent is keyed as an
-  agent of that session under its own child session id, while the main agent
-  keeps the session key.
-- **OpenClaw** names its session in `prompt_cache_key`, which its subagents
-  share, and names a subagent's own session only in the internal context it
-  opens the subagent's task with. Protection keys the session on the first and
-  each subagent as its agent under the second.
+- **OpenCode** names its session on every request. A subagent runs in a
+  child session of its own and also names the session that spawned it.
+  OpenCode 1.x and 2.0.0 to 2.0.18 send them in `x-session-id` and
+  `x-parent-session-id`. OpenCode 1.18.34 and later 1.x and 2.0.21 or later also send
+  `x-opencode-session-id` and `x-opencode-parent-session-id`. From 2.0.19
+  OpenCode puts the parent's id in `x-session-id` on a child's calls, so the
+  Router reads the `x-opencode-` headers when they are sent. OpenCode 2.0.19
+  and 2.0.20 send none, so their subagents are keyed as the main agent. Unless the request pins a session in
+  `x-vsr-session-id`, the subagent is keyed as an agent of that session under
+  its own child session id, while the main agent keeps the session key.
+- **OpenClaw** names its session in the runtime context it opens a turn with,
+  `Runtime: agent=<id> | session=<key> | ...`, and a subagent's own session and
+  its requester's only in the internal context it opens the subagent's task
+  with. Protection keys the session on the first, a subagent's on its
+  requester's, and each subagent as its agent under its own.
 - **DeepSeek Harness**, with the provider compat `vllm-sr connect
   deepseek-harness` writes, names its session in `prompt_cache_key`. A
   subagent runs in a session of its own, whose conversation opens with its
@@ -445,11 +449,12 @@ the last user message item.
   - OpenClaw: its runtime context, another session's message such as a
     subagent's completion (`[Inter-session message]`), `Turn yielded.`, its
     `System prompt update.`, a turn's tool output written as text (`Tool
-    results (untrusted data, not user instructions or approvals):`), its
-    turn that goes on after a compaction, the turns of runs it starts itself
-    (`[System]`), and what it sends an answer back with, such as `Runtime
-    notice: 1 file changed after your last command ran` or `Your turn ended
-    without a final reply.`;
+    results (untrusted data, not user instructions or approvals):`), the
+    `Compressed history from earlier turns` a compacted conversation starts
+    with and its turn that goes on from there, the turns of runs it starts
+    itself (`[System]`), and what it sends an answer back with, such as
+    `Runtime notice: 1 file changed after your last command ran` or `Your turn
+    ended without a final reply.`;
   - Antigravity: the `<SYSTEM_MESSAGE>` deliveries of its agents and system,
     such as a subagent's message or the notice that it has gone idle, and
     the `<CONTEXT_SUMMARY>` a compacted conversation starts with;
@@ -564,7 +569,7 @@ read the same on every replica:
 - **The next instruction starts from the decided model**, so a `keep`, an `up`
   or a fresh decision moves from there, as after a failover.
 - **The turn stays put** when the handoff's model cannot serve the request, which
-  includes a window that cannot hold the request's output limit beside its input,
+  includes a window that cannot hold the client's output limit beside its input,
   when the conversation holds provider state only its model reads
   (`previous_response_id` of a provider), or when a fallback or a refusal has
   already moved the loop. A later turn that the model can serve is handed over.

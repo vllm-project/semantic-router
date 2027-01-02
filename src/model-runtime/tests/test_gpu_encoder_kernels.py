@@ -1,4 +1,4 @@
-"""GPU: ModernBERT's fused rotary equals the reference bit for bit (ROCm gfx942, gfx1201).
+"""GPU: ModernBERT's fused rotary equals the reference bit for bit (ROCm gfx942, gfx1201, gfx1151).
 
 Query and key are the halves of a fused QKV projection viewed as
 ``[B, H, T, D]``, as the backbone passes them; FP32 at the released head size,

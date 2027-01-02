@@ -5,7 +5,7 @@
 // The compression pipeline combines four well-cited scoring signals:
 //
 //  1. TextRank (Mihalcea & Tarau, EMNLP 2004) — graph-based sentence importance
-//     via PageRank over a cosine-similarity adjacency matrix.
+//     via PageRank on an implicit cosine-similarity graph.
 //
 //  2. Position weighting (Liu et al., "Lost in the Middle", TACL 2024,
 //     arXiv:2307.03172) — U-shaped attention curve that upweights sentences at
@@ -27,8 +27,8 @@
 // GC considerations: the pipeline is designed to minimize heap allocations for
 // large messages (16K+ tokens). Key strategies:
 //   - sync.Pool for TextRank power-iteration buffers
-//   - Flat (row-major) adjacency matrix instead of [][]float64
-//   - Pre-computed TF vectors reused across pairwise comparisons
+//   - Shared-term postings for matrix-free cosine products
+//   - Pre-computed TF vectors reused across scoring signals
 //   - Map pre-sizing with Heaps' law vocabulary estimates
 //   - Reused "seen" sets in TF-IDF document frequency computation
 //   - Capacity-hinted slice allocations throughout
@@ -130,11 +130,8 @@ type ScoredSentence struct {
 	Composite float64
 }
 
-// maxSentences caps the number of sentences fed into the TextRank O(n²)
-// adjacency matrix. Beyond this, the matrix allocation (n*n*8 bytes) and
-// pairwise cosine computation dominate latency and GC pressure. At 500
-// sentences the matrix is 500*500*8 = 2MB, which fits comfortably in L2
-// cache and avoids multi-MB GC sweeps on the hot path.
+// maxSentences bounds scoring and selection work on large prompts.
+// Keep the same sample across all scoring signals.
 //
 // When the sentence count exceeds this cap, we uniformly sample while
 // always preserving the first and last sentences (for primacy/recency).
@@ -169,7 +166,6 @@ func Compress(text string, cfg Config) Result {
 		}
 	}
 
-	// Cap sentence count to avoid O(n²) blowup in TextRank.
 	// Uniform sampling preserves first + last for primacy/recency.
 	if len(sentences) > maxSentences {
 		sentences = sampleSentences(sentences, maxSentences)
@@ -200,7 +196,10 @@ func Compress(text string, cfg Config) Result {
 		tfVecs[i] = tf
 	}
 
-	textRankScores := NewTextRankScorer().ScoreSentencesWithTF(tfVecs)
+	tr := NewTextRankScorer()
+	graph := buildTextRankGraph(tfVecs)
+	defer graph.release()
+	textRankScores, ordered := tr.iterate(n, graph, false)
 	positionScores := PositionWeights(n, cfg.PositionDepth)
 	tfidfScorer := NewTFIDFScorer(sentTokens)
 
@@ -230,20 +229,23 @@ func Compress(text string, cfg Config) Result {
 			Index:    i,
 			Text:     sentences[i],
 			Tokens:   sentTokenCounts[i],
-			TextRank: textRankScores[i],
 			Position: positionScores[i],
 			TFIDF:    tfidfScores[i],
 			Novelty:  nov,
-			Composite: cfg.TextRankWeight*textRankScores[i] +
-				cfg.PositionWeight*positionScores[i] +
-				cfg.TFIDFWeight*tfidfScores[i] +
-				cfg.NoveltyWeight*nov,
 		}
+		scored[i].setTextRank(textRankScores[i], cfg)
 	}
 
-	// --- Sentence selection ---
-	kept := selectSentences(scored, sentTokenCounts, cfg)
-
+	// A few ulps can decide which near-tied candidate fits. Only in that
+	// case replay the original summation order on the same normalized terms.
+	kept, ambiguous := selectSentences(scored, sentTokenCounts, cfg)
+	if ambiguous && !ordered && cfg.TextRankWeight != 0 && len(graph.postings) > 0 {
+		scores, _ := tr.iterate(n, graph, true)
+		for i := range scored {
+			scored[i].setTextRank(scores[i], cfg)
+		}
+		kept, _ = selectSentences(scored, sentTokenCounts, cfg)
+	}
 	sort.Ints(kept)
 
 	parts := make([]string, 0, len(kept))
@@ -269,13 +271,20 @@ func Compress(text string, cfg Config) Result {
 	}
 }
 
+func (s *ScoredSentence) setTextRank(score float64, cfg Config) {
+	s.TextRank = score
+	s.Composite = cfg.TextRankWeight*score + cfg.PositionWeight*s.Position +
+		cfg.TFIDFWeight*s.TFIDF + cfg.NoveltyWeight*s.Novelty
+}
+
 // selectSentences picks sentences to keep within the token budget.
 // It first reserves mandatory first/last sentences, then greedily adds
-// the highest-scoring remaining sentences.
+// the highest-scoring remaining sentences. The second result signals
+// that a near tie straddles the budget boundary.
 //
 // GC note: uses a flat bool slice (bitset) instead of map[int]bool, and
 // pre-allocates the candidates slice with capacity n.
-func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) []int {
+func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) ([]int, bool) {
 	n := len(scored)
 	kept := make([]bool, n) // bitset — no map overhead
 	budget := cfg.MaxTokens
@@ -315,12 +324,22 @@ func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) []i
 		return candidates[a].score > candidates[b].score
 	})
 
-	// Greedily add highest-scoring sentences that fit
-	for _, c := range candidates {
+	// Use the score comparison tolerance for both candidates. This only
+	// detects possible reordering; it never changes the sort comparator.
+	tolerance := 2e-12 * math.Abs(cfg.TextRankWeight)
+	ambiguous := false
+	groupBudget := 0
+	for k, c := range candidates {
+		if k == 0 || candidates[k-1].score-c.score > tolerance {
+			groupBudget = budget - usedTokens
+		}
 		if usedTokens+tokenCounts[c.index] <= budget {
 			kept[c.index] = true
 			usedTokens += tokenCounts[c.index]
 			keptCount++
+		} else if tokenCounts[c.index] <= groupBudget {
+			// This candidate fit before taking the near-equal group.
+			ambiguous = true
 		}
 	}
 
@@ -330,7 +349,7 @@ func selectSentences(scored []ScoredSentence, tokenCounts []int, cfg Config) []i
 			result = append(result, i)
 		}
 	}
-	return result
+	return result, ambiguous
 }
 
 // sampleSentences uniformly selects n sentences from the input, always
