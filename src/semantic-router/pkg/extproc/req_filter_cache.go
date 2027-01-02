@@ -308,6 +308,9 @@ func (r *OpenAIRouter) performCacheLookup(
 		ctx.VSRCacheHitKind = string(lookupResult.HitKind)
 		ctx.VSRCacheSource = string(lookupResult.Source)
 		ctx.VSRCacheEntryAgeSeconds = lookupResult.Age.Seconds()
+		if !lookupResult.ExpiresAt.IsZero() {
+			ctx.VSRCacheTTLSeconds = int(time.Until(lookupResult.ExpiresAt).Seconds())
+		}
 		applyCacheHitSelectedModel(ctx)
 
 		if categoryName != "" {
