@@ -126,7 +126,7 @@ func (r *OpenAIRouter) structuredOutputAnswer(
 	second.Usage = usage
 	// The upstream bytes carry the second call's usage alone.
 	second.Generation++
-	pass.answered = true
+	pass.answered, ctx.usageAddsCalls = true, true
 	if ctx.BenchmarkInferenceCalls > 0 {
 		ctx.BenchmarkInferenceCalls++
 	}

@@ -561,7 +561,10 @@ type RequestContext struct {
 	contentHold *contentHold
 	// structuredOutputPass is the turn whose output format the primary
 	// dispatch held back while its tools were callable; nil for any other.
-	structuredOutputPass   *structuredOutputPass
+	structuredOutputPass *structuredOutputPass
+	// usageAddsCalls is set when the answer reports the usage of more than one
+	// model call.
+	usageAddsCalls         bool
 	VSRDecisionDiagnostics decision.EvaluationDiagnostics
 	VSRProjectionTrace     *projectiontrace.Trace
 

@@ -184,6 +184,7 @@ func commitDispatchCandidate(ctx *RequestContext, dispatch *providerDispatch, ca
 	ctx.Masking = view.Masking
 	ctx.projectionObservations = view.projectionObservations
 	ctx.structuredOutputPass, ctx.ProtocolDiagnostics = view.structuredOutputPass, view.ProtocolDiagnostics
+	ctx.responseGroundingRequest = view.responseGroundingRequest
 	ctx.VSRReasoningMode, ctx.VSRReasoningReason = view.VSRReasoningMode, view.VSRReasoningReason
 	ctx.PromptCacheAction, ctx.PromptCacheReason = view.PromptCacheAction, view.PromptCacheReason
 	ctx.PromptCacheInserted, ctx.PromptCachePreserved = view.PromptCacheInserted, view.PromptCachePreserved
