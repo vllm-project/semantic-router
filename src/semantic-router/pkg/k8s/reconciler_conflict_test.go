@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -102,6 +103,9 @@ func buildConflictReconciler(t *testing.T, namespace string, objs ...client.Obje
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme: %v", err)
 	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme: %v", err)
+	}
 
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -111,6 +115,7 @@ func buildConflictReconciler(t *testing.T, namespace string, objs ...client.Obje
 
 	return &Reconciler{
 		client:    fakeClient,
+		apiReader: fakeClient,
 		scheme:    scheme,
 		namespace: namespace,
 		converter: NewCRDConverter(),
