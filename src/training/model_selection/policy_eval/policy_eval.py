@@ -287,12 +287,39 @@ def stream_gain(table, name, value, n, draws=100, seed=0, quantiles=QUANTILES):
     return float(np.mean(gains))
 
 
+def _pair_credit(positive, negative):
+    """Twice the pairwise credit (two per win, one per tie) and pair count."""
+    pairs = len(positive) * len(negative)
+    if not pairs:
+        return 0, 0
+    pos = np.asarray(positive, dtype=float)
+    neg = np.asarray(negative, dtype=float)
+    finite_pos = pos[np.isfinite(pos)]
+    finite_neg = neg[np.isfinite(neg)]
+    credit = 0
+    if len(finite_pos) and len(finite_neg):
+        ordered = np.sort(finite_neg)
+        left = np.searchsorted(ordered, finite_pos, side="left")
+        right = np.searchsorted(ordered, finite_pos, side="right")
+        credit += int(left.sum()) + int(right.sum())
+    # inf - inf and any NaN comparison are NaN; the subtraction matrix gave
+    # them no credit. Keep that: +inf wins over finite/-inf negatives, and
+    # finite positives win over -inf negatives.
+    pos_inf = int(np.isposinf(pos).sum())
+    neg_posinf = int(np.isposinf(neg).sum())
+    neg_neginf = int(np.isneginf(neg).sum())
+    neg_nan = int(np.isnan(neg).sum())
+    credit += 2 * pos_inf * (len(neg) - neg_posinf - neg_nan)
+    credit += 2 * len(finite_pos) * neg_neginf
+    return credit, pairs
+
+
 def auroc(positive, negative):
     """P(score of a positive > score of a negative), ties counted half."""
-    if not len(positive) or not len(negative):
+    credit, pairs = _pair_credit(positive, negative)
+    if not pairs:
         return None
-    diff = positive[:, None] - negative[None, :]
-    return float(((diff > 0).sum() + 0.5 * (diff == 0).sum()) / diff.size)
+    return float(credit / (2 * pairs))
 
 
 def judge_auroc(table):
@@ -303,16 +330,18 @@ def judge_auroc(table):
     """
     fail = table.ok[table.cheap] < SOLVED
     overall = auroc(table.score[fail], table.score[~fail])
-    wins = ties = pairs = 0
-    for t in set(table.task.tolist()):
-        m = table.task == t
-        pos, neg = table.score[m & fail], table.score[m & ~fail]
+    order = np.argsort(table.task, kind="stable")
+    tasks = table.task[order]
+    splits = np.flatnonzero(tasks[1:] != tasks[:-1]) + 1
+    credit = pairs = 0
+    for rows in np.split(order, splits):
+        failed = fail[rows]
+        pos, neg = table.score[rows[failed]], table.score[rows[~failed]]
         if len(pos) and len(neg):
-            diff = pos[:, None] - neg[None, :]
-            wins += (diff > 0).sum()
-            ties += (diff == 0).sum()
-            pairs += diff.size
-    within = float((wins + 0.5 * ties) / pairs) if pairs else None
+            task_credit, task_pairs = _pair_credit(pos, neg)
+            credit += task_credit
+            pairs += task_pairs
+    within = float(credit / (2 * pairs)) if pairs else None
     return overall, within, int(pairs)
 
 
