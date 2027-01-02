@@ -445,8 +445,8 @@ func apiNonRecipeConfigRoutes() []apiRoute {
 			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
 			(*ClassificationAPIServer).handleConfigValidate,
 			jsonResponse[RouterConfigValidateResponse](http.StatusOK, "Successful response"),
-			errorResponses(400, 422, 500),
-			strictJSONBodyFor[RouterConfigUpdateRequest](),
+			errorResponses(400, 409, 422, 500),
+			strictJSONBodyFor[RouterConfigValidateRequest](),
 		),
 		managedRoute(
 			EndpointMetadata{Path: apiConfigPlanPath, Method: "POST", Description: "Plan an exact merge or replace mutation, including hot-reload compatibility, without writing it"},
