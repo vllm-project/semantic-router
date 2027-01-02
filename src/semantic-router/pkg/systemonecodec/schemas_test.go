@@ -5,9 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -435,6 +440,111 @@ func TestMediaPlacedInFrontDifferBetweenTheListeners(t *testing.T) {
 	}
 }
 
+// A placed image whose placeholder the state or a question uses again stays
+// there as well: the cases config/schemas/systemone/placed-media.json shares
+// with the runtime's tests.
+func TestAPlacedImageUsedAgainStaysWhereItsPlaceholderIs(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "schemas", "systemone", "placed-media.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name     string          `json:"name"`
+			Request  json.RawMessage `json:"request"`
+			Internal any             `json:"internal"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.Cases) == 0 {
+		t.Fatalf("fixture: %v", err)
+	}
+	for _, tc := range fixture.Cases {
+		read := readFive(t, PathSystemOne, string(tc.Request), http.Header{})
+		var internal any
+		if err := json.Unmarshal(read.Internal, &internal); err != nil || !reflect.DeepEqual(internal, tc.Internal) {
+			t.Errorf("%s: read as %s (%v), want %v", tc.Name, read.Internal, err, tc.Internal)
+		}
+	}
+}
+
+// placedImages is a request with an image under each placeholder in front of a
+// text.
+func placedImages(t *testing.T, text string, placeholders ...string) []byte {
+	t.Helper()
+	assets := map[string]any{}
+	for _, name := range placeholders {
+		assets[name] = map[string]string{"type": "image", "format": "png", "data_base64": "AAAA"}
+	}
+	body, err := json.Marshal(map[string]any{
+		"model": "d3", "state": append(slices.Clone(placeholders), text), "assets": assets,
+		"questions": map[string]any{"q": map[string]string{"type": "noul"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A runtime refuses such placeholders where it reads them. Not looked for here,
+// an image used again would be plain text without a word.
+func TestPlacedMediaKeepToTheRulesForPlaceholders(t *testing.T) {
+	var many, tooMany []string
+	for index := range 65 {
+		tooMany = append(tooMany, fmt.Sprintf("%04d", index)+strings.Repeat("r", 1016))
+	}
+	for index := range 16000 {
+		many = append(many, string(rune(0x4e00+index))+"b")
+	}
+	last := many[len(many)-1]
+	for _, tc := range []struct {
+		name, text, want string
+		placeholders     []string
+	}{
+		{"one over 1,024 bytes", "Look at <a>.", "assets: asset references are 1 to 1,024 bytes and not blank", []string{"<a>", strings.Repeat("k", 65534)}},
+		{"a blank one", "Look at it.", "assets: asset references are 1 to 1,024 bytes and not blank", []string{" "}},
+		{"over 65,536 bytes together", "Look at " + tooMany[0], "assets: asset references take 66300 bytes together, over 65,536", tooMany},
+		{"as many as they may be", strings.Repeat(last[:3], 100_000) + last, "", many},
+	} {
+		read, readErr := Listener50{}.Read(PathSystemOne, placedImages(t, tc.text, tc.placeholders...), http.Header{})
+		if tc.want != "" {
+			if readErr == nil || readErr.Error() != tc.want {
+				t.Errorf("%s: read as %.200s (%v), want %s", tc.name, read.Internal, readErr, tc.want)
+			}
+			continue
+		}
+		var internal struct{ Assets map[string]any }
+		if err := errors.Join(readErr, json.Unmarshal(read.Internal, &internal)); err != nil || len(internal.Assets) != 1 || internal.Assets[last] == nil {
+			t.Errorf("%s: the assets used again are %v (%v), want %s", tc.name, internal.Assets, err, last)
+		}
+	}
+}
+
+// The runtime finds placeholders with a pattern of all of them, the longest
+// first (Finder in its assets.py).
+func TestPlaceholdersAreFoundAsTheRuntimeFindsThem(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	word := func(most int) string {
+		var text strings.Builder
+		for range 1 + random.IntN(most) {
+			text.WriteString([]string{"a", "b", "⟦"}[random.IntN(3)])
+		}
+		return text.String()
+	}
+	for range 5000 {
+		var names []string
+		for range 1 + random.IntN(8) {
+			names = append(names, word(5))
+		}
+		text := word(40)
+		longest := slices.SortedFunc(slices.Values(names), func(a, b string) int { return len(b) - len(a) })
+		mark := func(name string) string { return "(" + name + ")" }
+		want := regexp.MustCompile(strings.Join(longest, "|")).ReplaceAllStringFunc(text, mark)
+		if got := newPlaceholders(names).replace(text, mark); got != want {
+			t.Fatalf("%q in %q: found %q, want %q", names, text, got, want)
+		}
+	}
+}
+
 func TestAFourListenerPassesLegacyRequestsThroughAsAPlan(t *testing.T) {
 	body := `{"model": "d3", "state": "x", "questions": {"q": {"type": "choice", "choices": [{"key": "a"}, {"key": "b"}]}}, "images": []}`
 	read, err := Listener40{}.Read(PathSystemOne, []byte(body), http.Header{})
@@ -504,7 +614,7 @@ func TestMediaLeadingTheStateRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unplaced, images, videos, rest, ok, err := UnplaceMedia(state, assets)
+	unplaced, images, videos, rest, ok, err := UnplaceMedia(state, nil, assets)
 	if err != nil || !ok || len(rest) != 0 || len(images) != 1 || len(videos) != 1 {
 		t.Fatalf("unplace %v %v %v %v %v", unplaced, images, videos, rest, err)
 	}
@@ -512,7 +622,7 @@ func TestMediaLeadingTheStateRoundTrips(t *testing.T) {
 		t.Fatalf("unplaced %v %v %v", unplaced, images, videos)
 	}
 	inline := systemoneprotocol.Array(systemoneprotocol.String("look"), systemoneprotocol.String("⟦vsr-image-1⟧"))
-	if _, _, _, _, ok, _ := UnplaceMedia(inline, assets[:1]); ok {
+	if _, _, _, _, ok, _ := UnplaceMedia(inline, nil, assets[:1]); ok {
 		t.Fatal("an asset inside the state stays where it is")
 	}
 }
@@ -535,7 +645,7 @@ func TestEveryVideoContainerRoundTripsAsAnAsset(t *testing.T) {
 		if got := textOf(mustGet(assets[0].Value, "format")); got != format {
 			t.Fatalf("%s: format %q, want %q", mime, got, format)
 		}
-		_, _, videos, _, ok, err := UnplaceMedia(state, assets)
+		_, _, videos, _, ok, err := UnplaceMedia(state, nil, assets)
 		if err != nil || !ok || len(videos) != 1 || videos[0] != url {
 			t.Fatalf("%s: unplaced %v %v %v", mime, videos, ok, err)
 		}
@@ -637,7 +747,7 @@ func TestPlacedMediaReadTheirFormatsAndLeaveAPDFInPlace(t *testing.T) {
 	}
 	pdf := []systemoneprotocol.Member{{Key: "doc", Value: asset("pdf", "pdf", []byte("%PDF-1.4\n"))}}
 	placed := systemoneprotocol.Array(systemoneprotocol.String("doc"), systemoneprotocol.String("Summarise it."))
-	if _, _, _, rest, ok, err := UnplaceMedia(placed, pdf); err != nil || ok || len(rest) != 1 {
+	if _, _, _, rest, ok, err := UnplaceMedia(placed, nil, pdf); err != nil || ok || len(rest) != 1 {
 		t.Fatalf("a PDF in front of the state: placed %v, %d assets left (%v)", ok, len(rest), err)
 	}
 }

@@ -97,7 +97,7 @@ the locked chart dependencies.
 | config.global.services.response_api.store_backend | string | `"memory"` |  |
 | config.global.services.response_api.ttl_seconds | int | `86400` |  |
 | configOverride | object | `null` | Complete canonical Router config supplied by deployment tooling. Unlike `config`, this map atomically replaces chart defaults before Kubernetes integration rewrites. |
-| decisionModel | object | `{}` | Optional exact default judgment deployment reference, e.g. `{deployment: primary}`. Declare artifact, device and revision under `config.global.model_catalog.deployments`. A changed reference is applied to the live config on upgrade; empty preserves its choice. |
+| decisionModel | object | `{}` | Optional exact default judgment deployment reference, e.g. `{deployment: primary}`. Declare artifact, device and revision under `config.global.model_catalog.deployments`. A changed reference is applied to the live config on upgrade and carries over its declared deployment while preserving unrelated live edits; a target with no declared deployment fails the render. Empty preserves the config's choice. |
 | configMap.applyValuesRevision | string | `""` | Chart values seed the ConfigMap at install. Change this revision on an upgrade to explicitly replace the live config with `config` or `configOverride`; repeating the same revision preserves later API edits. |
 | configMap.liveReload | bool | `false` | Mount the config ConfigMap as a directory at /app/config-live instead of relying on the subPath mounts for config.yaml. The kubelet refreshes a directory mount in place, so a config saved from the Dashboard or the Router API activates without a rollout, after the cluster's kubelet sync (about a minute with the defaults). While the sync is pending, saves report pending and the next save waits for the mounted file to catch up. The subPath mounts and the checksum rollout for Helm upgrades stay; keys a save moves into the key Secret still need a rollout to reach the pods' environment. Off by default. |
 | dashboard.allowOpenBootstrap | bool | `false` | Allow first-admin creation via the public, unauthenticated web-form bootstrap endpoint. Off by default: a fresh, internet-reachable deployment should not be claimable by the first stranger who finds it. Production provisions the admin via the DASHBOARD_ADMIN_* env vars (which create it at startup and close the bootstrap path automatically). Set this to true only for demos where signing up the first admin through the UI is acceptable. |
@@ -230,6 +230,7 @@ the locked chart dependencies.
 | env[4].valueFrom.secretKeyRef.key | string | `"token"` |  |
 | env[4].valueFrom.secretKeyRef.name | string | `"hf-token-secret"` |  |
 | env[4].valueFrom.secretKeyRef.optional | bool | `true` |  |
+| extraContainers | list | `[]` | Extra containers (for example sidecars) appended to the Router pod after the router container. They can mount any pod volume, including `extraVolumes`. |
 | extraVolumeMounts | list | `[]` | Extra Router mounts. A mount at `/app/models` or `/var/lib/vsr` replaces the chart's model or data volume mount. |
 | extraVolumes | list | `[]` | Volumes for custom mounts; provide a matching volume when replacing `/app/models` or `/var/lib/vsr`. |
 | fullnameOverride | string | `""` | Override the full name of the chart |
@@ -303,7 +304,7 @@ the locked chart dependencies.
 | service.metrics.enabled | bool | `true` | Enable metrics service |
 | service.metrics.port | int | `9190` | Metrics port number |
 | service.metrics.protocol | string | `"TCP"` | Metrics protocol |
-| service.metrics.targetPort | int | `9190` | Metrics target port |
+| service.metrics.targetPort | int | `9190` | Metrics target port. The chart passes it to the Router as `-metrics-port`, so the Router serves metrics where the Service sends scrapes. |
 | service.type | string | `"ClusterIP"` | Service type. In standalone mode the Service also exposes every port in `config.listeners`. |
 | serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
 | serviceAccount.create | bool | `true` | Specifies whether a service account should be created |
@@ -312,7 +313,7 @@ the locked chart dependencies.
 | startupProbe.failureThreshold | int | `360` | Failure threshold (360 * 10s = 60 minutes total timeout for model downloads) |
 | startupProbe.periodSeconds | int | `10` | Period seconds |
 | startupProbe.timeoutSeconds | int | `5` | Timeout seconds |
-| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model claim, or a ReadWriteOnce one (chart-created, or an existing claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
+| strategy | object | `{}` | Router Deployment strategy (spec.strategy), rendered as given when set. Unset, a ReadWriteOncePod model or data claim, or a ReadWriteOnce model claim (chart-created, or an existing claim detected with persistence.accessMode auto and not also ReadWriteMany) on a single replica (autoscaling off, or maxReplicas 1), uses Recreate, and anything else Kubernetes' default rolling update. A Recreate strategy given here without rollingUpdate also clears server-defaulted rolling parameters. |
 | terminationGracePeriodSeconds | int | `40` | Seconds Kubernetes waits, once it begins to stop the Router's Pod, before it kills it. 40 covers the default 5 s preStop delay, the standalone gateway's default drain (config global.router.drain_timeout_seconds, 25 s) and the 5 s after it, with 5 s of margin. A longer drain or preStop delay needs at least preStop delay + drain + 5 s, with some margin. Set null to use Kubernetes' 30 s. |
 | tolerations | list | `[]` |  |
 | toolsDb[0].category | string | `"weather"` |  |
@@ -456,7 +457,9 @@ The chart passes the mode to the Router (`-gateway=standalone` or
 `-gateway=extproc`); `vllm-sr serve --target kubernetes --gateway ...` writes
 the same value. In extproc mode the chart also passes
 `-port=<service.grpc.targetPort>`, so `args` that set a different `-port` fail
-the render: set `service.grpc.targetPort` instead.
+the render: set `service.grpc.targetPort` instead. In both modes the chart
+passes `-metrics-port=<service.metrics.targetPort>`, and a different
+`-metrics-port` in `args` fails the same way.
 
 The primary Service rejects duplicate port and protocol pairs, including an
 overlap between `service.api.port` and a standalone listener or the ext_proc

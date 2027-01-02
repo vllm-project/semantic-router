@@ -57,9 +57,17 @@ PRECISION = {
     ("vela3", "ultravbert"): ("FP32", "FP32"),
     ("vela3_pico", "ultrabert"): ("FP32", "FP32"),
     ("mobius", "muse_glimmer_text"): ("BF16", "FP32"),
+    ("mobius", "qwen3_5_text"): ("BF16", "FP32"),
 }
 CPU_BF16_FAMILIES = frozenset({"decision3", "vela3_d3"})
 BYTES = {"FP8": 1, "BF16": 2, "FP32": 4}
+# What a built-in quantized package's projections are (its editorial ``precision``); its
+# editorial ``weights`` says what the files hold, scales and unquantized layers included.
+QUANTIZED = {
+    "FP8": "FP8 projections, on a GPU with FP8 matrix units only",
+    "INT4": "INT4 projections, unpacked as each layer runs, on a GPU",
+    "NVFP4": "NVFP4 projections, on an NVIDIA Blackwell GPU only",
+}
 BACKBONES = {
     "qwen3": "Qwen3",
     "qwen3_5_text": "Qwen3.5 text",
@@ -88,6 +96,7 @@ DEVICES = {
     "cuda": "NVIDIA GPU (CUDA)",
     "cuda:sm_89": "NVIDIA Ada (sm_89)",
     "cuda:sm_90": "NVIDIA Hopper (sm_90)",
+    "cuda:sm_121": "NVIDIA GB10 (sm_121)",
     "npu": "Ascend NPU",
     "npu:Ascend950DT": "Ascend 950DT",
 }
@@ -562,8 +571,8 @@ def deploy_section(model: Model) -> list[str]:
         ("cpu", "CPU", "cpu"),
         ("rocm", "AMD GPU", "rocm"),
         ("cuda", "NVIDIA GPU", "cuda"),
-    ][1 if model.quantized else 0 :]
-    default = "rocm" if gpu_first else "cpu"
+    ][{None: 0, "NVFP4": 2}.get(model.quantized, 1) :]
+    default = "rocm" if gpu_first and model.quantized != "NVFP4" else tabs[0][0]
     lines = [
         "## Deploy it",
         "",
@@ -591,7 +600,9 @@ def deploy_section(model: Model) -> list[str]:
             lines += [
                 f"On {classes}, a CPU class with its own BF16 reference,",
                 f"it computes in BF16: {gigabytes(model.parameters, 'BF16')} of weights. Any other CPU computes",
-                f"it in FP32: {gigabytes(model.parameters, 'FP32')}, twice that. On a CPU that computes BF16",
+                f"it in FP32: {gigabytes(model.parameters, 'FP32')}, twice that. Where that does not fit,",
+                "the runtime keeps the BF16 weights and widens them as it computes: the same",
+                "answers, a little slower. On a CPU that computes BF16",
                 "natively a request takes 1.2 to 3.5 times as long in FP32, the larger sizes",
                 "the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times faster.",
                 "`--dtype float32` computes in FP32 on every CPU, and `--dtype bfloat16` in",
@@ -601,7 +612,9 @@ def deploy_section(model: Model) -> list[str]:
         elif value == "cpu" and "cpu@bfloat16" in model.references:
             lines += [
                 f"A CPU computes it in FP32: {gigabytes(model.parameters, 'FP32')} of weights, twice its",
-                "BF16 size. On a CPU that computes BF16 natively (AVX-512 BF16 or AMX) a",
+                "BF16 size. Where that does not fit, the runtime keeps the BF16 weights and",
+                "widens them as it computes: the same answers, a little slower. On a CPU",
+                "that computes BF16 natively (AVX-512 BF16 or AMX) a",
                 "request takes 1.2 to 3.5 times as long as at `--dtype bfloat16`, the larger",
                 "sizes the most; on one that emulates BF16 (AVX2) FP32 is 3 to 6 times",
                 "faster. `--dtype bfloat16` is checked against the BF16 reference of its CPU",
@@ -631,8 +644,17 @@ def deploy_section(model: Model) -> list[str]:
     yaml_lines += ["    system:", "      decision_model: {deployment: primary}"]
     lines += ['```yaml title="config.yaml"', *yaml_lines, "```", ""]
     lines += [
-        "`device: auto` takes the first validated GPU with enough free memory, else",
-        "the CPU; name `rocm:0` or `cuda:0` to pin a GPU.",
+        *(
+            [
+                "`device: auto` takes the first validated GPU with enough free memory;",
+                "name `cuda:0` to pin a GPU.",
+            ]
+            if model.quantized == "NVFP4"
+            else [
+                "`device: auto` takes the first validated GPU with enough free memory, else",
+                "the CPU; name `rocm:0` or `cuda:0` to pin a GPU.",
+            ]
+        ),
     ]
     if "span" not in model.question_types:
         lines += [
@@ -684,8 +706,8 @@ def render_page(model: Model) -> str:
         )
     if model.quantized:
         lines += [
-            f"| Precision | {model.quantized} projections, on a GPU with {model.quantized} matrix units only |",
-            f"| Weights | about {gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
+            f"| Precision | {QUANTIZED[model.quantized]} |",
+            f"| Weights | about {model.editorial.get('weights') or gigabytes(model.parameters, model.quantized)} at {model.quantized} |",
         ]
     else:
         lines += [
@@ -811,7 +833,9 @@ def render_page(model: Model) -> str:
         missing = [
             CLASSES[c]
             for c in CLASSES
-            if c not in classes and not (model.quantized and c == "cpu")
+            if c not in classes
+            and not (model.quantized and c == "cpu")
+            and not (model.quantized == "NVFP4" and c == "rocm")
         ]
         if class_and_hardware(model.references):
             lines += [
@@ -829,8 +853,7 @@ def render_page(model: Model) -> str:
     else:
         lines += [
             "No reference answers are recorded for this revision in the registry, so its",
-            "self-check reports `unverified`; its records compare it with the package's",
-            "own runtime.",
+            "self-check reports `unverified`; its records say why.",
         ]
     lines += [
         "[Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the",

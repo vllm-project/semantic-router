@@ -201,6 +201,7 @@ export interface ASTRecipeDecl {
 }
 
 export interface ASTProgram {
+  sessionNamespace?: string
   candidateRequirements?: { capabilities?: 'declared'; context?: 'known_limits' }
   modelBindings?: Record<string, Record<string, string>>
   strategy?: string

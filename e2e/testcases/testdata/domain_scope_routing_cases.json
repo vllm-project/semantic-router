@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Declared domain",
+    "description": "law matches when the System One fixture answers law",
+    "query": "__SYSTEMONE_CHOICE__ law What makes a contract enforceable?",
+    "expected_decision": "law_routing",
+    "expected_matched_signal": "law",
+    "should_match": true
+  },
+  {
+    "name": "One of a rule's several domains",
+    "description": "natural_science lists chemistry in its labels, so the trace names the rule, not the domain",
+    "query": "__SYSTEMONE_CHOICE__ chemistry Why does iron rust faster in salt water?",
+    "expected_decision": "natural_science_routing",
+    "expected_matched_signal": "natural_science",
+    "should_match": true
+  },
+  {
+    "name": "Undeclared domain",
+    "description": "The domain question offers every domain, so the fixture can answer math, which no rule of the recipe lists",
+    "query": "__SYSTEMONE_CHOICE__ math What is the derivative of x squared?",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  },
+  {
+    "name": "No listed domain",
+    "description": "The fixture answers other, the option for a subject outside every domain, which no rule of the recipe lists",
+    "query": "__SYSTEMONE_CHOICE__ other Suggest a name for my new kitten.",
+    "expected_decision": "default-route",
+    "expected_matched_signal": "",
+    "should_match": false
+  }
+]

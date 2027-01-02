@@ -230,16 +230,16 @@ def _cgroup_limit_bytes(
     return min(remaining)
 
 
-def _integrated_free_bytes(
+def host_free_bytes(
     total: int | None,
     cgroup_root: str | None = None,
     proc_path: str | None = None,
     meminfo_path: str | None = None,
 ) -> int | None:
-    """Usable bytes on an integrated GPU, which shares memory with the CPU.
+    """Usable bytes of host memory: a CPU's, and an integrated GPU's, which shares it.
 
-    ``torch.cuda.mem_get_info`` stays low there while reclaimable page cache
-    shows as used, so this reads the host's ``MemAvailable`` instead, capped
+    ``torch.cuda.mem_get_info`` and the free page count stay low while reclaimable
+    page cache shows as used, so this reads the host's ``MemAvailable`` instead, capped
     by the container's remaining (limit minus usage where present) and by the
     device size. ``MemAvailable`` already excludes unreclaimable memory.
     """
@@ -371,7 +371,7 @@ class GPUAccelerator(Accelerator):
             # placement check below then reads host MemAvailable instead.
             # getattr guards older PyTorch without the is_integrated flag.
             if getattr(properties, "is_integrated", False):
-                integrated = _integrated_free_bytes(properties.total_memory)
+                integrated = host_free_bytes(properties.total_memory)
                 if integrated is not None:
                     free = integrated
             devices.append(
@@ -383,6 +383,7 @@ class GPUAccelerator(Accelerator):
                     free_memory=free,
                     bf16=torch.cuda.is_bf16_supported(),
                     arch=self.arch(properties),
+                    integrated=bool(getattr(properties, "is_integrated", False)),
                 )
             )
         return devices

@@ -111,7 +111,7 @@ func LegacyFormsOf(batch systemoneprotocol.Batch) []string {
 		if request.State.Kind() == systemoneprotocol.KindObject && request.Roles.Mode == systemoneprotocol.RolesImplicit {
 			used["implicit_roles"] = true
 		}
-		if _, _, _, _, placed, _ := UnplaceMedia(request.State, request.Assets); placed {
+		if _, _, _, _, placed, _ := UnplaceMedia(request.State, nil, request.Assets); placed {
 			used["placed_assets"] = true
 		}
 	}

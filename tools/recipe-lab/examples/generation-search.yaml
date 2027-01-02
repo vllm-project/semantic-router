@@ -1,0 +1,7 @@
+# Optional edit domains. Use names from the bound deployment.
+generation:
+  decisions: [hard, work]
+  max_tokens_limit: [8192, 16384, 32768, inherit]
+  default_max_tokens: [8192, 16384, 32768, inherit]
+  max_candidates: 8
+  max_uncertain_candidates: 1

@@ -36,6 +36,18 @@ export function astPluginRefToInput(plugin: ASTPluginRef): RoutePluginInput {
   return { name: plugin.name, fields: plugin.fields ? { ...plugin.fields } : undefined }
 }
 
+/** The models a route is written with: a row without a model name is left out. */
+export function namedModels(models: RouteModelInput[]): RouteModelInput[] {
+  return models.filter((model) => model.model.trim())
+}
+
+// `reasoning = false` and a weight of 0 are settings too.
+function hasModelSettings(model: RouteModelInput): boolean {
+  return Object.entries(model).some(
+    ([key, value]) => key !== 'model' && value !== undefined && value !== '',
+  )
+}
+
 function filled(fields: DSLFieldObject): DSLFieldObject {
   return Object.fromEntries(
     Object.entries(fields).filter(
@@ -57,7 +69,7 @@ export function routeDslPreview(
   const options = description.trim() ? ` (description = ${quoteDSLString(description.trim())})` : ''
   const lines = [`ROUTE ${formatDslName(name)}${options} {`, `  PRIORITY ${priority}`]
   if (when.trim()) lines.push('', `  WHEN ${when.trim().replace(/\s+/g, ' ')}`)
-  const refs = models.filter((model) => model.model.trim()).map(serializeModelRef)
+  const refs = namedModels(models).map(serializeModelRef)
   if (refs.length) lines.push('', `  MODEL ${refs.join(',\n        ')}`)
   if (algorithm?.algoType) {
     const body = serializeFields(filled(algorithm.fields), '    ')
@@ -151,9 +163,13 @@ export function routeIssues(
 ): RouteIssue[] {
   const issues: RouteIssue[] = []
   if (!name.trim()) issues.push({ level: 'error', message: 'Name is required.' })
-  const named = models.filter((model) => model.model.trim())
+  const named = namedModels(models)
   if (named.length === 0)
     issues.push({ level: 'warning', message: 'No model yet: a decision needs at least one MODEL.' })
+  models.forEach((model, index) => {
+    if (!model.model.trim() && hasModelSettings(model))
+      issues.push({ level: 'error', message: `Model ${index + 1} has settings but no name.` })
+  })
   if (!algorithm?.algoType) return issues
 
   const fields = algorithm.fields as Record<string, unknown>

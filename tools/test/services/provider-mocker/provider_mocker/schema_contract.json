@@ -419,6 +419,7 @@
         "created_at",
         "error",
         "id",
+        "image",
         "incomplete_details",
         "instructions",
         "max_output_tokens",
