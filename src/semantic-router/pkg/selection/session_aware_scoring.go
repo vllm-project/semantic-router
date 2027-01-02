@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
 )
 
@@ -226,84 +227,27 @@ func (s *SessionAwareSelector) lookupQualityGap(selCtx *SelectionContext, curren
 }
 
 type continuationEvidence struct {
-	Mass                          float64
-	RemainingTurnPrior            float64
-	RemainingTurnPriorOK          bool
-	RemainingTurnsEstimate        float64
-	RemainingTurnPriorSource      string
-	RemainingTurnPriorSampleCount int
-	RemainingTurnPriorRejected    string
+	Mass                float64
+	RemainingTurns      float64
+	RemainingTurnsKnown bool
 }
 
 func (s *SessionAwareSelector) continuationEvidence(selCtx *SelectionContext, session *AgenticSessionContext) continuationEvidence {
 	base := sessionContinuationMass(session)
-	prior := s.lookupRemainingTurnPrior(selCtx)
-	evidence := continuationEvidence{
-		Mass:                          base,
-		RemainingTurnPrior:            prior.Value,
-		RemainingTurnPriorSource:      prior.Source,
-		RemainingTurnPriorSampleCount: prior.SampleCount,
-		RemainingTurnPriorRejected:    prior.RejectedReason,
-	}
-	if !prior.OK || s.config.RemainingTurnPriorWeight <= 0 {
-		return evidence
-	}
-	remaining := prior.Value - float64(effectiveSessionTurns(session))
-	if remaining < 0 {
-		remaining = 0
-	}
-	horizon := math.Max(float64(s.config.RemainingTurnPriorHorizon), 1)
-	priorMass := clampF(remaining/horizon, 0, 1)
-	priorLiftWeight := clamp01(s.config.RemainingTurnPriorWeight)
-	evidence.Mass = clamp01(base + math.Max(0, priorMass-base)*priorLiftWeight)
-	evidence.RemainingTurnPriorOK = true
-	evidence.RemainingTurnsEstimate = remaining
-	return evidence
-}
-
-type remainingTurnPriorEvidence struct {
-	Value          float64
-	Source         string
-	SampleCount    int
-	OK             bool
-	RejectedReason string
-}
-
-func (s *SessionAwareSelector) lookupRemainingTurnPrior(selCtx *SelectionContext) remainingTurnPriorEvidence {
-	if s.lookupTable == nil || selCtx == nil {
-		return remainingTurnPriorEvidence{}
-	}
-	var rejected remainingTurnPriorEvidence
-	for _, family := range []string{selCtx.CategoryName, selCtx.DecisionName} {
-		if family == "" {
-			continue
-		}
-		entry, ok := s.lookupTable.Get(lookuptable.RemainingTurnPriorKey(selCtx.ScopedRoutingName(family)))
-		if !ok {
-			continue
-		}
-		value := entry.Value
-		if value < 0 {
-			value = 0
-		}
-		evidence := remainingTurnPriorEvidence{
-			Value:       value,
-			Source:      entry.Source,
-			SampleCount: entry.SampleCount,
-			OK:          true,
-		}
-		if entry.Source == lookuptable.SourceReplayDerived &&
-			entry.SampleCount < s.config.MinRemainingTurnPriorSamples {
-			evidence.OK = false
-			evidence.RejectedReason = "low_sample_count"
-			if rejected.RejectedReason == "" {
-				rejected = evidence
+	evidence := continuationEvidence{Mass: base}
+	if selCtx != nil && selCtx.Forecast != nil {
+		if value, ok := selCtx.Forecast.Value(forecast.QuantityRemainingTurns); ok {
+			evidence.RemainingTurns = value
+			evidence.RemainingTurnsKnown = true
+			if s.config.RemainingTurnsWeight > 0 {
+				horizon := math.Max(float64(s.config.RemainingTurnsHorizon), 1)
+				forecastMass := clampF(value/horizon, 0, 1)
+				liftWeight := clamp01(s.config.RemainingTurnsWeight)
+				evidence.Mass = clamp01(base + math.Max(0, forecastMass-base)*liftWeight)
 			}
-			continue
 		}
-		return evidence
 	}
-	return rejected
+	return evidence
 }
 
 func (s *SessionAwareSelector) lookupHandoffPenalty(selCtx *SelectionContext, current, candidate string) float64 {

@@ -156,7 +156,7 @@ func TestFileStorage_StartAutoSave_IdempotentNoPanic(t *testing.T) {
 func TestFileStorage_AutoSave(t *testing.T) {
 	s, path := newTempFileStorage(t)
 
-	_ = s.Set(lookuptable.RemainingTurnPriorKey("support"), lookuptable.Entry{Value: 3.0})
+	_ = s.Set(lookuptable.HandoffPenaltyKey("small", "large"), lookuptable.Entry{Value: 3.0})
 	s.StartAutoSave(50 * time.Millisecond)
 
 	// Wait for at least one auto-save tick.

@@ -657,9 +657,6 @@ func validateDecisionMultiFactorAlgorithm(decisionName string, cfg *MultiFactorS
 	if err := validateRuntimeMetrics(cfg.RuntimeMetrics, path+".runtime_metrics"); err != nil {
 		return err
 	}
-	if cfg.ExpectedOutputTokens != nil && *cfg.ExpectedOutputTokens <= 0 {
-		return fmt.Errorf("%s.expected_output_tokens must be positive", path)
-	}
 	if err := validateMultiFactorObjective(cfg, path); err != nil {
 		return err
 	}

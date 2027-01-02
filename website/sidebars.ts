@@ -519,6 +519,7 @@ const sidebars: SidebarsConfig = {
                 'proposals/decision-ranking-semantics',
                 'proposals/batch-and-capacity-aware-routing',
                 'proposals/router-learning-memory-and-adaptations',
+                'proposals/unified-forecast-plane',
                 'proposals/success-constrained-selection',
                 'proposals/concur-strategy-routing',
                 'proposals/prompt-classification-routing',

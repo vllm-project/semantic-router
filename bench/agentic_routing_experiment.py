@@ -43,7 +43,7 @@ class WorkloadScenario:
     history_min: int
     history_max: int
     idle_mode: str
-    remaining_turn_prior: float
+    remaining_turns: float
     token_growth: float = 1.0
     state_cycle: int = 0
     state_slots: tuple[int, ...] = ()
@@ -56,7 +56,7 @@ class AgenticDecision:
     model: ModelProfile
     reason: str
     continuation_mass: float
-    prior_mass: float
+    forecast_mass: float
     remaining_turns_estimate: float
 
 
@@ -82,7 +82,7 @@ DEFAULT_ABLATION_POLICIES = (
     "acr-no-context-portability",
     "acr-no-decision-drift-reset",
     "acr-no-idle-boundary",
-    "acr-no-remaining-prior",
+    "acr-no-remaining-turns",
     "acr-no-frontier-cost",
     "acr-full",
 )
@@ -99,7 +99,7 @@ SCENARIOS = {
         history_min=512,
         history_max=2048,
         idle_mode="single",
-        remaining_turn_prior=6.0,
+        remaining_turns=6.0,
     ),
     "tool-heavy": WorkloadScenario(
         name="tool-heavy",
@@ -113,7 +113,7 @@ SCENARIOS = {
         history_min=1024,
         history_max=3072,
         idle_mode="single",
-        remaining_turn_prior=9.0,
+        remaining_turns=9.0,
         token_growth=1.12,
     ),
     "frontier-heavy": WorkloadScenario(
@@ -128,7 +128,7 @@ SCENARIOS = {
         history_min=1536,
         history_max=4096,
         idle_mode="rare",
-        remaining_turn_prior=10.0,
+        remaining_turns=10.0,
         token_growth=1.20,
     ),
     "idle-heavy": WorkloadScenario(
@@ -143,7 +143,7 @@ SCENARIOS = {
         history_min=512,
         history_max=2048,
         idle_mode="frequent",
-        remaining_turn_prior=4.0,
+        remaining_turns=4.0,
     ),
     "stateful-heavy": WorkloadScenario(
         name="stateful-heavy",
@@ -157,7 +157,7 @@ SCENARIOS = {
         history_min=128,
         history_max=1024,
         idle_mode="rare",
-        remaining_turn_prior=3.0,
+        remaining_turns=3.0,
         token_growth=0.95,
         state_cycle=5,
         state_slots=(1, 2),
@@ -174,7 +174,7 @@ SCENARIOS = {
         history_min=2048,
         history_max=6144,
         idle_mode="rare",
-        remaining_turn_prior=7.0,
+        remaining_turns=7.0,
         token_growth=1.08,
         drift_cycle=6,
         drift_slots=(1, 2),
@@ -270,7 +270,7 @@ def simulate_workload(
                 switch_count=switch_count,
                 history_tokens=history_tokens,
                 idle_expired=idle_expired,
-                remaining_turn_prior=scenario.remaining_turn_prior,
+                remaining_turns=scenario.remaining_turns,
                 policy=agentic_policy,
             )
             agentic_next = agentic_decision.model
@@ -302,12 +302,12 @@ def simulate_workload(
                     "idle_expired": idle_expired,
                     "demand": round(demand, 4),
                     "history_tokens": history_tokens,
-                    "remaining_turn_prior": round(scenario.remaining_turn_prior, 4),
+                    "remaining_turns": round(scenario.remaining_turns, 4),
                     "remaining_turns_estimate": round(
                         agentic_decision.remaining_turns_estimate, 4
                     ),
                     "continuation_mass": round(agentic_decision.continuation_mass, 4),
-                    "prior_mass": round(agentic_decision.prior_mass, 4),
+                    "forecast_mass": round(agentic_decision.forecast_mass, 4),
                     "baseline_model": baseline_next.name,
                     "agentic_model": agentic_next.name,
                     "baseline_switch": baseline_switch,
@@ -406,14 +406,13 @@ def choose_agentic_model(
     switch_count: int,
     history_tokens: int,
     idle_expired: bool,
-    remaining_turn_prior: float,
+    remaining_turns: float,
     policy: str = "acr-full",
 ) -> AgenticDecision:
-    continuation_mass, prior_mass, remaining_turns_estimate = continuation_evidence(
+    continuation_mass, forecast_mass, remaining_turns_estimate = continuation_evidence(
         history_tokens=history_tokens,
-        turn=turn,
-        remaining_turn_prior=remaining_turn_prior,
-        use_remaining_prior=policy not in {"acr-no-remaining-prior", "acr-initial"},
+        remaining_turns=remaining_turns,
+        use_remaining_turns=policy not in {"acr-no-remaining-turns", "acr-initial"},
     )
     boundary = agentic_boundary_decision(
         base_choice=base_choice,
@@ -429,7 +428,7 @@ def choose_agentic_model(
             model,
             reason,
             continuation_mass,
-            prior_mass,
+            forecast_mass,
             remaining_turns_estimate,
         )
     if base_choice.name == current.name:
@@ -437,7 +436,7 @@ def choose_agentic_model(
             current,
             "base_selects_current",
             continuation_mass,
-            prior_mass,
+            forecast_mass,
             remaining_turns_estimate,
         )
 
@@ -458,14 +457,14 @@ def choose_agentic_model(
             base_choice,
             "quality_gain_clears_switch_cost",
             continuation_mass,
-            prior_mass,
+            forecast_mass,
             remaining_turns_estimate,
         )
     return AgenticDecision(
         current,
         "continuity_cost_blocks_switch",
         continuation_mass,
-        prior_mass,
+        forecast_mass,
         remaining_turns_estimate,
     )
 
@@ -503,16 +502,15 @@ def agentic_boundary_decision(
 def continuation_evidence(
     *,
     history_tokens: int,
-    turn: int,
-    remaining_turn_prior: float,
-    use_remaining_prior: bool,
+    remaining_turns: float,
+    use_remaining_turns: bool,
 ) -> tuple[float, float, float]:
     history_mass = min(1.0, max(0.0, history_tokens / 16000))
-    if not use_remaining_prior:
+    if not use_remaining_turns:
         return history_mass, 0.0, 0.0
-    remaining_turns_estimate = max(0.0, remaining_turn_prior - turn)
-    prior_mass = min(1.0, remaining_turns_estimate / 8.0)
-    return max(history_mass, prior_mass), prior_mass, remaining_turns_estimate
+    remaining_turns_estimate = max(0.0, remaining_turns)
+    forecast_mass = min(1.0, remaining_turns_estimate / 8.0)
+    return max(history_mass, forecast_mass), forecast_mass, remaining_turns_estimate
 
 
 def cost_pressure(model: ModelProfile) -> float:
@@ -581,10 +579,10 @@ def rows_from_replay(path: Path) -> list[dict[str, Any]]:
                 "idle_expired": policy.get("idle_expired", False),
                 "demand": "",
                 "history_tokens": "",
-                "remaining_turn_prior": policy.get("remaining_turn_prior", ""),
-                "remaining_turns_estimate": policy.get("remaining_turns_estimate", ""),
+                "remaining_turns": policy.get("remaining_turns", ""),
+                "remaining_turns_estimate": policy.get("remaining_turns", ""),
                 "continuation_mass": policy.get("continuation_mass", ""),
-                "prior_mass": "",
+                "forecast_mass": "",
                 "baseline_model": policy.get("base_selected_model", ""),
                 "agentic_model": rec.get("selected_model", ""),
                 "baseline_switch": "",

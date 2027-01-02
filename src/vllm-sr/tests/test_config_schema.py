@@ -184,7 +184,6 @@ def test_protection_cache_economics_matches_generated_structure() -> None:
     assert tuning["cache_economics"] == {
         "enabled": True,
         "cache_ttl_seconds": 300,
-        "default_remaining_turns": 3,
     }
     assert validate_config_structure(config) == []
     tuning["cache_economics"]["cache_ttl_seconds"] = 0

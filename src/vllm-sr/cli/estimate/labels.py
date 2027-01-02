@@ -17,6 +17,8 @@ import json
 from datetime import datetime
 from typing import Any
 
+from cli.estimate.remaining import remaining_labels_from_replay
+
 FORBIDDEN_TOOL_FIELDS = frozenset(
     {
         "arguments",
@@ -620,13 +622,16 @@ def acquire_labels(
     for record in replay_records:
         replay_tool_features.extend(tool_features_from_replay_record(record))
     tools = merge_tool_command_features(tools, replay_tool_features)
+    remaining = remaining_labels_from_replay(replay_records)
     return {
         "llm": llm,
         "tool": tools,
+        "remaining": remaining,
         "joined": join_session_labels(llm, tools),
         "plugin_tool_labels": len(tools),
         "plugin_timed_tool_labels": sum(
             1 for row in tools if row.get("exec_ms") is not None
         ),
         "replay_tool_feature_labels": len(replay_tool_features),
+        "remaining_labels": len(remaining),
     }

@@ -70,6 +70,26 @@ var algorithmForms = []ConfigForm{
 	removedSelectionBlock("router_dc", "global.router.model_selection.router_dc is removed", "the systemone selector"),
 	removedSelectionBlock("automix", "global.router.model_selection.automix is removed", "multi_factor weights on the decisions that used automix"),
 	removedSelectionBlock("hybrid", "global.router.model_selection.hybrid is removed", "multi_factor weights on the decisions that used hybrid"),
+	{
+		Code:    CodeRemovedField,
+		Paths:   RoutingScopes("decisions[].algorithm.multi_factor.expected_output_tokens"),
+		What:    "algorithm.multi_factor.expected_output_tokens is removed",
+		Becomes: "Forecast next_output_tokens from candidate estimates or the loaded behavior model",
+		Migrate: func(m *Migration, at FormMatch) error {
+			m.Delete(at.Parent, at.Key)
+			return nil
+		},
+	},
+	{
+		Code:    CodeRemovedField,
+		Paths:   []string{"global.router.learning.protection.tuning.cache_economics.default_remaining_turns"},
+		What:    "protection.tuning.cache_economics.default_remaining_turns is removed",
+		Becomes: "Forecast remaining_turns",
+		Migrate: func(m *Migration, at FormMatch) error {
+			m.Delete(at.Parent, at.Key)
+			return nil
+		},
+	},
 }
 
 // canonicalSelectorTypes are the built-in selectors; a decision that names no

@@ -82,10 +82,13 @@ This reference is generated from the registered CLI commands. Command descriptio
 | [`vllm-sr connect sessions`](#vllm-sr-connect-sessions) | List the sessions --launch started and what is left of their worktrees. |
 | [`vllm-sr connect status`](#vllm-sr-connect-status) | Show what connect manages for each harness now, and whether it still holds. |
 | [`vllm-sr dashboard`](#vllm-sr-dashboard) | Open the dashboard in your default web browser. |
-| [`vllm-sr estimate`](#vllm-sr-estimate) | Estimate next-call length and time. Results stay in observe mode. |
+| [`vllm-sr estimate`](#vllm-sr-estimate) | Estimate next-call length and remaining trajectory. |
+| [`vllm-sr estimate catalog`](#vllm-sr-estimate-catalog) | Show what is predicted, the algorithm, whether routing uses it, and how. |
 | [`vllm-sr estimate eval`](#vllm-sr-estimate-eval) | Evaluate observe estimates on the two open agent traces. |
 | [`vllm-sr estimate eval-plugin`](#vllm-sr-estimate-eval-plugin) | Check the estimator on plugin-backed Codex or Claude Code traces. |
+| [`vllm-sr estimate fit`](#vllm-sr-estimate-fit) | Fit the unified behavior model and export it for live Forecast. |
 | [`vllm-sr estimate labels`](#vllm-sr-estimate-labels) | Collect LLM labels from replay and tool labels from harness plugins. |
+| [`vllm-sr estimate remaining`](#vllm-sr-estimate-remaining) | Label remaining turns, steps, and tokens. Results stay in observe mode. |
 | [`vllm-sr instance`](#vllm-sr-instance) | Inspect the serving state of an existing local instance. |
 | [`vllm-sr instance models`](#vllm-sr-instance-models) | Print actual native model cards for readiness checks, without inference. |
 | [`vllm-sr instance status`](#vllm-sr-instance-status) | Print desired/observed mode and durable operation state. |
@@ -1306,10 +1309,25 @@ vllm-sr dashboard --no-open
 Usage: vllm-sr estimate [OPTIONS] COMMAND [ARGS]...
 ```
 
-Estimate next-call length and time. Results stay in observe mode.
+Estimate next-call length and remaining trajectory.
+
+Results stay in observe mode.
 
 | Parameter | Description |
 | --- | --- |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate catalog` {#vllm-sr-estimate-catalog}
+
+```text
+Usage: vllm-sr estimate catalog [OPTIONS]
+```
+
+Show what is predicted, the algorithm, whether routing uses it, and how.
+
+| Parameter | Description |
+| --- | --- |
+| `--json` | Print the catalog as JSON. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ### `vllm-sr estimate eval` {#vllm-sr-estimate-eval}
@@ -1344,6 +1362,20 @@ Check the estimator on plugin-backed Codex or Claude Code traces.
 | `--out PATH` | Write the report JSON here. |
 | `--help` | Show this message and exit. Default: false. |
 
+### `vllm-sr estimate fit` {#vllm-sr-estimate-fit}
+
+```text
+Usage: vllm-sr estimate fit [OPTIONS]
+```
+
+Fit the unified behavior model and export it for live Forecast.
+
+| Parameter | Description |
+| --- | --- |
+| `--replay PATH` | Replay records JSON or JSONL.  [required] |
+| `--out PATH` | Write the exported HistGBM forecast model here.  [required] |
+| `--help` | Show this message and exit. Default: false. |
+
 ### `vllm-sr estimate labels` {#vllm-sr-estimate-labels}
 
 ```text
@@ -1357,6 +1389,20 @@ Collect LLM labels from replay and tool labels from harness plugins.
 | `--replay PATH` | Replay records JSON or JSONL. |
 | `--plugin-events PATH` | Codex or Claude Code plugin tool-event batches, JSON or JSONL. |
 | `--json` | Print the labels as JSON. Default: false. |
+| `--help` | Show this message and exit. Default: false. |
+
+### `vllm-sr estimate remaining` {#vllm-sr-estimate-remaining}
+
+```text
+Usage: vllm-sr estimate remaining [OPTIONS]
+```
+
+Label remaining turns, steps, and tokens. Results stay in observe mode.
+
+| Parameter | Description |
+| --- | --- |
+| `--replay PATH` | Replay records JSON or JSONL.  [required] |
+| `--json` | Print remaining labels as JSON. Default: false. |
 | `--help` | Show this message and exit. Default: false. |
 
 ## `vllm-sr instance` {#vllm-sr-instance}

@@ -73,7 +73,7 @@ func NewBuilder(storage LookupTableStorage) *Builder {
 }
 
 // PopulateFromRecords scans the given replay records and derives lookup table
-// entries for all three table types.
+// entries for quality gaps and handoff penalties.
 //
 // Derivation logic:
 //
@@ -89,10 +89,6 @@ func NewBuilder(storage LookupTableStorage) *Builder {
 //     cost delta samples and aggregate using EMA (alpha = 0.2). Records that lack
 //     ActualCost on either side are skipped to avoid biasing the EMA toward zero.
 //
-//   - remaining_turn_prior: for each Category, estimate the average total turns
-//     per session using the same Decision+time-window grouping. The prior is the
-//     average session length across all sessions containing that category.
-//
 // Config-override entries (Source == SourceConfigOverride) already present in
 // storage are not overwritten.
 func (b *Builder) PopulateFromRecords(records []store.Record) error {
@@ -105,7 +101,6 @@ func (b *Builder) PopulateFromRecords(records []store.Record) error {
 
 	b.deriveQualityGaps(records, batch, window)
 	b.deriveHandoffPenalties(records, batch, window)
-	b.deriveRemainingTurnPriors(records, batch, window)
 
 	// Respect existing config overrides: skip keys already set that way.
 	for k := range batch {
@@ -278,61 +273,6 @@ func handoffRecipeScope(recipe string) string {
 		return ""
 	}
 	return recipe
-}
-
-// deriveRemainingTurnPriors estimates the expected number of remaining turns
-// for each category and emits remaining_turn_prior entries.
-//
-// The value stored is a first-turn prior approximation: avgSessionLength - 1.
-// This represents "how many turns are expected to remain after the first turn
-// in a session of this category". A policy reading this value at turn N should
-// subtract (N-1) to get the remaining-turns estimate for that turn.
-//
-// Example: if coding sessions average 5 turns, the stored value is 4.0,
-// meaning that at turn 1 the router expects 4 more turns to follow.
-func (b *Builder) deriveRemainingTurnPriors(records []store.Record, batch map[Key]Entry, window string) {
-	sessions := groupIntoSessions(records)
-
-	// category → list of session lengths (in turns)
-	categoryLengths := make(map[string][]int)
-	for _, recs := range sessions {
-		// Collect unique categories that appear in this session.
-		seen := make(map[string]bool)
-		for _, r := range recs {
-			if r.Category != "" {
-				seen[config.RoutingNamespaceKey(config.RecipeName(r.Recipe), r.Category)] = true
-			}
-		}
-		for cat := range seen {
-			categoryLengths[cat] = append(categoryLengths[cat], len(recs))
-		}
-	}
-
-	for category, lengths := range categoryLengths {
-		if len(lengths) == 0 {
-			continue
-		}
-		sum := 0
-		for _, l := range lengths {
-			sum += l
-		}
-		avgLen := float64(sum) / float64(len(lengths))
-		// Subtract 1 to convert average total length into a first-turn
-		// remaining-turns prior (clamp to 0 to avoid negative values for
-		// single-turn sessions).
-		prior := avgLen - 1.0
-		if prior < 0 {
-			prior = 0
-		}
-		key := RemainingTurnPriorKey(category)
-		batch[key] = Entry{
-			Value:             prior,
-			Source:            SourceReplayDerived,
-			UpdatedAt:         time.Now(),
-			SampleCount:       len(lengths),
-			AggregationWindow: window,
-		}
-	}
 }
 
 // costDelta computes the cost difference between two records.

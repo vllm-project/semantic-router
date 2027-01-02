@@ -334,7 +334,6 @@ func redactLearningDiagnosticsMap(learning map[string]any) bool {
 			"non_portable_context_reason",
 			"hard_lock_reason",
 			"decision_reason",
-			"remaining_turn_prior_rejected",
 		} {
 			if clearStringField(component, field) {
 				changed = true

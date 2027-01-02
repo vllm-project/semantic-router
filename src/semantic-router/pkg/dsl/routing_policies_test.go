@@ -313,7 +313,7 @@ func TestAutomaticOutputAndForecastRoundTrip(t *testing.T) {
 	source := `ROUTE capacity {
  PRIORITY 1
  MODEL "local"
- ALGORITHM multi_factor {expected_output_tokens: 4096}
+ ALGORITHM multi_factor {weights: {cost: 1}}
  PLUGIN request_params {default_max_tokens: "auto"}
 }`
 	cfg, errs := Compile(source)
@@ -328,7 +328,7 @@ func TestAutomaticOutputAndForecastRoundTrip(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if !parsed.Decisions[0].GetRequestParamsConfig().DefaultMaxTokens.IsAuto() || *parsed.Decisions[0].Algorithm.MultiFactor.ExpectedOutputTokens != 4096 {
+	if !parsed.Decisions[0].GetRequestParamsConfig().DefaultMaxTokens.IsAuto() || parsed.Decisions[0].Algorithm.MultiFactor == nil || parsed.Decisions[0].Algorithm.MultiFactor.Weights == nil || parsed.Decisions[0].Algorithm.MultiFactor.Weights.Cost != 1 {
 		t.Fatalf("auto/forecast lost: %s", text)
 	}
 	astConfig, errs := CompileAST(DecompileRoutingToAST(cfg))

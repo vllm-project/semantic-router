@@ -1,0 +1,1 @@
+recipes[default].decisions[weighted].algorithm.multi_factor.expected_output_tokens: removed_field: algorithm.multi_factor.expected_output_tokens is removed; run `vllm-sr config migrate` (Forecast next_output_tokens from candidate estimates or the loaded behavior model)

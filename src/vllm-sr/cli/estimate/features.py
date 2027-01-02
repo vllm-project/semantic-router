@@ -29,6 +29,8 @@ NUM_FIELDS = (
     "n_user_messages",
     "n_offered_tools",
     "n_trace_steps",
+    "spent_instruction_requests",
+    "session_history_len",
 )
 
 
@@ -79,6 +81,8 @@ def feature_row(row: dict, maps: dict[str, dict[str, int]]) -> list[float]:
             _num(row, "n_user_messages"),
             _num(row, "n_offered_tools"),
             _num(row, "n_trace_steps"),
+            _num(row, "spent_instruction_requests"),
+            _num(row, "session_history_len"),
         ]
     )
     return values

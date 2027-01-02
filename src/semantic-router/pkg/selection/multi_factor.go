@@ -28,6 +28,7 @@ import (
 
 	modelcatalog "github.com/vllm-project/semantic-router/src/semantic-router/pkg/catalog"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/inflight"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/latency"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
@@ -42,7 +43,6 @@ type MultiFactorConfig struct {
 	RuntimeMetrics        runtimemetrics.Source
 	RuntimeMetricsOnError string
 	RuntimeModelIDs       map[string]string
-	ExpectedOutputTokens  *int
 	Objective             MultiFactorObjective
 	Weights               MultiFactorWeights
 	SLO                   MultiFactorSLO
@@ -201,8 +201,8 @@ func (s *MultiFactorSelector) Select(ctx context.Context, selCtx *SelectionConte
 	if s.config.RuntimeMetrics != nil {
 		return s.selectWithRuntimeMetrics(ctx, selCtx)
 	}
-	if len(selCtx.CandidateDemands) > 0 && s.config.ExpectedOutputTokens == nil {
-		return nil, fmt.Errorf("automatic output requires multi_factor.expected_output_tokens as a cost forecast")
+	if len(selCtx.CandidateDemands) > 0 && !forecastHasNextOutput(selCtx) {
+		return nil, fmt.Errorf("automatic output requires a Forecast next_output_tokens value")
 	}
 	if len(selCtx.CandidateModels) == 0 {
 		return nil, fmt.Errorf("no candidate models provided")
@@ -581,14 +581,23 @@ func (s *MultiFactorSelector) cheapestCandidate(candidates []config.ModelRef, se
 	return best
 }
 
-// costContext uses the configured output forecast, bounded by executable
+// costContext uses the forecast output length, bounded by executable
 // capacity. It never makes the model's maximum output its expected output.
 func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *SelectionContext {
-	if ctx == nil || s.config.ExpectedOutputTokens == nil {
+	if ctx == nil {
+		return ctx
+	}
+	forecastTokens := 0
+	if ctx.Forecast != nil {
+		if value, ok := ctx.Forecast.Value(forecast.QuantityNextOutputTokens); ok && value > 0 {
+			forecastTokens = int(value)
+		}
+	}
+	if forecastTokens == 0 {
 		return ctx
 	}
 	view := *ctx
-	view.ExpectedOutputTokens = *s.config.ExpectedOutputTokens
+	view.ExpectedOutputTokens = forecastTokens
 	if ctx.ExpectedOutputTokens > 0 {
 		view.ExpectedOutputTokens = min(view.ExpectedOutputTokens, ctx.ExpectedOutputTokens)
 	}
@@ -599,6 +608,14 @@ func (s *MultiFactorSelector) costContext(model string, ctx *SelectionContext) *
 		}
 	}
 	return &view
+}
+
+func forecastHasNextOutput(selCtx *SelectionContext) bool {
+	if selCtx == nil || selCtx.Forecast == nil {
+		return false
+	}
+	value, ok := selCtx.Forecast.Value(forecast.QuantityNextOutputTokens)
+	return ok && value > 0
 }
 
 func estimatedRequestCost(pricing config.ModelPricing, selCtx *SelectionContext) (float64, bool) {

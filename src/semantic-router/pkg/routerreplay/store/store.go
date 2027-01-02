@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/tasks"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/postgres"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/projectiontrace"
@@ -227,6 +228,7 @@ type RouteDiagnostics struct {
 	SelectionMethod                string                               `json:"selection_method,omitempty"`
 	SelectionReasoning             string                               `json:"selection_reasoning,omitempty"`
 	SelectionTrace                 *selectiontrace.MultiFactorObjective `json:"selection_trace,omitempty"`
+	Forecast                       *forecast.Snapshot                   `json:"forecast,omitempty"`
 	FusionQuorum                   *FusionQuorumDiagnostics             `json:"fusion_quorum,omitempty"`
 	Looper                         *LooperDiagnostics                   `json:"looper,omitempty"`
 	PreparedDispatch               *PreparedDispatchReceipt             `json:"prepared_dispatch,omitempty"`
@@ -774,6 +776,7 @@ func cloneRouteDiagnostics(value *RouteDiagnostics) *RouteDiagnostics {
 	cloned := *value
 	cloned.FusionQuorum = cloneFusionQuorumDiagnostics(value.FusionQuorum)
 	cloned.SelectionTrace = value.SelectionTrace.Clone()
+	cloned.Forecast = value.Forecast.Clone()
 	cloned.Looper = cloneLooperDiagnostics(value.Looper)
 	cloned.FinalAdmission = value.FinalAdmission.Clone()
 	if value.PreparedDispatch != nil {

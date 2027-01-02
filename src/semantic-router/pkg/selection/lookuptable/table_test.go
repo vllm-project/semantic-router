@@ -46,20 +46,11 @@ func TestKeyString_ScopedHandoffPenalty(t *testing.T) {
 	}
 }
 
-func TestKeyString_RemainingTurnPrior(t *testing.T) {
-	k := lookuptable.RemainingTurnPriorKey("customer_support")
-	want := "remaining_turn_prior::customer_support"
-	if got := k.String(); got != want {
-		t.Errorf("RemainingTurnPriorKey.String() = %q, want %q", got, want)
-	}
-}
-
 func TestParseKey_RoundTrip(t *testing.T) {
 	keys := []lookuptable.Key{
 		lookuptable.QualityGapKey("coding", "gpt-4", "claude-3"),
 		lookuptable.HandoffPenaltyKey("gpt-4", "claude-3"),
 		lookuptable.ScopedHandoffPenaltyKey("privacy", "gpt-4", "claude-3"),
-		lookuptable.RemainingTurnPriorKey("customer_support"),
 	}
 
 	for _, k := range keys {
@@ -81,7 +72,6 @@ func TestParseKey_Errors(t *testing.T) {
 		"quality_gap",
 		"quality_gap::only_one_extra",
 		"handoff_penalty::only_one",
-		"remaining_turn_prior",
 		"unknown_table::x",
 	}
 

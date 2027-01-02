@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -54,10 +55,14 @@ func TestRouterLearningProtectionPricesASwitchFromCacheReceipts(t *testing.T) {
 			router := &OpenAIRouter{Config: cacheEconomicsTestConfig()}
 			ctx := routerLearningRequestContext("session-a", "conversation-a")
 			ctx.VSRSelectedDecision = &config.Decision{Name: "next"}
+			turns := 3.0
 			selected, _, err := router.selectModelFromCandidates(&selection.SelectionContext{
 				SessionID:       "session-a",
 				DecisionName:    "next",
 				CandidateModels: []config.ModelRef{{Model: tc.proposed}, {Model: "premium"}},
+				Forecast: &forecast.Snapshot{Quantities: []forecast.Quantity{{
+					Name: forecast.QuantityRemainingTurns, Value: &turns,
+				}}},
 			}, nil, ctx)
 			if err != nil || selected == nil || selected.Model != tc.selected {
 				t.Fatalf("selected %+v, err %v; want %s", selected, err, tc.selected)

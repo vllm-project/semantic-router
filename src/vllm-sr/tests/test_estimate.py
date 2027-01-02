@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
+
+from cli.estimate.behavior import ForecastEstimator, score_exported_head
+from cli.estimate.catalog import catalog, spec_by_name
 from cli.estimate.export import export_observe
 from cli.estimate.labels import (
     acquire_labels,
@@ -14,8 +18,8 @@ from cli.estimate.labels import (
     tool_features_from_replay_record,
 )
 from cli.estimate.predictor import ObserveEstimator
+from cli.estimate.remaining import remaining_labels_from_replay
 from cli.main import main
-from click.testing import CliRunner
 
 CODEX_BATCH = {
     "harness": "codex",
@@ -141,13 +145,13 @@ def test_replay_record_reads_nested_agent_and_selected_model():
 
 def test_refit_clears_previous_regressors():
     estimator = ObserveEstimator().fit(_llm_rows())
-    assert estimator.length_model is not None or estimator.length_table
+    assert estimator.length_model is not None
     estimator.fit(_llm_rows(4))
     assert estimator.length_model is None
     assert estimator.length_p90_model is None
     assert estimator.llm_time_model is None
     estimate = estimator.predict(_llm_rows(4)[0])
-    assert estimate["output_length"] >= 0
+    assert estimate["output_length"] is None
 
 
 DEFAULT_REPLAY = {
@@ -315,3 +319,156 @@ def test_estimate_labels_command_reads_plugin_events(tmp_path: Path):
     assert result.exit_code == 0, result.output
     assert "llm=1" in result.output
     assert "timed_tool=1" in result.output
+    assert "remaining=1" in result.output
+
+
+def test_catalog_answers_predict_algorithm_apply_and_use():
+    names = [row["name"] for row in catalog()]
+    assert "remaining_turns" in names
+    assert "remaining_steps" in names
+    turns = spec_by_name("remaining_turns")
+    steps = spec_by_name("remaining_steps")
+    assert turns["horizon"] == "task"
+    assert steps["horizon"] == "instruction"
+    assert turns["consumer"] == "protection_cache_economics"
+    assert steps["consumer"] == "session_policy"
+    assert spec_by_name("next_tool")["apply"] == "never"
+    assert spec_by_name("remaining_tokens")["apply"] == "never"
+    for row in catalog():
+        assert row["predicts"]
+        assert row["algorithm"]
+        assert row["apply"]
+        assert row["use"]
+
+
+def test_remaining_labels_keep_turns_steps_and_subagents_separate():
+    labels = remaining_labels_from_replay(
+        [
+            {
+                "id": "a1",
+                "session_id": "sess",
+                "turn_index": 0,
+                "completion_tokens": 10,
+                "timestamp": "2026-12-22T12:00:00Z",
+            },
+            {
+                "id": "a2",
+                "session_id": "sess",
+                "turn_index": 0,
+                "completion_tokens": 20,
+                "timestamp": "2026-12-22T12:00:01Z",
+            },
+            {
+                "id": "a3",
+                "session_id": "sess",
+                "turn_index": 1,
+                "completion_tokens": 5,
+                "timestamp": "2026-12-22T12:00:02Z",
+            },
+            {
+                "id": "b1",
+                "session_id": "sess",
+                "agent_id": "child-1",
+                "turn_index": 0,
+                "completion_tokens": 7,
+                "timestamp": "2026-12-22T12:00:03Z",
+            },
+        ]
+    )
+    by_id = {row["record_id"]: row for row in labels}
+    assert by_id["a1"]["remaining_steps"] == 2
+    assert by_id["a1"]["remaining_turns"] == 1
+    assert by_id["a1"]["remaining_tokens"] == 30
+    assert by_id["a3"]["remaining_steps"] == 1
+    assert by_id["a3"]["remaining_turns"] == 0
+    assert by_id["b1"]["scope"] == "subagent"
+    assert by_id["a1"]["scope"] == "main"
+
+
+def test_remaining_estimator_stays_observe_and_derives_tokens():
+    replay = [
+        {
+            "id": "a1",
+            "session_id": "sess",
+            "category": "coding",
+            "turn_index": 0,
+            "completion_tokens": 10,
+        },
+        {
+            "id": "a2",
+            "session_id": "sess",
+            "category": "coding",
+            "turn_index": 1,
+            "completion_tokens": 4,
+        },
+    ]
+    labels = remaining_labels_from_replay(replay)
+    llm = [
+        {
+            **row,
+            "record_id": row["id"],
+            "prompt_tokens": 20,
+            "harness": "codex",
+            "model": "backend-a",
+        }
+        for row in replay
+    ]
+    estimate = (
+        ForecastEstimator()
+        .fit(llm, remaining_rows=labels)
+        .predict(
+            {**llm[0], **labels[0]},
+            next_output_tokens=100,
+        )
+    )
+    assert estimate["mode"] == "observe"
+    assert estimate["remaining_steps"] is None
+    assert estimate["remaining_tokens"] is None
+
+
+def test_forecast_estimator_exports_gbm_heads_that_match_python_scores():
+    rows = []
+    remaining = []
+    for index in range(40):
+        rows.append(
+            {
+                "record_id": f"r{index}",
+                "session_id": f"s{index}",
+                "harness": "codex" if index % 2 == 0 else "claude",
+                "model": "m",
+                "request_class": "agent",
+                "completion_tokens": 40 + index,
+                "prompt_tokens": 100 + index,
+                "duration_ms": 200 + index,
+                "turn_index": index % 3,
+                "had_tool_call": index % 2 == 0,
+                "in_tool_loop": index % 2 == 0,
+            }
+        )
+        remaining.append(
+            {
+                "record_id": f"r{index}",
+                "remaining_steps": 1 + (index % 5),
+                "remaining_turns": index % 4,
+                "category": "coding",
+            }
+        )
+    estimator = ForecastEstimator().fit(rows, remaining_rows=remaining)
+    model = estimator.export_model()
+    assert "next_output_tokens" in model["heads"]
+    features = __import__(
+        "cli.estimate.features", fromlist=["feature_row"]
+    ).feature_row(rows[0], estimator.maps)
+    exported = score_exported_head(model["heads"]["next_output_tokens"], features)
+    predicted = estimator.predict(rows[0])["output_length"]
+    assert abs(exported - predicted) < 1.0
+
+
+def test_estimate_catalog_command_prints_the_four_questions():
+    result = CliRunner().invoke(main, ["estimate", "catalog"])
+    assert result.exit_code == 0, result.output
+    assert "remaining_turns" in result.output
+    assert "predicts:" in result.output
+    assert "algorithm:" in result.output
+    assert "apply:" in result.output
+    assert "use:" in result.output

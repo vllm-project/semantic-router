@@ -63,30 +63,24 @@ type Params struct {
 	MaxSwitchesPerFour int
 	FlapPenaltyUSD     float64
 	CacheTTL           time.Duration
-	// RequestsPerInstr is how many requests an instruction takes, its tool
-	// loop included, before the session's own loops say otherwise; it counts
-	// as LoopWeight of them.
+	// RequestsPerInstr is how many requests the current instruction is still
+	// expected to take, including its remaining tool loop. Forecast owns the
+	// estimate; session policy only prices it.
 	RequestsPerInstr    float64
-	LoopWeight          float64
 	NewTokensPerRequest float64
 	OutputPerRequest    float64
 }
 
-// recentLoops is how many of the session's last instructions say how long its
-// next one's tool loop runs.
-const recentLoops = 8
-
 // DefaultParams are the weights of DESIGN-level defaults: an instruction
-// worth $1, a $0.02 indifference band, the measured evidence ratios, and the
-// five requests an agent's later instructions took on average in recorded
-// sessions.
+// worth $1, a $0.02 indifference band, and the measured evidence ratios.
+// Remaining instruction requests come from Forecast.
 func DefaultParams() Params {
 	return Params{
 		ValueUSD: 1, MarginUSD: 0.02, SameVendorUSD: 0.02, CrossVendorUSD: 0.05,
 		LatencyUSDPerSec: 0.002, PrefillTokensPerS: 20000,
 		NegativeLR: 4.7, MinConfidence: 0.6, ToolFailureLR: [2]float64{1.6, 3.4},
 		MinDwell: 1, MaxSwitchesPerFour: 2, FlapPenaltyUSD: 0.02, CacheTTL: 5 * time.Minute,
-		RequestsPerInstr: 5, LoopWeight: 4, NewTokensPerRequest: 1500, OutputPerRequest: 600,
+		RequestsPerInstr: 0, NewTokensPerRequest: 1500, OutputPerRequest: 600,
 	}
 }
 
@@ -382,19 +376,13 @@ func (w Warm) heldAt(at time.Time, step Step, p Params) bool {
 	return at.Sub(time.Unix(w.LastUsedAt, 0)) < ttl
 }
 
-// loopRequests is how many requests the next instruction is expected to take:
-// the mean of the session's last loops, drawn towards the weights' default. An
-// agent that works alone for thirty requests at a time pays a step's prices
-// thirty times and its cache write once, where a chat pays both once.
+// loopRequests is how many requests the current instruction is still expected
+// to take. The caller supplies the Forecast value.
 func (m *Memory) loopRequests(p Params) float64 {
-	requests, loops := p.RequestsPerInstr*p.LoopWeight, p.LoopWeight
-	for index := max(0, len(m.Records)-recentLoops); index < len(m.Records); index++ {
-		if n := m.Records[index].Requests; n > 0 {
-			requests += float64(n)
-			loops++
-		}
+	if p.RequestsPerInstr > 0 {
+		return p.RequestsPerInstr
 	}
-	return requests / loops
+	return 0
 }
 
 // cacheTerms are the one-time cost of writing the prompt on the candidate's

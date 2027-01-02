@@ -98,12 +98,6 @@ func (f *FileStorage) HandoffPenalty(fromModel, toModel string) (float64, bool) 
 	return e.Value, ok
 }
 
-// RemainingTurnPrior implements LookupTable.
-func (f *FileStorage) RemainingTurnPrior(intentOrDomain string) (float64, bool) {
-	e, ok := f.Get(RemainingTurnPriorKey(intentOrDomain))
-	return e.Value, ok
-}
-
 // Set implements LookupTableStorage.
 func (f *FileStorage) Set(key Key, entry Entry) error {
 	f.mu.Lock()

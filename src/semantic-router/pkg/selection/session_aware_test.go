@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection/lookuptable"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 )
 
 func TestSessionAwareSelectorPropagatesBasePolicyRejection(t *testing.T) {
@@ -582,8 +582,8 @@ func TestCacheCheckoutCostUsesConfiguredCacheWriteRate(t *testing.T) {
 
 func TestSessionAwareConfigNormalizesCacheBounds(t *testing.T) {
 	selector := NewSessionAwareSelector(&SessionAwareConfig{
-		MaxCacheCostMultiplier:    0.5,
-		RemainingTurnPriorHorizon: 0,
+		MaxCacheCostMultiplier: 0.5,
+		RemainingTurnsHorizon:  0,
 	})
 	defaults := DefaultSessionAwareConfig()
 	if selector.config.MaxCacheCostMultiplier != defaults.MaxCacheCostMultiplier {
@@ -593,41 +593,40 @@ func TestSessionAwareConfigNormalizesCacheBounds(t *testing.T) {
 			selector.config.MaxCacheCostMultiplier,
 		)
 	}
-	if selector.config.RemainingTurnPriorHorizon != defaults.RemainingTurnPriorHorizon {
+	if selector.config.RemainingTurnsHorizon != defaults.RemainingTurnsHorizon {
 		t.Fatalf(
 			"expected zero remaining-turn horizon to default to %d, got %d",
-			defaults.RemainingTurnPriorHorizon,
-			selector.config.RemainingTurnPriorHorizon,
+			defaults.RemainingTurnsHorizon,
+			selector.config.RemainingTurnsHorizon,
 		)
 	}
 }
 
 func TestSessionAwareConfigPreservesNeutralCacheMultiplier(t *testing.T) {
 	selector := NewSessionAwareSelector(&SessionAwareConfig{
-		MaxCacheCostMultiplier:    1,
-		RemainingTurnPriorHorizon: 1,
+		MaxCacheCostMultiplier: 1,
+		RemainingTurnsHorizon:  1,
 	})
 	if selector.config.MaxCacheCostMultiplier != 1 {
 		t.Fatalf("expected neutral cache multiplier to be preserved, got %.2f", selector.config.MaxCacheCostMultiplier)
 	}
-	if selector.config.RemainingTurnPriorHorizon != 1 {
-		t.Fatalf("expected positive remaining-turn horizon to be preserved, got %d", selector.config.RemainingTurnPriorHorizon)
+	if selector.config.RemainingTurnsHorizon != 1 {
+		t.Fatalf("expected positive remaining-turn horizon to be preserved, got %d", selector.config.RemainingTurnsHorizon)
 	}
 }
 
-func TestSessionAwareRemainingTurnPriorRaisesContinuationMass(t *testing.T) {
+func TestSessionAwareRemainingTurnsRaisesContinuationMass(t *testing.T) {
 	selector := NewSessionAwareSelector(&SessionAwareConfig{
-		MinTurnsBeforeSwitch:         0,
-		SwitchMargin:                 0,
-		StayBias:                     0,
-		PrefixCacheWeight:            0.2,
-		HandoffPenaltyWeight:         0,
-		DefaultHandoffPenalty:        0,
-		QualityGapMultiplier:         1,
-		MaxCacheCostMultiplier:       1,
-		RemainingTurnPriorWeight:     1,
-		RemainingTurnPriorHorizon:    8,
-		MinRemainingTurnPriorSamples: 3,
+		MinTurnsBeforeSwitch:   0,
+		SwitchMargin:           0,
+		StayBias:               0,
+		PrefixCacheWeight:      0.2,
+		HandoffPenaltyWeight:   0,
+		DefaultHandoffPenalty:  0,
+		QualityGapMultiplier:   1,
+		MaxCacheCostMultiplier: 1,
+		RemainingTurnsWeight:   1,
+		RemainingTurnsHorizon:  8,
 	})
 	selector.SetBaseSelector(stubSessionBase{
 		result: &SelectionResult{
@@ -640,19 +639,14 @@ func TestSessionAwareRemainingTurnPriorRaisesContinuationMass(t *testing.T) {
 			},
 		},
 	})
-	table := lookuptable.NewMemoryStorage()
-	if err := table.Set(lookuptable.RemainingTurnPriorKey("coding"), lookuptable.Entry{
-		Value:       6,
-		Source:      lookuptable.SourceReplayDerived,
-		SampleCount: 10,
-	}); err != nil {
-		t.Fatalf("set remaining turn prior: %v", err)
-	}
-	selector.SetLookupTable(table)
-
+	remaining := 5.0
 	result, err := selector.Select(context.Background(), &SelectionContext{
 		CategoryName:    "coding",
 		CandidateModels: []config.ModelRef{{Model: "current"}, {Model: "frontier"}},
+		Forecast: &forecast.Snapshot{Quantities: []forecast.Quantity{{
+			Name:  forecast.QuantityRemainingTurns,
+			Value: &remaining,
+		}}},
 		AgenticSession: &AgenticSessionContext{
 			ID:            "sess-prior",
 			TurnIndex:     0,
@@ -667,148 +661,16 @@ func TestSessionAwareRemainingTurnPriorRaisesContinuationMass(t *testing.T) {
 		t.Fatalf("Select returned error: %v", err)
 	}
 	if result.SelectedModel != "current" {
-		t.Fatalf("expected long remaining-turn prior to preserve current model, got %q", result.SelectedModel)
+		t.Fatalf("expected long remaining-turn forecast to preserve current model, got %q", result.SelectedModel)
 	}
 	if result.SessionPolicy == nil {
 		t.Fatal("expected session policy trace")
 	}
-	if !result.SessionPolicy.RemainingTurnPriorOK || result.SessionPolicy.RemainingTurnPrior != 6 {
-		t.Fatalf("expected remaining-turn prior in trace, got %#v", result.SessionPolicy)
+	if result.SessionPolicy.RemainingTurns != 5 {
+		t.Fatalf("expected remaining turns 5, got %.4f", result.SessionPolicy.RemainingTurns)
 	}
-	if result.SessionPolicy.RemainingTurnsEstimate != 6 {
-		t.Fatalf("expected first-turn remaining estimate 6, got %.4f", result.SessionPolicy.RemainingTurnsEstimate)
-	}
-	if result.SessionPolicy.ContinuationMass < 0.74 {
-		t.Fatalf("expected prior to lift continuation mass, got %.4f", result.SessionPolicy.ContinuationMass)
-	}
-	if result.SessionPolicy.RemainingTurnPriorSource != lookuptable.SourceReplayDerived ||
-		result.SessionPolicy.RemainingTurnPriorSampleCount != 10 {
-		t.Fatalf("expected replay-derived prior provenance in trace, got %#v", result.SessionPolicy)
-	}
-	mapped := result.SessionPolicy.ToMap()
-	if mapped["remaining_turn_prior_sample_count"] != 10 {
-		t.Fatalf("expected mapped sample count, got %#v", mapped["remaining_turn_prior_sample_count"])
-	}
-}
-
-func TestSessionAwareRemainingTurnPriorRejectsLowReplaySampleCount(t *testing.T) {
-	selector := NewSessionAwareSelector(&SessionAwareConfig{
-		MinTurnsBeforeSwitch:         0,
-		SwitchMargin:                 0,
-		StayBias:                     0,
-		PrefixCacheWeight:            0.2,
-		HandoffPenaltyWeight:         0,
-		DefaultHandoffPenalty:        0,
-		QualityGapMultiplier:         1,
-		MaxCacheCostMultiplier:       1,
-		RemainingTurnPriorWeight:     1,
-		RemainingTurnPriorHorizon:    8,
-		MinRemainingTurnPriorSamples: 3,
-	})
-	selector.SetBaseSelector(stubSessionBase{
-		result: &SelectionResult{
-			SelectedModel: "frontier",
-			Score:         0.55,
-			Method:        MethodMultiFactor,
-			AllScores: map[string]float64{
-				"current":  0.50,
-				"frontier": 0.55,
-			},
-		},
-	})
-	table := lookuptable.NewMemoryStorage()
-	if err := table.Set(lookuptable.RemainingTurnPriorKey("coding"), lookuptable.Entry{
-		Value:       6,
-		Source:      lookuptable.SourceReplayDerived,
-		SampleCount: 1,
-	}); err != nil {
-		t.Fatalf("set remaining turn prior: %v", err)
-	}
-	selector.SetLookupTable(table)
-
-	result, err := selector.Select(context.Background(), &SelectionContext{
-		CategoryName:    "coding",
-		CandidateModels: []config.ModelRef{{Model: "current"}, {Model: "frontier"}},
-		AgenticSession: &AgenticSessionContext{
-			ID:            "sess-low-sample-prior",
-			TurnIndex:     0,
-			PreviousModel: "current",
-			HistoryTokens: 0,
-			ContextTokens: 8192,
-			CacheWarmth:   1,
-			CacheWarmthOK: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("Select returned error: %v", err)
-	}
-	if result.SelectedModel != "frontier" {
-		t.Fatalf("expected low-sample replay prior to be ignored, got %q", result.SelectedModel)
-	}
-	if result.SessionPolicy.RemainingTurnPriorOK {
-		t.Fatalf("expected low-sample prior to be rejected, got %#v", result.SessionPolicy)
-	}
-	if result.SessionPolicy.RemainingTurnPriorRejected != "low_sample_count" {
-		t.Fatalf("expected low-sample rejection reason, got %#v", result.SessionPolicy)
-	}
-}
-
-func TestSessionAwareRemainingTurnPriorTrustsConfigOverrideWithoutSamples(t *testing.T) {
-	selector := NewSessionAwareSelector(&SessionAwareConfig{
-		MinTurnsBeforeSwitch:         0,
-		SwitchMargin:                 0,
-		StayBias:                     0,
-		PrefixCacheWeight:            0.2,
-		HandoffPenaltyWeight:         0,
-		DefaultHandoffPenalty:        0,
-		QualityGapMultiplier:         1,
-		MaxCacheCostMultiplier:       1,
-		RemainingTurnPriorWeight:     1,
-		RemainingTurnPriorHorizon:    8,
-		MinRemainingTurnPriorSamples: 3,
-	})
-	selector.SetBaseSelector(stubSessionBase{
-		result: &SelectionResult{
-			SelectedModel: "frontier",
-			Score:         0.55,
-			Method:        MethodMultiFactor,
-			AllScores: map[string]float64{
-				"current":  0.50,
-				"frontier": 0.55,
-			},
-		},
-	})
-	table := lookuptable.NewMemoryStorage()
-	if err := table.Set(lookuptable.RemainingTurnPriorKey("coding"), lookuptable.Entry{
-		Value:  6,
-		Source: lookuptable.SourceConfigOverride,
-	}); err != nil {
-		t.Fatalf("set remaining turn prior: %v", err)
-	}
-	selector.SetLookupTable(table)
-
-	result, err := selector.Select(context.Background(), &SelectionContext{
-		CategoryName:    "coding",
-		CandidateModels: []config.ModelRef{{Model: "current"}, {Model: "frontier"}},
-		AgenticSession: &AgenticSessionContext{
-			ID:            "sess-config-prior",
-			TurnIndex:     0,
-			PreviousModel: "current",
-			HistoryTokens: 0,
-			ContextTokens: 8192,
-			CacheWarmth:   1,
-			CacheWarmthOK: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("Select returned error: %v", err)
-	}
-	if result.SelectedModel != "current" {
-		t.Fatalf("expected config override prior to preserve current model, got %q", result.SelectedModel)
-	}
-	if !result.SessionPolicy.RemainingTurnPriorOK ||
-		result.SessionPolicy.RemainingTurnPriorSource != lookuptable.SourceConfigOverride {
-		t.Fatalf("expected config override prior in trace, got %#v", result.SessionPolicy)
+	if result.SessionPolicy.ContinuationMass < 0.62 {
+		t.Fatalf("expected forecast to lift continuation mass, got %.4f", result.SessionPolicy.ContinuationMass)
 	}
 }
 

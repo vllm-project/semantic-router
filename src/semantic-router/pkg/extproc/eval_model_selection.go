@@ -259,6 +259,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 			return evalSelectionUnavailable(prepareErr.Error())
 		}
 	}
+	r.refreshForecast(requestContext, requestContext.VSRSelectedModel)
 	selectionContext := &selection.SelectionContext{
 		Query:               input.Query,
 		DecisionName:        decision.Name,
@@ -269,6 +270,7 @@ func (r *OpenAIRouter) selectEvalCandidate(
 		CandidateIterations: decision.CandidateIterations,
 		InputTokens:         input.ContextTokenCount,
 		CandidateDemands:    requestContext.AutomaticCandidateDemands,
+		Forecast:            requestContext.Forecast,
 	}
 	if requestContext.learningPreview != nil {
 		selectionContext.SessionID = requestContext.SessionID

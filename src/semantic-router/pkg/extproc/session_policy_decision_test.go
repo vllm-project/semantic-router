@@ -316,6 +316,7 @@ func TestInlinePriorsAreThePolicysRates(t *testing.T) {
 // careful reasoning: the deeper cue stands in for the pace answer, the policy
 // keeps to the moves up the ladder, and the record says it fell back.
 func TestAPaceCueStandsInForAMissingPace(t *testing.T) {
+	loadSessionForecastModel(t)
 	sessiontelemetry.ResetRouterSessionMemoryForTesting()
 	t.Cleanup(sessiontelemetry.ResetRouterSessionMemoryForTesting)
 	withPace := strings.Replace(observedPolicyConfig(t), "      systemone:\n", "      systemone:\n"+sessionQuestion(t, "pace.yaml", "pace"), 1)

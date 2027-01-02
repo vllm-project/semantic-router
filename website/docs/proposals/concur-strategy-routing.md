@@ -22,7 +22,7 @@ in view:
 | --- | --- | --- |
 | `static` | Configured order | Ignores the request |
 | `random` | Nothing | Ignores the request |
-| `multi_factor` | Catalog quality index per (model, effort), price, latency, load | Quality is the same for every request. Cost uses one configured `expected_output_tokens` for every candidate, and latency and load are read per model, so two efforts of one model differ only in catalog quality: the higher-scoring effort always wins. |
+| `multi_factor` | Catalog quality index per (model, effort), price, latency, load | Quality is the same for every request. Cost uses Forecast `next_output_tokens` for the request, and latency and load are read per model, so two efforts of one model differ only in catalog quality: the higher-scoring effort always wins. |
 | `systemone` | The request and one description per candidate | One `choice` question over all candidates. Its probabilities say which candidate fits best, not how likely each is to succeed, and they carry no cost. It requires unique models, so it cannot choose between efforts of one model. Adding a candidate changes the question for every other candidate. |
 | `routing_sampling` (Router Learning) | Online outcome evidence per model | Per model, not per request; the success-constrained work in [#3412](https://github.com/vllm-project/semantic-router/issues/3412) adds calibration but keeps that scope. |
 

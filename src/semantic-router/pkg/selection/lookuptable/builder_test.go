@@ -125,40 +125,6 @@ func TestBuilder_HandoffPenaltyIsolatedByRecipe(t *testing.T) {
 	}
 }
 
-func TestBuilder_RemainingTurnPrior(t *testing.T) {
-	// Two sessions under the same Decision, separated by >30 min.
-	// Session A: 3 turns, Session B: 5 turns, both in "support".
-	// avg = (3 + 5) / 2 = 4.0
-	base := time.Now()
-	gap := 31 * time.Minute // exceeds sessionWindowDuration → new session
-	records := []store.Record{
-		{Decision: "default", Category: "support", Timestamp: base},
-		{Decision: "default", Category: "support", Timestamp: base.Add(time.Second)},
-		{Decision: "default", Category: "support", Timestamp: base.Add(2 * time.Second)},
-		// Session B starts after a >30 min gap.
-		{Decision: "default", Category: "support", Timestamp: base.Add(gap)},
-		{Decision: "default", Category: "support", Timestamp: base.Add(gap + time.Second)},
-		{Decision: "default", Category: "support", Timestamp: base.Add(gap + 2*time.Second)},
-		{Decision: "default", Category: "support", Timestamp: base.Add(gap + 3*time.Second)},
-		{Decision: "default", Category: "support", Timestamp: base.Add(gap + 4*time.Second)},
-	}
-
-	m := lookuptable.NewMemoryStorage()
-	b := lookuptable.NewBuilder(m)
-	if err := b.PopulateFromRecords(records); err != nil {
-		t.Fatalf("PopulateFromRecords: %v", err)
-	}
-
-	v, ok := m.RemainingTurnPrior("support")
-	if !ok {
-		t.Fatal("remaining_turn_prior::support not found")
-	}
-	// avgLen = (3+5)/2 = 4.0; first-turn prior = avgLen - 1 = 3.0
-	if math.Abs(v-3.0) > 1e-9 {
-		t.Errorf("remaining_turn_prior(support) = %v, want 3.0", v)
-	}
-}
-
 func TestBuilder_ConfigOverrideNotOverwritten(t *testing.T) {
 	m := lookuptable.NewMemoryStorage()
 

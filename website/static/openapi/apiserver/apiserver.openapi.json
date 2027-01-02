@@ -21424,23 +21424,11 @@
                                       "honored"
                                     ]
                                   },
-                                  "remaining_turn_prior": {
+                                  "remaining_turns": {
                                     "type": "number"
                                   },
-                                  "remaining_turn_prior_ok": {
+                                  "remaining_turns_known": {
                                     "type": "boolean"
-                                  },
-                                  "remaining_turn_prior_rejected": {
-                                    "type": "string"
-                                  },
-                                  "remaining_turn_prior_sample_count": {
-                                    "type": "integer"
-                                  },
-                                  "remaining_turn_prior_source": {
-                                    "type": "string"
-                                  },
-                                  "remaining_turns_estimate": {
-                                    "type": "number"
                                   },
                                   "rescue": {
                                     "nullable": true,
@@ -21743,23 +21731,11 @@
                                       "honored"
                                     ]
                                   },
-                                  "remaining_turn_prior": {
+                                  "remaining_turns": {
                                     "type": "number"
                                   },
-                                  "remaining_turn_prior_ok": {
+                                  "remaining_turns_known": {
                                     "type": "boolean"
-                                  },
-                                  "remaining_turn_prior_rejected": {
-                                    "type": "string"
-                                  },
-                                  "remaining_turn_prior_sample_count": {
-                                    "type": "integer"
-                                  },
-                                  "remaining_turn_prior_source": {
-                                    "type": "string"
-                                  },
-                                  "remaining_turns_estimate": {
-                                    "type": "number"
                                   },
                                   "rescue": {
                                     "nullable": true,
@@ -22522,6 +22498,71 @@
                                   "model",
                                   "source",
                                   "verdict"
+                                ]
+                              },
+                              "forecast": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string"
+                                  },
+                                  "quantities": {
+                                    "nullable": true,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "algorithm": {
+                                          "type": "string"
+                                        },
+                                        "apply": {
+                                          "type": "boolean"
+                                        },
+                                        "confidence": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "consumer": {
+                                          "type": "string"
+                                        },
+                                        "horizon": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "p90": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        },
+                                        "scope": {
+                                          "type": "string"
+                                        },
+                                        "source": {
+                                          "type": "string"
+                                        },
+                                        "unit": {
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "nullable": true,
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "horizon",
+                                        "apply"
+                                      ]
+                                    }
+                                  },
+                                  "scope": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "mode"
                                 ]
                               },
                               "fusion_quorum": {
@@ -30223,23 +30264,11 @@
                                 "honored"
                               ]
                             },
-                            "remaining_turn_prior": {
+                            "remaining_turns": {
                               "type": "number"
                             },
-                            "remaining_turn_prior_ok": {
+                            "remaining_turns_known": {
                               "type": "boolean"
-                            },
-                            "remaining_turn_prior_rejected": {
-                              "type": "string"
-                            },
-                            "remaining_turn_prior_sample_count": {
-                              "type": "integer"
-                            },
-                            "remaining_turn_prior_source": {
-                              "type": "string"
-                            },
-                            "remaining_turns_estimate": {
-                              "type": "number"
                             },
                             "rescue": {
                               "nullable": true,
@@ -30542,23 +30571,11 @@
                                 "honored"
                               ]
                             },
-                            "remaining_turn_prior": {
+                            "remaining_turns": {
                               "type": "number"
                             },
-                            "remaining_turn_prior_ok": {
+                            "remaining_turns_known": {
                               "type": "boolean"
-                            },
-                            "remaining_turn_prior_rejected": {
-                              "type": "string"
-                            },
-                            "remaining_turn_prior_sample_count": {
-                              "type": "integer"
-                            },
-                            "remaining_turn_prior_source": {
-                              "type": "string"
-                            },
-                            "remaining_turns_estimate": {
-                              "type": "number"
                             },
                             "rescue": {
                               "nullable": true,
@@ -31321,6 +31338,71 @@
                             "model",
                             "source",
                             "verdict"
+                          ]
+                        },
+                        "forecast": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string"
+                            },
+                            "quantities": {
+                              "nullable": true,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "algorithm": {
+                                    "type": "string"
+                                  },
+                                  "apply": {
+                                    "type": "boolean"
+                                  },
+                                  "confidence": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "consumer": {
+                                    "type": "string"
+                                  },
+                                  "horizon": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "p90": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  },
+                                  "scope": {
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  },
+                                  "unit": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "nullable": true,
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "horizon",
+                                  "apply"
+                                ]
+                              }
+                            },
+                            "scope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "mode"
                           ]
                         },
                         "fusion_quorum": {

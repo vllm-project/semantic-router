@@ -53,12 +53,6 @@ func (m *MemoryStorage) HandoffPenalty(fromModel, toModel string) (float64, bool
 	return e.Value, ok
 }
 
-// RemainingTurnPrior implements LookupTable.
-func (m *MemoryStorage) RemainingTurnPrior(intentOrDomain string) (float64, bool) {
-	e, ok := m.Get(RemainingTurnPriorKey(intentOrDomain))
-	return e.Value, ok
-}
-
 // Set implements LookupTableStorage.
 func (m *MemoryStorage) Set(key Key, entry Entry) error {
 	m.mu.Lock()

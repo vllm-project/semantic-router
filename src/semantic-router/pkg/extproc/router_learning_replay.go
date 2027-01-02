@@ -182,12 +182,8 @@ func applyReplayProtectionDecision(out *routerreplay.LearningProtectionDiagnosti
 	out.DecisionReason = strings.TrimSpace(trace.DecisionReason)
 	out.MissingSignals = cloneLearningStringSlice(trace.MissingSignals)
 	out.ContinuationMass = trace.ContinuationMass
-	out.RemainingTurnPrior = trace.RemainingTurnPrior
-	out.RemainingTurnPriorOK = trace.RemainingTurnPriorOK
-	out.RemainingTurnsEstimate = trace.RemainingTurnsEstimate
-	out.RemainingTurnPriorSource = strings.TrimSpace(trace.RemainingTurnPriorSource)
-	out.RemainingTurnPriorSampleCount = trace.RemainingTurnPriorSampleCount
-	out.RemainingTurnPriorRejected = strings.TrimSpace(trace.RemainingTurnPriorRejected)
+	out.RemainingTurns = trace.RemainingTurns
+	out.RemainingTurnsKnown = trace.RemainingTurnsKnown
 	out.StayBias = trace.StayBias
 }
 

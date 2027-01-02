@@ -391,7 +391,6 @@ global:
           cache_economics:
             enabled: true                # 默认
             cache_ttl_seconds: 300       # 默认
-            default_remaining_turns: 3   # 默认
 ```
 
 | 数值 | 含义 |
@@ -402,7 +401,7 @@ global:
 | rewrite cost | prefix ×（提议模型的缓存写入费率 − 提议模型的缓存读取费率）：提议模型的第一个请求要写入前缀，而不是读取它。上一个响应写入的是 1 小时缓存条目时，使用 1 小时写入费率。 |
 | saving | （current turn cost − proposed turn cost）× 剩余轮次。 |
 
-剩余轮次取自防护在适用时已读取的剩余轮次先验，否则取 `default_remaining_turns`。
+剩余轮次取自 Forecast 快照。Forecast 没有 `remaining_turns` 时，缓存经济性把这次切换交回启发式分数。
 
 满足以下任一条件时，切换照常进行：
 
@@ -430,6 +429,7 @@ global:
 | `cache_not_reported` | 后端没有报告缓存读取或写入。 |
 | `no_cache_price` | 某个模型没有 `pricing`，或者 `cached_input_per_1m` 和 `cache_write_per_1m` 都没有。 |
 | `currency_mismatch` | 两个模型以不同的币种计价。 |
+| `no_remaining_turns` | Forecast 没有剩余轮次预测。 |
 
 经济性不适用于被接受的释放、救援切换或硬性锁。在 `scope: session` 下，会话、每个子代理和每个旁路请求都会在 switch guard 运行之前保持在当前模型上，如[委派子代理的 Agent](#agents-that-delegate-to-subagents) 所述，因此经济性在空闲超时释放保持之后才适用。在 `scope: conversation` 下，每一次提议的切换都会被计价，包括子代理的切换。长上下文的价格档位不在模型之内。
 
@@ -446,7 +446,7 @@ global:
   "cache_age_seconds": 60,
   "cache_ttl_seconds": 300,
   "remaining_turns": 3,
-  "remaining_turns_source": "default",
+  "remaining_turns_source": "forecast",
   "current_turn_cost": 0.01965,
   "proposed_turn_cost": 0.017685,
   "rewrite_cost": 0.058995,

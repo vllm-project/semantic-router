@@ -9,6 +9,7 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/classification"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/forecast"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessionpolicy"
@@ -153,6 +154,15 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	params.ValueUSD, params.MarginUSD = request.policy.ValueUSD, request.policy.MarginUSD
 	if override := decision.SessionPolicy; override != nil && override.ValueUSD != nil {
 		params.ValueUSD = *override.ValueUSD
+	}
+	r.refreshForecast(ctx, selected)
+	if ctx.Forecast != nil {
+		if steps, ok := ctx.Forecast.Value(forecast.QuantityRemainingSteps); ok && steps > 0 {
+			params.RequestsPerInstr = steps
+		}
+		if output, ok := ctx.Forecast.Value(forecast.QuantityNextOutputTokens); ok && output > 0 {
+			params.OutputPerRequest = output
+		}
 	}
 	trace := request.memory.Decide(situation, params, loadSessionPriors(request.policy))
 	return &trace

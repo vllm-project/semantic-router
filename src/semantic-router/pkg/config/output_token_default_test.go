@@ -35,7 +35,7 @@ func TestAutomaticOutputPolicyCanonicalRoundTrip(t *testing.T) {
         algorithm:
           type: multi_factor
           multi_factor:
-            expected_output_tokens: 4096
+            weights: {cost: 1}
         plugins:
           - type: request_params
             configuration:
@@ -48,5 +48,5 @@ func TestAutomaticOutputPolicyCanonicalRoundTrip(t *testing.T) {
 	again, err := ParseYAMLBytes(encoded)
 	require.NoError(t, err)
 	require.True(t, again.Decisions[0].GetRequestParamsConfig().DefaultMaxTokens.IsAuto())
-	require.Equal(t, 4096, *again.Decisions[0].Algorithm.MultiFactor.ExpectedOutputTokens)
+	require.Equal(t, 1.0, again.Decisions[0].Algorithm.MultiFactor.Weights.Cost)
 }

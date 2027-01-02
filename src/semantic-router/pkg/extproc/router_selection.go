@@ -81,7 +81,6 @@ func buildMultiFactorSelectionConfig(decisionCfg *config.MultiFactorSelectionCon
 		return result
 	}
 
-	result.ExpectedOutputTokens = decisionCfg.ExpectedOutputTokens
 	if decisionCfg.Weights != nil {
 		result.Weights = selection.MultiFactorWeights{
 			Quality:       decisionCfg.Weights.Quality,
@@ -160,7 +159,7 @@ func buildLookupTable(cfg *config.RouterConfig, replayReader store.Reader) (look
 		"storage_path":         ltCfg.StoragePath,
 		"entry_count":          len(storage.All()),
 		"populate_from_replay": ltCfg.PopulateFromReplay,
-		"has_overrides":        len(ltCfg.QualityGaps)+len(ltCfg.HandoffPenalties)+len(ltCfg.RemainingTurnPriors) > 0,
+		"has_overrides":        len(ltCfg.QualityGaps)+len(ltCfg.HandoffPenalties) > 0,
 	})
 
 	cancel := func() {
@@ -231,10 +230,6 @@ func applyLookupTableOverrides(ltCfg config.LookupTableConfig, storage lookuptab
 	}
 	for _, o := range ltCfg.HandoffPenalties {
 		_ = storage.Set(lookuptable.HandoffPenaltyKey(o.FromModel, o.ToModel),
-			lookuptable.Entry{Value: o.Value, Source: lookuptable.SourceConfigOverride, UpdatedAt: now})
-	}
-	for _, o := range ltCfg.RemainingTurnPriors {
-		_ = storage.Set(lookuptable.RemainingTurnPriorKey(o.IntentOrDomain),
 			lookuptable.Entry{Value: o.Value, Source: lookuptable.SourceConfigOverride, UpdatedAt: now})
 	}
 }
