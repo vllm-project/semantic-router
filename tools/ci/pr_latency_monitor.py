@@ -26,12 +26,11 @@ QUEUE_END = "-*- Mergify Payload End -*-"
 REPO = "vllm-project/semantic-router"
 RUNBOOK_URL = (
     "https://github.com/vllm-project/semantic-router/blob/main/CONTRIBUTING.md"
-    "#troubleshoot-a-pr-workflow-with-no-jobs"
+    "#troubleshoot-the-merge-queue"
 )
 REQUIRED_APPROVALS = 2
 ZERO_JOB_MINUTES = 10
-MISSING_GATE_MINUTES = 10
-RECENT_DEQUEUE_MINUTES = 10
+CI_AUTHORIZATION_MINUTES = 120
 QUEUE_ADMISSION_MINUTES = 10
 QUEUE_NO_CHECK_MINUTES = 20
 QUEUE_AGE_MINUTES = 90
@@ -191,15 +190,20 @@ def alerts_for_approved_prs(client: GitHub, repo: str, now: datetime) -> dict[st
         )
         url = pr["html_url"]
         owner = (pr.get("user") or {}).get("login", "unknown")
-        if not pr_gate:
-            if minutes_since(approved_at, now) >= MISSING_GATE_MINUTES:
-                alerts[f"gate-missing:{number}:{head}"] = (
-                    f"Approved PR #{number} has no PR Gate after "
+        if not pr_gate or waiting_for_committer(pr_gate):
+            if minutes_since(approved_at, now) >= CI_AUTHORIZATION_MINUTES:
+                state = (
+                    "has no PR Gate"
+                    if not pr_gate
+                    else "is awaiting committer approval"
+                )
+                alerts[f"ci-authorization:{number}:{head}"] = (
+                    f"Approved PR #{number} {state} after "
                     f"{minutes_since(approved_at, now):.0f} min: {url} (author {owner}). "
-                    "Inspect the current-head Pull Request workflow before Mergify."
+                    "Inspect the current-head workflow and post `/ci run` if qualification is waiting for a committer."
                 )
             continue
-        if pr_gate.get("status") != "completed" or waiting_for_committer(pr_gate):
+        if pr_gate.get("status") != "completed":
             continue
         if pr_gate.get("conclusion") != "success":
             continue
@@ -210,15 +214,10 @@ def alerts_for_approved_prs(client: GitHub, repo: str, now: datetime) -> dict[st
             left_at = queue.get("left_at")
             reason = queue.get("dequeue_reason") or {}
             code = reason.get("code", "")
-            if (
-                left_at
-                and minutes_since(left_at, now) <= RECENT_DEQUEUE_MINUTES
-                and code
-                in {
-                    "INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS",
-                    "PULL_REQUEST_CANNOT_BE_UPDATED",
-                }
-            ):
+            if left_at and code in {
+                "INCOMPATIBILITY_WITH_BRANCH_PROTECTIONS",
+                "PULL_REQUEST_CANNOT_BE_UPDATED",
+            }:
                 alerts[f"queue-dequeued:{number}:{head}:{left_at}"] = (
                     f"PR #{number} was dequeued because {reason.get('label', code)}: "
                     f"{url} (author {owner}). Inspect Mergify's reason and the required PR Gate."
@@ -251,6 +250,29 @@ def alerts_for_approved_prs(client: GitHub, repo: str, now: datetime) -> dict[st
                 f"without a speculative check PR: {url} (author {owner}). Inspect queue activity."
             )
     return alerts
+
+
+def retain_dequeued_alerts(
+    client: GitHub, repo: str, previous: dict[str, str], current: dict[str, str]
+) -> dict[str, str]:
+    """Keep an existing dequeue incident until Mergify or the PR changes state."""
+    retained = {}
+    for key, message in previous.items():
+        if not key.startswith("queue-dequeued:") or key in current:
+            continue
+        _, number, _, left_at = key.split(":", 3)
+        pr = client.get(f"repos/{repo}/pulls/{number}")
+        if pr.get("state") != "open":
+            continue
+        comments = list(client.pages(f"repos/{repo}/issues/{number}/comments"))
+        queue = queue_payload(comments)
+        if (
+            queue
+            and queue.get("state") == "dequeued"
+            and queue.get("left_at") == left_at
+        ):
+            retained[key] = message
+    return retained
 
 
 def reconcile(previous: dict[str, str], current: dict[str, str]) -> list[str]:
@@ -321,12 +343,13 @@ def main() -> int:
 
     now = datetime.now(timezone.utc)
     client = GitHub()
-    current = alerts_for_queued_runs(client, args.repo, now)
-    current.update(alerts_for_approved_prs(client, args.repo, now))
     previous_state = (
         json.loads(args.state_file.read_text()) if args.state_file.exists() else {}
     )
     previous = previous_state.get("alerts", {})
+    current = alerts_for_queued_runs(client, args.repo, now)
+    current.update(alerts_for_approved_prs(client, args.repo, now))
+    current.update(retain_dequeued_alerts(client, args.repo, previous, current))
     messages = reconcile(previous, current)
     if args.dry_run:
         for message in messages:
