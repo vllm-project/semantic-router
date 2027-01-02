@@ -30,6 +30,7 @@ func (r *OpenAIRouter) handleRequestBody(
 ) (*ext_proc.ProcessingResponse, error) {
 	ctx.ProcessingStartTime = time.Now()
 	requestBody := v.RequestBody.GetBody()
+	ctx.rawRequestBody = requestBody
 	if isCountTokensRequest(ctx) {
 		requestBody = withCountTokensOutputLimit(requestBody)
 	}
@@ -213,6 +214,10 @@ func (r *OpenAIRouter) handleEntrypointModelRouting(request *llmprotocol.Request
 		"decision":       decisionName,
 		"selected_model": selectedModel,
 	})
+
+	if selectOnlyEnabled() {
+		return r.handleSelectOnlyEntrypoint(selectedModel, originalModel, decisionName, ctx)
+	}
 
 	matchedModel := selectedModel
 
