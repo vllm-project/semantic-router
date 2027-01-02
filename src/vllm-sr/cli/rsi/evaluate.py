@@ -41,6 +41,7 @@ def evaluate_candidate(
         data_path=data_path,
         measure_path=manifest,
         router_bin=_optional_path(paths.get("router_bin")),
+        campaign_workdir=workdir,
     )
     declared = (
         session.apply_scope(frozen_scope)

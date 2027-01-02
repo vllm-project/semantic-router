@@ -61,6 +61,7 @@ class EvaluationSession:
         data_path: Path | None = None,
         measure_path: Path | None = None,
         router_bin: Path | None = None,
+        campaign_workdir: Path | None = None,
     ) -> None:
         self.config_path = config_path
         self.source_root = source_root
@@ -77,6 +78,7 @@ class EvaluationSession:
         self.data_path = data_path
         self.measure_path = measure_path
         self.router_bin = router_bin
+        self.campaign_workdir = campaign_workdir
 
     def identity(self) -> dict[str, Any]:
         try:
@@ -331,6 +333,7 @@ class EvaluationSession:
             adapter_path=self._adapter_path(),
             data_path=self.data_path,
             measure_path=self.measure_path,
+            workdir=self.campaign_workdir or self.store.workdir,
         ).as_dict()
 
     def _adapter_path(self) -> Path | None:
