@@ -698,7 +698,9 @@ type RequestContext struct {
 	fallbackNeedsCompression bool
 	// firstDispatch has what the client asked for before anything was written for a
 	// model. Every model that is asked after the first one starts from that.
-	firstDispatch            *providerDispatch
+	firstDispatch *providerDispatch
+	// fallbackSystemPrompt is the system prompt FallbackRequest carries.
+	fallbackSystemPrompt     *appliedSystemPrompt
 	OriginalContextHistory   *contextcompression.HistorySnapshot
 	ContextRequestIR         *contextcompression.RequestIR
 	ContextHistorySteps      []contextcompression.TransformationStep
@@ -743,6 +745,9 @@ type RequestContext struct {
 	// contextPrefixBlocks counts the system-prompt blocks the context plugin
 	// prepended, so each source's lands after the ones before it.
 	contextPrefixBlocks int
+	// systemPromptApplied is the system prompt the system_prompt step last
+	// wrote into the dispatched request, nil for none.
+	systemPromptApplied *appliedSystemPrompt
 
 	// Memory retrieval tracking
 	// Stores formatted memory context to be injected after system prompt

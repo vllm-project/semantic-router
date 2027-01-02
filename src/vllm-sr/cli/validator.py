@@ -1,6 +1,7 @@
 """Configuration validator for vLLM Semantic Router."""
 
 from typing import Any, List
+from cli.algorithms import SystemPromptPluginConfig
 from cli.config_contract import iter_routing_profiles
 from cli.models import (
     UserConfig,
@@ -11,7 +12,6 @@ from cli.models import (
     RequestParamsPluginConfig,
     ResponseGuardPluginConfig,
     ToolsPluginConfig,
-    SystemPromptPluginConfig,
     HeaderMutationPluginConfig,
     RouterReplayPluginConfig,
     ContextPluginConfig,

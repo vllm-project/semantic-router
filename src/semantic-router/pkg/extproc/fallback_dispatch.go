@@ -763,6 +763,8 @@ type fallbackCandidate struct {
 	engine           *protocolcodec.Engine
 	// tracedMode and tracedReason are what the trace says of its reasoning.
 	tracedMode, tracedReason string
+	// systemPrompt is the system prompt request carries.
+	systemPrompt *appliedSystemPrompt
 }
 
 // takeOver has the reply, its record and the session's memory say how this candidate
@@ -840,6 +842,16 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		ctx.ProtocolDiagnostics = first.callerDiagnostics
 	}
 	r.applyDispatchReasoning(reqCopy, dispatch, &said)
+	// The request carries the prompt of the candidate it was prepared for;
+	// this candidate's model ref may set another.
+	carried := ctx.fallbackSystemPrompt
+	if ctx.FallbackRequest == nil {
+		carried = ctx.systemPromptApplied
+	}
+	systemPrompt, promptErr := r.swapCandidateSystemPrompt(ctx, reqCopy, carried, candidateModel)
+	if promptErr != nil {
+		return nil, fallback.EvaluationResult{CanFallback: true}, promptErr
+	}
 	// What the client asked for is back, and with it what the route limits of that.
 	if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
@@ -898,7 +910,7 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	notePlacedEffort(dispatch)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
-		engine: engine, projectedRequest: projected,
+		engine: engine, projectedRequest: projected, systemPrompt: systemPrompt,
 		tracedMode: said.VSRReasoningMode, tracedReason: said.VSRReasoningReason,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
 }

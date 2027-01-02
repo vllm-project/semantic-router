@@ -46,6 +46,14 @@ RETIRED_ALGORITHM_TYPES = frozenset(
 )
 
 
+class SystemPromptPluginConfig(BaseModel):
+    """Configuration for system_prompt plugin."""
+
+    enabled: bool | None = None
+    system_prompt: str | None = None
+    mode: Literal["replace", "insert"] | None = None
+
+
 class ModelRef(BaseModel):
     """Model reference in decision."""
 
@@ -60,6 +68,9 @@ class ModelRef(BaseModel):
     weight: float | None = None
     # The model's place on the decision's ladder, which retention.move moves along.
     rung: int | None = Field(default=None, ge=0)
+    # This model's layer of the decision's system_prompt plugin, merged over
+    # it field by field when the Router dispatches the request to this model.
+    system_prompt: SystemPromptPluginConfig | None = None
 
 
 class RatingsAlgorithmConfig(BaseModel):

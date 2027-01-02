@@ -106,6 +106,7 @@ func (r *OpenAIRouter) contextWindowVerdict(
 	if window <= 0 {
 		return contextFits, 0
 	}
+	decision = candidatePromptDecision(decision, model)
 	if ctx != nil && ctx.SemanticRequest != nil {
 		bound := requestContextByteBound(ctx, decision, false)
 		if bound < window {
@@ -307,7 +308,8 @@ func (r *OpenAIRouter) keepUnprovenContextModels(
 		if modelRefInEligibility(ref, eligible) {
 			continue
 		}
-		if verdict, _ := r.contextWindowVerdict(ctx, contextDecision(ctx), ref.Model, contextTokens); verdict == contextLikelyExceeds {
+		decision := candidatePromptDecision(contextDecision(ctx), candidateModelIdentity(ref))
+		if verdict, _ := r.contextWindowVerdict(ctx, decision, ref.Model, contextTokens); verdict == contextLikelyExceeds {
 			unproven = append(unproven, ref)
 		}
 	}
@@ -400,8 +402,7 @@ type promptShrink struct {
 
 func (s *promptShrink) add(decision *config.Decision) {
 	s.unbounded = s.unbounded || contextCompression(decision.Plugins) != nil
-	s.instructions = s.instructions || (decision.GetSystemPromptConfig() != nil && decision.IsSystemPromptEnabled() &&
-		decision.GetSystemPromptMode() != config.SystemPromptModeInsert)
+	s.instructions = s.instructions || promptMayReplace(decision)
 	s.tools = s.tools || decision.GetToolsConfig().ActivePolicy().EffectiveMode() == config.ToolsPolicyModeNone
 }
 
