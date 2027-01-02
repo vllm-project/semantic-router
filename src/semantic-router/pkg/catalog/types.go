@@ -53,6 +53,32 @@ type ProviderDefinitionPresentation struct {
 type Conformance struct {
 	Status     string `json:"status"`
 	VerifiedAt string `json:"verified_at,omitempty"`
+	// Checks records each client compatibility check run, or not run,
+	// against this provider.
+	Checks []ConformanceCheck `json:"checks,omitempty"`
+}
+
+// ConformanceCheck records what one client compatibility check exercised and
+// how its result was obtained: replayed from a protocol codec fixture,
+// observed live, or not run. A check that did not run never counts as passed.
+type ConformanceCheck struct {
+	// Router is the Router build's 40-hex source commit or a sha256: digest.
+	Router    string                 `json:"router"`
+	Client    ConformanceCheckClient `json:"client"`
+	Backend   string                 `json:"backend"`
+	Operation string                 `json:"operation"`
+	Stream    bool                   `json:"stream"`
+	Obtained  string                 `json:"obtained"`
+	// Fixture is the protocol codec testdata path a replayed check used, with
+	// #<case> for one named case of a golden file.
+	Fixture string `json:"fixture,omitempty"`
+}
+
+// ConformanceCheckClient names the client package as npm/<name>,
+// npm/@<scope>/<name> or pypi/<name>, and its exact version.
+type ConformanceCheckClient struct {
+	Package string `json:"package"`
+	Version string `json:"version"`
 }
 
 // CatalogModelRelationship describes how a creator's model is exposed by one

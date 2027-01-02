@@ -67,9 +67,24 @@ export interface CatalogProvider {
   conformance: {
     status: 'unverified' | 'fixture_verified' | 'live_verified'
     verified_at?: string
+    checks?: CatalogConformanceCheck[]
   }
   models?: CatalogModelBinding[]
   price_list?: CatalogPriceListEntry[]
+}
+
+// One client compatibility check: what it exercised and how its result was obtained.
+export interface CatalogConformanceCheck {
+  router: string
+  client: {
+    package: string
+    version: string
+  }
+  backend: string
+  operation: string
+  stream: boolean
+  obtained: 'replayed' | 'observed_live' | 'not_run'
+  fixture?: string
 }
 
 // The list price of a provider model ID that has no Model Card; never a model.

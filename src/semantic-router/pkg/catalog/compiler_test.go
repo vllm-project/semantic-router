@@ -2,6 +2,9 @@ package catalog
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -240,6 +243,50 @@ func TestLMStudioProviderContractFixture(t *testing.T) {
 	}
 	if provider.Conformance.Status != "live_verified" || provider.Conformance.VerifiedAt != "2026-12-02" {
 		t.Fatalf("conformance = %+v, want live_verified on 2026-12-02", provider.Conformance)
+	}
+}
+
+// The codec replays behind Ollama's and OpenRouter's conformance check the
+// frames each client protocol receives, but no client package has run against
+// either fixture set. So each provider records the OpenAI Python and
+// JavaScript clients, buffered and streamed, as not run: no fixture and no
+// result until those clients replay the fixtures.
+func TestOllamaAndOpenRouterRecordUnrunClientChecks(t *testing.T) {
+	registry, err := BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"npm/openai 7.82.1 openai/chat-completions@1#create stream=false",
+		"npm/openai 7.82.1 openai/chat-completions@1#create stream=true",
+		"pypi/openai 3.76.1 openai/chat-completions@1#create stream=false",
+		"pypi/openai 3.76.1 openai/chat-completions@1#create stream=true",
+	}
+	for id, backend := range map[string]string{"ollama": "ollama 0.40.17", "openrouter": "openrouter"} {
+		provider, ok := registry.Provider(id)
+		if !ok {
+			t.Fatalf("%s provider is missing", id)
+		}
+		var cells []string
+		for _, check := range provider.Conformance.Checks {
+			if check.Router == "" || check.Backend != backend {
+				t.Fatalf("%s check = %+v, want a Router build and backend %q", id, check, backend)
+			}
+			if check.Obtained != "not_run" || check.Fixture != "" {
+				t.Fatalf("%s check = %+v claims a result no client produced", id, check)
+			}
+			cells = append(cells, fmt.Sprintf("%s %s %s stream=%t",
+				check.Client.Package, check.Client.Version, check.Operation, check.Stream))
+		}
+		sort.Strings(cells)
+		if !reflect.DeepEqual(cells, want) {
+			t.Fatalf("%s client checks = %v, want %v", id, cells, want)
+		}
+
+		provider.Conformance.Checks[0].Obtained = "replayed"
+		if reloaded, _ := registry.Provider(id); reloaded.Conformance.Checks[0].Obtained != "not_run" {
+			t.Fatalf("%s lookup shares its client checks with the registry", id)
+		}
 	}
 }
 
