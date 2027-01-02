@@ -133,6 +133,9 @@ func (state *streamState) mergeStreamToolIdentity(current, incoming llmprotocol.
 		}
 		current.Namespace = incoming.Namespace
 	}
+	if incoming.HasExtraContent() && !current.HasExtraContent() {
+		current.ExtraContent = incoming.ExtraContent
+	}
 	return current, nil
 }
 
@@ -201,17 +204,7 @@ func (state *streamState) finalToolArguments(event llmprotocol.Event, kind llmpr
 			arguments = nil
 		}
 		if len(arguments) > 0 && string(arguments) != event.ToolCall.Arguments {
-			// A stream that ends mid-call closes the members the model finished:
-			// the final arguments replace the streamed fragments when they are
-			// exactly the close of that prefix, and anything else is an upstream
-			// that changed its mind.
-			if closed, ok := llmprotocol.TruncatedJSONObject(string(arguments), state.policy.Limits.JSONDepth); !ok || closed != event.ToolCall.Arguments {
-				return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_tool_arguments_mismatch", "upstream final tool arguments do not match streamed arguments", nil)
-			}
-			if state.closedToolArguments == nil {
-				state.closedToolArguments = make(map[int]string)
-			}
-			state.closedToolArguments[event.ItemIndex] = string(arguments)
+			return nil, llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_tool_arguments_mismatch", "upstream final tool arguments do not match streamed arguments", nil)
 		}
 		arguments = []byte(event.ToolCall.Arguments)
 	}
@@ -457,6 +450,7 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 			}
 		}
 	}
+	reconcileDerivedTotals(&current, update)
 	currentCounts := usageCounts(current)
 	updateCounts := usageCounts(update)
 	merged := make([]llmprotocol.TokenCount, len(currentCounts))
@@ -484,6 +478,7 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 			result.InputCacheWrite1h = llmprotocol.TokenCount{}
 		}
 	}
+	clearStaleOutputBreakdown(&result, update)
 	if update.InputTotal.Value == nil {
 		refreshInputTotal(&result)
 	}
@@ -499,6 +494,85 @@ func mergeMonotonicUsage(current, update llmprotocol.Usage) (llmprotocol.Usage, 
 func sameInputTotal(current, update llmprotocol.Usage) bool {
 	return current.InputTotal.Value != nil && update.InputTotal.Value != nil &&
 		update.InputUncached.Value != nil && *current.InputTotal.Value == *update.InputTotal.Value
+}
+
+// clearStaleOutputBreakdown drops retained output split fields when a later
+// update raises OutputTotal without repeating them. Otherwise an earlier
+// complete breakdown (for example reasoning=1, other=3 from completion=4)
+// would look smaller than the fresh total (10) and make ReconcileUsageTotals
+// pull the valid new total back down.
+func clearStaleOutputBreakdown(result *llmprotocol.Usage, update llmprotocol.Usage) {
+	if result.OutputTotal.Value == nil || result.OutputReasoning.Value == nil || result.OutputOther.Value == nil {
+		return
+	}
+	reasoning, other := *result.OutputReasoning.Value, *result.OutputOther.Value
+	if reasoning < 0 || other < 0 || reasoning > math.MaxInt64-other {
+		return
+	}
+	if reasoning+other >= *result.OutputTotal.Value {
+		return
+	}
+	if update.OutputReasoning.Value == nil {
+		result.OutputReasoning = llmprotocol.TokenCount{}
+	}
+	if update.OutputOther.Value == nil {
+		result.OutputOther = llmprotocol.TokenCount{}
+	}
+}
+
+// reconcileDerivedTotals lets a non-decreasing derived total produced by
+// ReconcileUsageTotals replace an earlier authoritative total (such as
+// Anthropic's provisional message_start output count or an earlier consistent
+// usage chunk) without tripping usage_evidence_decreased.
+func reconcileDerivedTotals(current *llmprotocol.Usage, update llmprotocol.Usage) {
+	reconcileDerivedTotal(
+		&current.OutputTotal,
+		update.OutputTotal,
+		effectiveTokenCount(current.OutputReasoning, update.OutputReasoning),
+		effectiveTokenCount(current.OutputOther, update.OutputOther),
+	)
+	reconcileDerivedTotal(
+		&current.Total,
+		update.Total,
+		effectiveTokenCount(current.InputTotal, update.InputTotal),
+		effectiveTokenCount(current.OutputTotal, update.OutputTotal),
+	)
+}
+
+func reconcileDerivedTotal(current *llmprotocol.TokenCount, update llmprotocol.TokenCount, parts ...llmprotocol.TokenCount) {
+	if current.Value == nil || update.Value == nil ||
+		current.Provenance != llmprotocol.UsageAuthoritative ||
+		update.Provenance != llmprotocol.UsageDerived ||
+		*update.Value < *current.Value {
+		return
+	}
+	if !derivedTotalMatchesParts(*update.Value, parts...) {
+		return
+	}
+	current.Provenance = llmprotocol.UsageDerived
+}
+
+func effectiveTokenCount(current, update llmprotocol.TokenCount) llmprotocol.TokenCount {
+	if update.Value != nil {
+		return update
+	}
+	return current
+}
+
+func derivedTotalMatchesParts(total int64, parts ...llmprotocol.TokenCount) bool {
+	var sum int64
+	known := false
+	for _, part := range parts {
+		if part.Value == nil {
+			continue
+		}
+		if usageEvidenceRank(part.Provenance) < usageEvidenceRank(llmprotocol.UsageDerived) || *part.Value < 0 || *part.Value > math.MaxInt64-sum {
+			return false
+		}
+		sum += *part.Value
+		known = true
+	}
+	return known && sum == total
 }
 
 // refreshInputTotal re-derives the input total from its buckets after an
@@ -595,73 +669,32 @@ func usageEvidenceRank(provenance llmprotocol.UsageProvenance) int {
 	}
 }
 
-func (state *streamState) finalize(reason error) ([]llmprotocol.Event, llmprotocol.Diagnostics, error) {
+func (state *streamState) finalize(reason error) ([]llmprotocol.Event, error) {
 	if state.terminal {
-		return nil, nil, nil
-	}
-	if events, diagnostics, repaired := state.repairCutToolCall(); repaired {
-		return events, diagnostics, nil
+		return nil, nil
 	}
 	if reason == nil {
 		reason = errors.New("upstream stream ended without a terminal event")
 	}
-	protocolError := streamFinalizationError(reason, "upstream stream ended before completion")
+	protocolError := streamFinalizationError(reason)
 	event, err := state.next(llmprotocol.Event{Type: llmprotocol.EventResponseFailed, Error: protocolError, StopReason: llmprotocol.StopError})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return []llmprotocol.Event{event}, nil, nil
+	return []llmprotocol.Event{event}, nil
 }
 
-// repairCutToolCall closes the one tool call whose arguments an upstream stream
-// end cut short without a limit signal. Its identity streamed complete and its
-// arguments stop inside a JSON object, so the members the model finished still
-// close into a valid call: the item completes with that close, and the stream
-// ends with the limit stop the output limit's own cut uses, plus an approximated
-// diagnostic naming the repair. The public Chat filter holds the streamed
-// fragments, so a same-format client sees only the closed call; a translated
-// client sees the close as the final arguments of the call it was already
-// reading. Several pending calls, a missing identity, or arguments that are not
-// a cut object keep the stream's failure.
-func (state *streamState) repairCutToolCall() ([]llmprotocol.Event, llmprotocol.Diagnostics, bool) {
-	if len(state.toolArguments) != 1 {
-		return nil, nil, false
-	}
-	index, arguments := -1, []byte(nil)
-	for itemIndex, pending := range state.toolArguments {
-		index, arguments = itemIndex, pending
-	}
-	members, ok := llmprotocol.TruncatedJSONObject(string(arguments), state.policy.Limits.JSONDepth)
-	if !ok {
-		return nil, nil, false
-	}
-	completed, err := state.next(llmprotocol.Event{
-		Type:      llmprotocol.EventOutputItemCompleted,
-		ItemIndex: index,
-		ToolCall:  &llmprotocol.ToolCall{Arguments: members},
-	})
-	if err != nil {
-		return nil, nil, false
-	}
-	terminal, err := state.next(llmprotocol.Event{Type: llmprotocol.EventResponseCompleted, StopReason: llmprotocol.StopMaxTokens})
-	if err != nil {
-		return nil, nil, false
-	}
-	diagnostics := appendDiagnostics(nil, llmprotocol.Diagnostics{{
-		Source: state.context.Source,
-		Field:  "tool_call.arguments",
-		Action: llmprotocol.DiagnosticApproximated,
-		Reason: "upstream ended the stream mid-call without a limit signal; the arguments were closed at the stream end",
-	}}, state.policy.Limits.Diagnostics)
-	return []llmprotocol.Event{completed, terminal}, diagnostics, true
-}
+// streamIncomplete is what a client reads of a stream that ended before its answer did.
+// The second sentence is OpenAI's: some clients go by an error's words whether they ask
+// again, such as the coding agent Pi.
+const streamIncomplete = "The upstream stream ended before completion. You can retry your request."
 
-func streamFinalizationError(reason error, incompleteMessage string) *llmprotocol.ProtocolError {
+func streamFinalizationError(reason error) *llmprotocol.ProtocolError {
 	var protocolError *llmprotocol.ProtocolError
 	if errors.As(reason, &protocolError) {
 		return protocolError
 	}
-	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", incompleteMessage, reason)
+	protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_incomplete", streamIncomplete, reason)
 	switch {
 	case errors.Is(reason, context.Canceled):
 		protocolError = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "stream_canceled", "stream was canceled", reason)

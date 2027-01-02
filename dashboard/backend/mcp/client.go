@@ -285,8 +285,10 @@ func coerceArgumentValue(value interface{}, schema map[string]interface{}) inter
 		}
 	case "string":
 		return coerceStringArgument(value)
-	case "number", "integer":
+	case "number":
 		return coerceNumberArgument(value)
+	case "integer":
+		return coerceIntegerArgument(value)
 	case "boolean":
 		return coerceBooleanArgument(value)
 	}
@@ -315,6 +317,7 @@ func coerceStringArgument(value interface{}) interface{} {
 	case json.Number:
 		return v.String()
 	case float64:
+		// %v would write 1000000 as 1e+06.
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	case int:
 		return fmt.Sprintf("%d", v)
@@ -337,28 +340,6 @@ func coerceStringArrayArgument(value []interface{}) interface{} {
 		}
 	}
 	return value
-}
-
-const maxSafeFloat64Int = 1 << 53
-
-func coerceNumberArgument(value interface{}) interface{} {
-	str, ok := value.(string)
-	if !ok {
-		return value
-	}
-
-	if intVal, err := strconv.ParseInt(str, 10, 64); err == nil {
-		if intVal > maxSafeFloat64Int || intVal < -maxSafeFloat64Int {
-			return intVal
-		}
-		return float64(intVal)
-	}
-
-	number, err := strconv.ParseFloat(str, 64)
-	if err != nil {
-		return value
-	}
-	return number
 }
 
 func unmarshalJSONUseNumber(data []byte, dst any) error {

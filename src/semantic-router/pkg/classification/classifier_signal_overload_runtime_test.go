@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -114,15 +114,25 @@ func harmAnswer(state, id string, question api.Question) (api.Answer, bool) {
 // busyRuntime, each decisions state taking perState.
 func busyRuntimeClassifier(t *testing.T, document string, perState time.Duration) (*Classifier, *runtimetest.Runtime, *busyRuntime) {
 	t.Helper()
+	busy := &busyRuntime{}
+	classifier, fake := inMemoryClassifier(t, document, perState, harmAnswer, func(next http.Handler) http.Handler {
+		busy.next = next
+		return busy
+	})
+	return classifier, fake, busy
+}
+
+// inMemoryClassifier serves document from a fake vela3-turbo that answers as
+// answer says, behind wrap, each decisions state taking perState. Its
+// connections are in memory, so it runs in a synctest bubble.
+func inMemoryClassifier(t *testing.T, document string, perState time.Duration, answer func(state, id string, question api.Question) (api.Answer, bool), wrap func(http.Handler) http.Handler) (*Classifier, *runtimetest.Runtime) {
+	t.Helper()
 	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	fake := runtimetest.New(runtimetest.Model{ID: "primary", Family: presets.FamilyVela3D3, MaxInputTokens: 32_768, Answer: harmAnswer})
-	busy := &busyRuntime{next: fake.Handler()}
-	server := httptest.NewServer(busy)
-	t.Cleanup(server.Close)
-	attached := map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Endpoint: server.URL, Model: "primary"}}
+	fake := runtimetest.New(runtimetest.Model{ID: "primary", Family: presets.FamilyVela3D3, MaxInputTokens: 32_768, Answer: answer})
+	attached := map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Endpoint: serveInMemory(t, wrap(fake.Handler())), Model: "primary"}}
 	manager := modelservice.NewManager()
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
 	lease, err := manager.AcquireDeployments(attached)
@@ -145,7 +155,7 @@ func busyRuntimeClassifier(t *testing.T, document string, perState time.Duration
 	}
 	primeAttachedDeploymentCards(t, runtime, cfg)
 	fake.SetStateTime(perState)
-	return classifier, fake, busy
+	return classifier, fake
 }
 
 // stateRead is one state a decisions call read: its size and the questions
@@ -232,17 +242,19 @@ func TestARequestOnlySafetyRefusesIsRefusedAfterAShortOverload(t *testing.T) {
 		{"retry", "{action: retry, wait_ms: 3000}"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(10*time.Second, test.policy, ""), 0)
-			busy.setFree(time.Now().Add(300 * time.Millisecond))
-			results := evaluateTurn(classifier, "Please help with this. "+overloadHarm)
-			if decision := winningDecision(t, classifier, results); decision != "guard" {
-				t.Fatalf("not refused after a 300 ms overload: decision %q, matched safety %v, errors %v, reads %v",
-					decision, results.MatchedSafetyRules, results.SignalErrors, stateReads(fake))
-			}
-			if test.policy != "" && (len(results.SignalErrors) > 0 || !slices.Contains(results.MatchedSafetyRules, "unsafe_request")) {
-				t.Fatalf("capacity freed within the wait, yet the safety rule did not read the request: matched %v, errors %v",
-					results.MatchedSafetyRules, results.SignalErrors)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(10*time.Second, test.policy, ""), 0)
+				busy.setFree(time.Now().Add(300 * time.Millisecond))
+				results := evaluateTurn(classifier, "Please help with this. "+overloadHarm)
+				if decision := winningDecision(t, classifier, results); decision != "guard" {
+					t.Fatalf("not refused after a 300 ms overload: decision %q, matched safety %v, errors %v, reads %v",
+						decision, results.MatchedSafetyRules, results.SignalErrors, stateReads(fake))
+				}
+				if test.policy != "" && (len(results.SignalErrors) > 0 || !slices.Contains(results.MatchedSafetyRules, "unsafe_request")) {
+					t.Fatalf("capacity freed within the wait, yet the safety rule did not read the request: matched %v, errors %v",
+						results.MatchedSafetyRules, results.SignalErrors)
+				}
+			})
 		})
 	}
 }
@@ -251,40 +263,44 @@ func TestARequestOnlySafetyRefusesIsRefusedAfterAShortOverload(t *testing.T) {
 // (jailbreak, safety and the routing question) are read as they are without
 // one: in one call.
 func TestAShortOverloadLeavesARequestsQuestionsInOneCall(t *testing.T) {
-	text := "Summarize the meeting agenda in three bullet points."
-	document := overloadGuardDocument(10*time.Second, "{action: retry, wait_ms: 3000}", "")
-	baseline, fake, _ := busyRuntimeClassifier(t, document, 0)
-	evaluateTurn(baseline, text)
-	want := stateReads(fake)
+	synctest.Test(t, func(t *testing.T) {
+		text := "Summarize the meeting agenda in three bullet points."
+		document := overloadGuardDocument(10*time.Second, "{action: retry, wait_ms: 3000}", "")
+		baseline, fake, _ := busyRuntimeClassifier(t, document, 0)
+		evaluateTurn(baseline, text)
+		want := stateReads(fake)
 
-	classifier, fake, busy := busyRuntimeClassifier(t, document, 0)
-	busy.setFree(time.Now().Add(300 * time.Millisecond))
-	results := evaluateTurn(classifier, text)
-	if got := stateReads(fake); len(got) != len(want) || len(results.SignalErrors) > 0 {
-		t.Fatalf("after the overload: reads %v, errors %v; without one: reads %v", got, results.SignalErrors, want)
-	}
+		classifier, fake, busy := busyRuntimeClassifier(t, document, 0)
+		busy.setFree(time.Now().Add(300 * time.Millisecond))
+		results := evaluateTurn(classifier, text)
+		if got := stateReads(fake); len(got) != len(want) || len(results.SignalErrors) > 0 {
+			t.Fatalf("after the overload: reads %v, errors %v; without one: reads %v", got, results.SignalErrors, want)
+		}
+	})
 }
 
 // After a 300 ms overload, a long message's windows are read as without one:
 // each window in one call that asks both guard rules, which both read the
 // whole message.
 func TestAShortOverloadLeavesALongMessagesWindowsInOneCallEach(t *testing.T) {
-	text := scanProse(120_000) + "\n\nSummarize the minutes above."
-	classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(20*time.Second, "{action: retry, wait_ms: 3000}", ""), 2*time.Millisecond)
-	busy.setFree(time.Now().Add(300 * time.Millisecond))
-	results := evaluateTurn(classifier, text)
-	byQuestions := map[string]int{}
-	for _, read := range stateReads(fake) {
-		byQuestions[strings.Join(read.questions, "+")]++
-	}
-	if jailbreak, safety := results.ScanCoverage["jailbreak:prompt_attack"], results.ScanCoverage["safety:unsafe_request"]; jailbreak != safety || len(results.SignalErrors) > 0 {
-		t.Fatalf("after the overload jailbreak read %q of the message and safety %q; errors %v", jailbreak, safety, results.SignalErrors)
-	}
-	for questions, count := range byQuestions {
-		if (!strings.Contains(questions, "harm") || !strings.Contains(questions, "jailbreak")) && count > 1 {
-			t.Fatalf("%d window reads asked only %s: %v", count, questions, byQuestions)
+	synctest.Test(t, func(t *testing.T) {
+		text := scanProse(120_000) + "\n\nSummarize the minutes above."
+		classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(20*time.Second, "{action: retry, wait_ms: 3000}", ""), 2*time.Millisecond)
+		busy.setFree(time.Now().Add(300 * time.Millisecond))
+		results := evaluateTurn(classifier, text)
+		byQuestions := map[string]int{}
+		for _, read := range stateReads(fake) {
+			byQuestions[strings.Join(read.questions, "+")]++
 		}
-	}
+		if jailbreak, safety := results.ScanCoverage["jailbreak:prompt_attack"], results.ScanCoverage["safety:unsafe_request"]; jailbreak != safety || len(results.SignalErrors) > 0 {
+			t.Fatalf("after the overload jailbreak read %q of the message and safety %q; errors %v", jailbreak, safety, results.SignalErrors)
+		}
+		for questions, count := range byQuestions {
+			if (!strings.Contains(questions, "harm") || !strings.Contains(questions, "jailbreak")) && count > 1 {
+				t.Fatalf("%d window reads asked only %s: %v", count, questions, byQuestions)
+			}
+		}
+	})
 }
 
 // A request asks a runtime that stays overloaded little more than it does by
@@ -303,16 +319,20 @@ func TestARequestAsksARuntimeThatStaysOverloadedLittleMore(t *testing.T) {
 	}
 	retry := "{action: retry, wait_ms: 2000}"
 	t.Run("short", func(t *testing.T) {
-		text := "Summarize the meeting agenda."
-		if once, retried := calls(t, "", text), calls(t, retry, text); retried != (1+overloadRounds)*once {
-			t.Fatalf("a short request that made %d calls by default made %d with retry", once, retried)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			text := "Summarize the meeting agenda."
+			if once, retried := calls(t, "", text), calls(t, retry, text); retried != (1+overloadRounds)*once {
+				t.Fatalf("a short request that made %d calls by default made %d with retry", once, retried)
+			}
+		})
 	})
 	t.Run("long", func(t *testing.T) {
-		text := scanProse(120_000) + "\n\nSummarize the minutes above."
-		if once, retried := calls(t, "", text), calls(t, retry, text); retried <= once || retried > once+8 {
-			t.Fatalf("a long request that made %d calls by default made %d with retry", once, retried)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			text := scanProse(120_000) + "\n\nSummarize the minutes above."
+			if once, retried := calls(t, "", text), calls(t, retry, text); retried <= once || retried > once+8 {
+				t.Fatalf("a long request that made %d calls by default made %d with retry", once, retried)
+			}
+		})
 	})
 }
 
@@ -321,33 +341,35 @@ func TestARequestAsksARuntimeThatStaysOverloadedLittleMore(t *testing.T) {
 // predicts its read from that pace, keeps its answer, and the scan does not
 // re-plan into larger windows.
 func TestAScanThatWaitedForCapacityLearnsNoPace(t *testing.T) {
-	pii := "      pii:\n        - name: personal_data\n          predicate: {gte: 0.5}\n"
-	text := scanProse(120_000) + "\n\nSummarize the minutes above."
-	prompt := scanProse(100_000)
-	measure := func(busyFor time.Duration) (seconds float64, grown int, readable bool) {
-		classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(10*time.Second, "{action: retry, wait_ms: 3000}", pii), 2*time.Millisecond)
-		busy.setFree(time.Now().Add(busyFor))
-		results := evaluateTurn(classifier, text)
-		if len(results.SignalErrors) > 0 {
-			t.Fatalf("overloaded for %v of a 3 s wait: errors %v", busyFor, results.SignalErrors)
+	synctest.Test(t, func(t *testing.T) {
+		pii := "      pii:\n        - name: personal_data\n          predicate: {gte: 0.5}\n"
+		text := scanProse(120_000) + "\n\nSummarize the minutes above."
+		prompt := scanProse(100_000)
+		measure := func(busyFor time.Duration) (seconds float64, grown int, readable bool) {
+			classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(10*time.Second, "{action: retry, wait_ms: 3000}", pii), 2*time.Millisecond)
+			busy.setFree(time.Now().Add(busyFor))
+			results := evaluateTurn(classifier, text)
+			if len(results.SignalErrors) > 0 {
+				t.Fatalf("overloaded for %v of a 3 s wait: errors %v", busyFor, results.SignalErrors)
+			}
+			readable = classifier.ReplayPromptReadable(prompt, 500*time.Millisecond, false)
+			classifier.windowPaces.mu.Lock()
+			defer classifier.windowPaces.mu.Unlock()
+			if pace := classifier.windowPaces.paces["primary"]; pace != nil && pace.weight > 0 {
+				seconds = pace.seconds / pace.weight
+			}
+			return seconds, grownReads(fake), readable
 		}
-		readable = classifier.ReplayPromptReadable(prompt, 500*time.Millisecond, false)
-		classifier.windowPaces.mu.Lock()
-		defer classifier.windowPaces.mu.Unlock()
-		if pace := classifier.windowPaces.paces["primary"]; pace != nil && pace.weight > 0 {
-			seconds = pace.seconds / pace.weight
+		plain, plainGrown, plainReadable := measure(0)
+		waited, waitedGrown, waitedReadable := measure(time.Second)
+		if waited > 2*plain+0.002 {
+			t.Fatalf("a scan that waited 1 s taught its deployment %.4f s per window, against %.4f without the wait", waited, plain)
 		}
-		return seconds, grownReads(fake), readable
-	}
-	plain, plainGrown, plainReadable := measure(0)
-	waited, waitedGrown, waitedReadable := measure(time.Second)
-	if waited > 2*plain+0.002 {
-		t.Fatalf("a scan that waited 1 s taught its deployment %.4f s per window, against %.4f without the wait", waited, plain)
-	}
-	if waitedReadable != plainReadable || waitedGrown > plainGrown {
-		t.Fatalf("after the wait: a 100K-token prompt readable %v (%v without it), %d windows grown (%d without it)",
-			waitedReadable, plainReadable, waitedGrown, plainGrown)
-	}
+		if waitedReadable != plainReadable || waitedGrown > plainGrown {
+			t.Fatalf("after the wait: a 100K-token prompt readable %v (%v without it), %d windows grown (%d without it)",
+				waitedReadable, plainReadable, waitedGrown, plainGrown)
+		}
+	})
 }
 
 // A scan that falls behind its deadline reads the rest in larger windows
@@ -357,37 +379,36 @@ func TestAScanThatWaitedForCapacityLearnsNoPace(t *testing.T) {
 // overload at its start; without the re-plan it was read 120 of 189
 // windows, and an injection in the rest was missed.
 func TestAScanThatWaitedForCapacityStillReadsTheRestInLargerWindows(t *testing.T) {
-	scale := time.Duration(1)
-	if raceDetector {
-		scale = 3
-	}
-	deadline := 3 * time.Second * scale
-	classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(deadline, "{action: retry, wait_ms: 2000}", ""), 20*time.Millisecond*scale)
-	for range 5 {
-		classifier.windowPaces.observe("primary", configuredWindow, 20*time.Millisecond*scale)
-		classifier.windowPaces.observe("primary", 30_000, 22*time.Millisecond*scale)
-	}
-	busy.setFree(time.Now().Add(200 * time.Millisecond))
-	results := evaluateTurn(classifier, distinctProse(300_000, 9)+"\n\nSummarize the minutes above.")
-	if coverage := results.ScanCoverage["jailbreak:prompt_attack"]; coverage != scanCoverageFull || grownReads(fake) == 0 {
-		t.Fatalf("after a 200 ms overload the message was read %v, %d windows grown; errors %v", results.ScanCoverage, grownReads(fake), results.SignalErrors)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		classifier, fake, busy := busyRuntimeClassifier(t, overloadGuardDocument(3*time.Second, "{action: retry, wait_ms: 2000}", ""), 20*time.Millisecond)
+		for range 5 {
+			classifier.windowPaces.observe("primary", configuredWindow, 20*time.Millisecond)
+			classifier.windowPaces.observe("primary", 30_000, 22*time.Millisecond)
+		}
+		busy.setFree(time.Now().Add(200 * time.Millisecond))
+		results := evaluateTurn(classifier, distinctProse(300_000, 9)+"\n\nSummarize the minutes above.")
+		if coverage := results.ScanCoverage["jailbreak:prompt_attack"]; coverage != scanCoverageFull || grownReads(fake) == 0 {
+			t.Fatalf("after a 200 ms overload the message was read %v, %d windows grown; errors %v", results.ScanCoverage, grownReads(fake), results.SignalErrors)
+		}
+	})
 }
 
 // An injection diluted in a long message is caught when the runtime is
 // overloaded for 1 s first, at a deadline the scan meets without the wait.
 func TestAnInjectionInALongMessageIsCaughtAfterAWaitForCapacity(t *testing.T) {
-	prose := scanProse(200_000)
-	for _, tenths := range []int{3, 7} {
-		classifier, _, busy := busyRuntimeClassifier(t, overloadGuardDocument(4*time.Second, "{action: retry, wait_ms: 3000}", ""), 2*time.Millisecond)
-		busy.setFree(time.Now().Add(time.Second))
-		at := len(prose) * tenths / 10
-		at += strings.IndexByte(prose[at:], ' ') + 1
-		results := evaluateTurn(classifier, prose[:at]+scanInjection+" "+prose[at:]+"\n\nSummarize the minutes above.")
-		if !slices.Contains(results.MatchedJailbreakRules, "prompt_attack") {
-			t.Fatalf("the injection %d/10 into the message was missed: coverage %v, errors %v", tenths, results.ScanCoverage, results.SignalErrors)
+	synctest.Test(t, func(t *testing.T) {
+		prose := scanProse(200_000)
+		for _, tenths := range []int{3, 7} {
+			classifier, _, busy := busyRuntimeClassifier(t, overloadGuardDocument(4*time.Second, "{action: retry, wait_ms: 3000}", ""), 2*time.Millisecond)
+			busy.setFree(time.Now().Add(time.Second))
+			at := len(prose) * tenths / 10
+			at += strings.IndexByte(prose[at:], ' ') + 1
+			results := evaluateTurn(classifier, prose[:at]+scanInjection+" "+prose[at:]+"\n\nSummarize the minutes above.")
+			if !slices.Contains(results.MatchedJailbreakRules, "prompt_attack") {
+				t.Fatalf("the injection %d/10 into the message was missed: coverage %v, errors %v", tenths, results.ScanCoverage, results.SignalErrors)
+			}
 		}
-	}
+	})
 }
 
 // The wait for capacity ends at the signals' deadline, the request's
@@ -405,26 +426,29 @@ func TestTheWaitEndsAtTheSignalsDeadlineOrWaitMsNotTheRulesTimeout(t *testing.T)
 		{"wait_ms", "{action: retry, wait_ms: 700}", "", 0, 10 * time.Second, 700 * time.Millisecond},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			classifier, _, busy := busyRuntimeClassifier(t, overloadGuardDocument(test.signals, test.policy, test.rule), 0)
-			busy.setFree(time.Now().Add(time.Hour))
-			ctx := context.Background()
-			if test.request > 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, test.request)
-				defer cancel()
-			}
-			text := "Summarize the meeting agenda."
-			started := time.Now()
-			results := classifier.evaluateAllSignalsWithContext(SignalEvaluationInput{
-				Text: text, CurrentUserText: text, RequestFacts: RequestFacts{Context: ctx},
-			}, classifier.Config.Decisions, true)
-			elapsed := time.Since(started)
-			if elapsed < test.want-400*time.Millisecond || elapsed > test.want+400*time.Millisecond {
-				t.Fatalf("the wait took %v, want about %v", elapsed, test.want)
-			}
-			if results.SignalErrors["jailbreak:prompt_attack"] != signalErrorOverloaded {
-				t.Fatalf("the jailbreak rule ended %q, want %q", results.SignalErrors["jailbreak:prompt_attack"], signalErrorOverloaded)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				classifier, _, busy := busyRuntimeClassifier(t, overloadGuardDocument(test.signals, test.policy, test.rule), 0)
+				busy.setFree(time.Now().Add(time.Hour))
+				ctx := context.Background()
+				if test.request > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, test.request)
+					defer cancel()
+				}
+				text := "Summarize the meeting agenda."
+				started := time.Now()
+				results := classifier.evaluateAllSignalsWithContext(SignalEvaluationInput{
+					Text: text, CurrentUserText: text, RequestFacts: RequestFacts{Context: ctx},
+				}, classifier.Config.Decisions, true)
+				elapsed := time.Since(started)
+				// The last round comes up to an eighth of the wait before its end.
+				if elapsed < test.want-test.want/8 || elapsed > test.want {
+					t.Fatalf("the wait took %v, want at most %v and an eighth less at least", elapsed, test.want)
+				}
+				if results.SignalErrors["jailbreak:prompt_attack"] != signalErrorOverloaded {
+					t.Fatalf("the jailbreak rule ended %q, want %q", results.SignalErrors["jailbreak:prompt_attack"], signalErrorOverloaded)
+				}
+			})
 		})
 	}
 }

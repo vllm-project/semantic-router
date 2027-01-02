@@ -147,7 +147,7 @@ func promptCacheKeyStateKey(ctx *RequestContext) string {
 	if ctx == nil || ctx.SemanticRequest == nil || requestBypassesRouting(ctx) {
 		return ""
 	}
-	return sessionKey(ctx, ctx.Routing.RecipeName(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
+	return sessionKey(ctx, ctx.Routing.SessionScope(), "prompt_cache_key", ctx.SemanticRequest.PromptCacheKey)
 }
 
 // promptCacheKeyModel returns the model that last served this request's
@@ -226,6 +226,7 @@ func recordRouterSessionUsageFromContext(
 		CacheReadsOnly:              usageReportsCacheReadsOnly(usage),
 		Apart:                       ctx.protectionKeyApart,
 		Timestamp:                   time.Now(),
+		Reservation:                 ctx.takeSessionReservation(),
 	})
 	recordRouterLearningUsageFromContext(ctx, usage, pricing, accounting)
 }
@@ -327,11 +328,7 @@ func estimatedCacheSavings(tokens int, pricing sessiontelemetry.TurnPricing) flo
 	if tokens <= 0 || pricing.PromptPer1M <= 0 {
 		return 0
 	}
-	cachedRate := pricing.CachedInputPer1M
-	if cachedRate < 0 {
-		cachedRate = 0
-	}
-	delta := pricing.PromptPer1M - cachedRate
+	delta := pricing.PromptPer1M - pricing.EffectiveCachedInputPer1M()
 	if delta <= 0 {
 		return 0
 	}

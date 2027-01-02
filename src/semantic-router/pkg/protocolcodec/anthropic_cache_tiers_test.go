@@ -61,7 +61,7 @@ func TestAnthropicPreservesCacheWriteTiersBuffered(t *testing.T) {
 	}
 }
 
-func TestAnthropicMismatchedCacheWriteTiersEmitsDiagnosticAndFallsBack(t *testing.T) {
+func TestAnthropicMismatchedCacheWriteTiersFallBackToTheAggregate(t *testing.T) {
 	engine := NewBuiltinEngine()
 	// Tiers sum to 10 (5 + 5), but aggregate is 30
 	wire := []byte(`{
@@ -88,7 +88,7 @@ func TestAnthropicMismatchedCacheWriteTiersEmitsDiagnosticAndFallsBack(t *testin
 	if err != nil {
 		t.Fatalf("DecodeResponse error: %v", err)
 	}
-	assertDiagnosticFields(t, diagnostics, "usage.cache_creation")
+	assertNotReported(t, diagnostics, "usage.cache_creation")
 
 	// Tiers should be unknown because of mismatch
 	if resp.Usage.InputCacheWrite5m.Value != nil || resp.Usage.InputCacheWrite1h.Value != nil {
@@ -99,12 +99,12 @@ func TestAnthropicMismatchedCacheWriteTiersEmitsDiagnosticAndFallsBack(t *testin
 		t.Fatalf("expected aggregate cache write 30, got: %v", resp.Usage.InputCacheWrite)
 	}
 
-	// Encoding back should fall back to 5m for aggregate write tokens and emit a diagnostic
+	// Encoding back should fall back to 5m for aggregate write tokens
 	result, err := engine.EncodeResponse(llmprotocol.AnthropicMessagesV1, resp, llmprotocol.Envelope{Format: llmprotocol.AnthropicMessagesV1})
 	if err != nil {
 		t.Fatalf("EncodeResponse error: %v", err)
 	}
-	assertDiagnosticFields(t, result.Diagnostics, "usage.cache_creation")
+	assertNotReported(t, result.Diagnostics, "usage.cache_creation")
 	if !bytes.Contains(result.Body, []byte(`"ephemeral_5m_input_tokens":30`)) {
 		t.Fatalf("fallback wire expected ephemeral_5m_input_tokens=30: %s", result.Body)
 	}
@@ -225,7 +225,7 @@ func TestAnthropicPreservesPartialTierEvidence(t *testing.T) {
 	}
 }
 
-func TestTargetEncodingEmitsOmissionForChatAndResponses(t *testing.T) {
+func TestCacheWriteTiersAreNoLossForChatAndResponses(t *testing.T) {
 	engine := NewBuiltinEngine()
 	resp := llmprotocol.Response{
 		Generation: 1,
@@ -254,13 +254,13 @@ func TestTargetEncodingEmitsOmissionForChatAndResponses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeResponse to Chat error: %v", err)
 	}
-	assertDiagnosticFields(t, chatResult.Diagnostics, "usage.cache_creation")
+	assertNotReported(t, chatResult.Diagnostics, "usage.cache_creation")
 
 	respResult, err := engine.EncodeResponse(llmprotocol.OpenAIResponsesV1, resp, llmprotocol.Envelope{})
 	if err != nil {
 		t.Fatalf("EncodeResponse to Responses error: %v", err)
 	}
-	assertDiagnosticFields(t, respResult.Diagnostics, "usage.cache_creation")
+	assertNotReported(t, respResult.Diagnostics, "usage.cache_creation")
 }
 
 func TestAnthropicPartialTier1hRoundTripPreservesKnownTier(t *testing.T) {

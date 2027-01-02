@@ -68,15 +68,6 @@ func newSystemOneTestClassifier(decider modelservice.Decider, rules ...config.Sy
 	return classifier
 }
 
-func newSignalResults() *SignalResults {
-	return &SignalResults{
-		SignalConfidences: map[string]float64{},
-		SignalValues:      map[string]float64{},
-		SignalErrors:      map[string]string{},
-		Metrics:           &SignalMetricsCollection{},
-	}
-}
-
 func usedRules(rules []config.SystemOneRule) map[string]bool {
 	used := map[string]bool{}
 	for _, rule := range rules {

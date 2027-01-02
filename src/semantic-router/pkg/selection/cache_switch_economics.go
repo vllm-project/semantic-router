@@ -113,7 +113,7 @@ func EvaluateCacheSwitch(in CacheSwitchInput) CacheSwitchEconomics {
 	}
 	out.CurrentTurnCost = modelpricing.Cost(warm, current)
 	out.ProposedTurnCost = modelpricing.Cost(warm, proposed)
-	out.RewriteCost = float64(out.CachedPrefixTokens) * math.Max(writeRate-math.Max(proposed.CachedInputPer1M, 0), 0) / 1_000_000
+	out.RewriteCost = float64(out.CachedPrefixTokens) * math.Max(writeRate-proposed.EffectiveCachedInputPer1M(), 0) / 1_000_000
 	out.Saving = out.RemainingTurns * (out.CurrentTurnCost - out.ProposedTurnCost)
 	out.Decision, out.Reason = cacheSwitchVerdict(out)
 	return out
@@ -176,7 +176,7 @@ func cacheSwitchUnknown(in CacheSwitchInput) string {
 // takes input for free.
 func hasCachePrice(rates modelpricing.Rates) bool {
 	return rates.IsConfigured() &&
-		(rates.CachedInputPer1M > 0 || rates.CacheWritePer1M != nil || rates.PromptPer1M <= 0)
+		(rates.CachedInputPer1M != nil || rates.CacheWritePer1M != nil || rates.PromptPer1M <= 0)
 }
 
 // ToMap is the replay shape of one priced switch.

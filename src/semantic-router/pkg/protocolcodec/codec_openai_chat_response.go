@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,36 +29,19 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 	response := decodeChatResponseEnvelope(wire)
 	response.Reported.Provider = reportedProvider(wire.Provider, policy.Limits)
 	var diagnostics llmprotocol.Diagnostics
+	if chatRepliesHaveExtraContent(wire.Choices) {
+		unknownFields = append(unknownFields, "choices[].message.extra_content")
+	}
 	appendUnknownFieldDiagnostics(&diagnostics, policy, llmprotocol.OpenAIChatV1, unknownFields)
 	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, map[string]bool{
-		"choices.message.tool_calls.function.TokenizedArguments": chatChoicesHaveTokenizedArguments(wire.Choices),
-		"choices.message.tool_calls.index":                       chatChoicesHaveToolCallIndex(wire.Choices),
-		"choices.message.provider_specific_fields":               chatChoicesHaveMessageProviderSpecificFields(wire.Choices),
-		"choices.provider_specific_fields":                       chatChoicesHaveProviderSpecificFields(wire.Choices),
-		"provider":                                               wire.Provider != nil,
-		"choices.native_finish_reason":                           chatChoicesHaveNativeFinishReason(wire.Choices),
-		"kv_transfer":                                            wire.hasLegacyKVTransferMetadata(),
-		"metadata":                                               wire.hasMetadata(),
-		"moderation":                                             len(wire.Moderation) > 0,
-		"x_groq":                                                 len(wire.XGroq) > 0,
-		"usage_breakdown":                                        wire.hasUsageBreakdown(),
-		"citations":                                              wire.hasCitations(),
-		"search_results":                                         wire.hasSearchResults(),
-	}, "response request metadata is not model output")
-	appendProviderFieldOmissions(&diagnostics, policy, llmprotocol.OpenAIChatV1, wire.vllmServingMetadata(), vllmServingMetadataReason)
-	if vllmMetadataPresent(wire.Stats) {
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "stats", lmStudioStatsReason)
-	}
-	if wire.hasTimeInfo() {
-		// A same-format response replays the original bytes, so unlike the
-		// shared family message this reason also states what the client sees.
-		appendProviderFieldOmission(&diagnostics, policy, llmprotocol.OpenAIChatV1, "time_info",
-			"provider serving timing metadata is not model output; a same-format replay forwards it unchanged")
-	}
-	if err := decodeChatChoices(wire, &response, policy); err != nil {
+		"moderation": carriesValue(wire.Moderation), "citations": carriesValue(wire.Citations),
+		"search_results": carriesValue(wire.SearchResults),
+	}, answerExtrasReason)
+	emptyAnswers, err := decodeChatChoices(wire, &response, policy)
+	if err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
-	if err := decodeChatResponseUsage(wire.Usage, &response, &diagnostics, policy); err != nil {
+	if err = decodeChatResponseUsage(wire.Usage, &response, policy.ResponseVendor); err != nil {
 		return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, err
 	}
 	// A same-format encode may replay the response byte-for-byte. OpenRouter's
@@ -75,10 +59,16 @@ func (OpenAIChatCodec) DecodeResponse(body []byte, policy llmprotocol.Policy) (l
 		if replay, public, err = publicChatResponseBody(body); err != nil {
 			return llmprotocol.Response{}, llmprotocol.Envelope{}, diagnostics, invalidProviderResponse("invalid_upstream_json", "upstream response JSON is invalid")
 		}
+		if len(emptyAnswers) > 0 {
+			// A reply that can't be edited is rendered again, which writes "" too.
+			replay, public = writeEmptyChatContent(replay, emptyAnswers)
+			needsReencode = !public
+		}
 	}
 	envelope := responseEnvelope(llmprotocol.OpenAIChatV1, replay, response.Generation, response.SourceStopReason, policy)
 	// Public bytes too large to keep are rendered again rather than forwarded.
 	envelope.ResponseReencodeRequired = needsReencode || public && len(envelope.Response) == 0
+	envelope.UndeclaredMembers = len(unknownFields) > 0
 	return response, envelope, diagnostics, nil
 }
 
@@ -134,82 +124,25 @@ func (wire chatResponseWire) hasLiteLLMDecorations() bool {
 		chatChoicesHaveMessageProviderSpecificFields(wire.Choices)
 }
 
-func chatChoicesHaveTokenizedArguments(choices []chatChoiceWire) bool {
-	for _, choice := range choices {
-		for _, call := range choice.Message.ToolCalls {
-			if call.Function.TokenizedArguments != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func chatChoicesHaveToolCallIndex(choices []chatChoiceWire) bool {
-	for _, choice := range choices {
-		for _, call := range choice.Message.ToolCalls {
-			if call.Index != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func decodeChatResponseUsage(
 	wire *chatUsageWire,
 	response *llmprotocol.Response,
-	diagnostics *llmprotocol.Diagnostics,
-	policy llmprotocol.Policy,
+	vendor llmprotocol.ResponseVendor,
 ) error {
 	if wire == nil {
 		return nil
 	}
-	usage, err := decodeChatUsage(*wire, policy.ResponseVendor)
+	usage, err := decodeChatUsage(*wire, vendor)
 	if err != nil {
 		return err
 	}
 	response.Usage = usage
-	appendProviderFieldOmissions(
-		diagnostics, policy, llmprotocol.OpenAIChatV1,
-		chatUsageFieldOmissions(*wire, "usage."), chatUsageOmissionReason,
-	)
 	return nil
 }
 
-const chatUsageOmissionReason = "provider accounting detail has no separate protocol-neutral bucket"
-
-// chatUsageFieldOmissions lists usage detail with no neutral bucket. Buffered
-// responses and final stream chunks share one usage wire, so they share this
-// inventory and report the same omissions under their own field prefix.
-func chatUsageFieldOmissions(wire chatUsageWire, prefix string) map[string]bool {
-	return map[string]bool{
-		prefix + "service_tier":                                         wire.ServiceTier != nil,
-		prefix + "compute_units":                                        len(wire.ComputeUnits) > 0,
-		prefix + "prompt_tokens_details.audio_tokens":                   wire.PromptTokensDetails != nil && wire.PromptTokensDetails.AudioTokens != 0,
-		prefix + "prompt_tokens_details.image_tokens":                   wire.PromptTokensDetails != nil && wire.PromptTokensDetails.ImageTokens != 0,
-		prefix + "prompt_tokens_details.video_tokens":                   wire.PromptTokensDetails != nil && wire.PromptTokensDetails.VideoTokens != nil,
-		prefix + "prompt_tokens_details.text_tokens":                    wire.PromptTokensDetails != nil && wire.PromptTokensDetails.TextTokens != 0,
-		prefix + "prompt_tokens_details.multimodal_tokens":              wire.PromptTokensDetails != nil && len(wire.PromptTokensDetails.MultimodalTokens) > 0,
-		prefix + "completion_tokens_details.accepted_prediction_tokens": wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.AcceptedPredictionTokens != 0,
-		prefix + "completion_tokens_details.audio_tokens":               wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.AudioTokens != 0,
-		prefix + "completion_tokens_details.image_tokens":               wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.ImageTokens != nil,
-		prefix + "completion_tokens_details.rejected_prediction_tokens": wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.RejectedPredictionTokens != 0,
-		prefix + "completion_tokens_details.text_tokens":                wire.CompletionTokensDetails != nil && wire.CompletionTokensDetails.TextTokens != 0,
-		prefix + "cost_in_usd_ticks":                                    wire.CostInUSDTicks != nil,
-		prefix + "num_sources_used":                                     wire.NumSourcesUsed != nil && *wire.NumSourcesUsed != 0,
-		prefix + "queue_time":                                           wire.QueueTime != nil,
-		prefix + "prompt_time":                                          wire.PromptTime != nil,
-		prefix + "completion_time":                                      wire.CompletionTime != nil,
-		prefix + "total_time":                                           wire.TotalTime != nil,
-		prefix + "cost":                                                 wire.Cost != nil,
-		prefix + "is_byok":                                              wire.IsBYOK != nil,
-		prefix + "cost_details":                                         wire.CostDetails != nil,
-		prefix + "server_tool_use":                                      wire.ServerToolUse != nil,
-		prefix + "prompt_cache_hit_tokens":                              wire.PromptCacheHitTokens != nil,
-		prefix + "prompt_cache_miss_tokens":                             wire.PromptCacheMissTokens != nil,
-	}
-}
+// answerExtrasReason names what a provider adds to the answer itself: where
+// it found it, and what moderation says about it.
+const answerExtrasReason = "sources and moderation results have no protocol-neutral representation"
 
 func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 	response := llmprotocol.Response{
@@ -231,15 +164,21 @@ func decodeChatResponseEnvelope(wire chatResponseWire) llmprotocol.Response {
 	return response
 }
 
-func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, policy llmprotocol.Policy) error {
+// decodeChatChoices also returns the indexes of the choices whose null content
+// it read as an empty answer.
+func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, policy llmprotocol.Policy) ([]int, error) {
 	choices, err := normalizedChatChoices(wire.Choices)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var emptyAnswers []int
 	for choiceIndex, choice := range choices {
 		item, err := decodeChatChoiceItem(choice, wire.ID, policy)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if chatNullReadAsEmptyAnswer(choice, item) {
+			emptyAnswers = append(emptyAnswers, choice.Index)
 		}
 		if choiceIndex == 0 {
 			response.Output = append(response.Output, item)
@@ -260,7 +199,32 @@ func decodeChatChoices(wire chatResponseWire, response *llmprotocol.Response, po
 		response.AlternativeStopReasons = append(response.AlternativeStopReasons, stop)
 		response.AlternativeSourceStopReasons = append(response.AlternativeSourceStopReasons, sourceStop)
 	}
-	return nil
+	return emptyAnswers, nil
+}
+
+// chatNullReadAsEmptyAnswer reports a choice whose null content became empty
+// text.
+func chatNullReadAsEmptyAnswer(choice chatChoiceWire, item llmprotocol.OutputItem) bool {
+	return !jsonFieldPresent(choice.Message.Content) && len(item.Content) == 1 &&
+		item.Content[0].Kind == llmprotocol.ContentText && item.Content[0].Text == ""
+}
+
+// writeEmptyChatContent writes "" for the null content of the choices with these
+// indexes and keeps the rest of the reply. A client sends the message back with
+// its next request, and there the Router refuses null content without a tool
+// call.
+func writeEmptyChatContent(reply []byte, indexes []int) ([]byte, bool) {
+	return editChatReplyMessages(reply, func(choice, message map[string]json.RawMessage) bool {
+		index := 0
+		if raw, found := choice["index"]; found && json.Unmarshal(raw, &index) != nil {
+			return false
+		}
+		if !slices.Contains(indexes, index) {
+			return false
+		}
+		message["content"] = json.RawMessage(`""`)
+		return true
+	})
 }
 
 func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmprotocol.Policy) (llmprotocol.OutputItem, error) {
@@ -272,17 +236,25 @@ func decodeChatChoiceItem(choice chatChoiceWire, responseID string, policy llmpr
 		return llmprotocol.OutputItem{}, err
 	}
 	item := llmprotocol.OutputItem{ID: message.ID, Role: message.Role, Content: message.Content}
-	if len(item.Content) == 0 && choice.FinishReason != nil && isProviderChatFinishReason(*choice.FinishReason) {
-		// Provider stops such as abort, error, model_length, repetition, or
-		// insufficient_system_resource can terminate before any token is emitted
-		// with message.content set to null. Represent the empty assistant reply
-		// as an empty text block so buffered validation accepts it.
+	if len(item.Content) == 0 && choice.FinishReason != nil && chatStopExplainsEmptyReply(*choice.FinishReason) {
+		// Represent the empty assistant reply as an empty text block, what
+		// message.content "" decodes to, so buffered validation accepts it.
 		item.Content = []llmprotocol.Content{{Kind: llmprotocol.ContentText, Text: ""}}
 	}
 	if item.ID == "" && policy.MissingStableIDs == llmprotocol.MissingIDGenerateStable {
 		item.ID = llmprotocol.StableID("chat-response", responseID, fmt.Sprint(choice.Index))
 	}
 	return item, nil
+}
+
+// chatStopExplainsEmptyReply reports a finish_reason that a reply with
+// message.content null and nothing else can end with. vLLM can send one when the
+// model ends its turn with nothing to say, or when the output limit cuts it
+// right after <tool_call>. Provider stops such as abort or error can also come
+// before the first token. A tool-call stop that names no call remains an invalid
+// reply.
+func chatStopExplainsEmptyReply(reason string) bool {
+	return isProviderChatFinishReason(reason) || llmprotocol.StopAllowsEmptyOutput(decodeChatStop(reason))
 }
 
 func decodeChatTokenLogprobs(wire *chatLogprobsWire) []llmprotocol.TokenLogprob {
@@ -338,8 +310,8 @@ func decodeChatUsage(wire chatUsageWire, vendor llmprotocol.ResponseVendor) (llm
 		}
 	}
 	if wire.CompletionTokensDetails != nil {
-		usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
-			wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, llmprotocol.UsageDerived)
+		usage.OutputTotal, usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
+			wire.PromptTokens, wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, wire.TotalTokens, llmprotocol.UsageDerived)
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	if vendor == llmprotocol.ResponseVendorOpenRouter {
@@ -352,19 +324,24 @@ func decodeChatUsage(wire chatUsageWire, vendor llmprotocol.ResponseVendor) (llm
 	return usage, nil
 }
 
-// splitOutputUsage splits an output total into reasoning and other tokens. A
-// reasoning count above the total is an upstream accounting inconsistency, not
-// a reason to reject the response, so the breakdown stays unknown and only the
-// total is kept. A negative count still fails validation.
-func splitOutputUsage(total, reasoning int64, otherProvenance llmprotocol.UsageProvenance) (llmprotocol.TokenCount, llmprotocol.TokenCount) {
-	if reasoning < 0 {
-		return authoritative(reasoning), unknownCount()
+// splitOutputUsage is an output total with its reasoning and other tokens. Some
+// providers, such as xAI, count what a model thought beside their output, and their
+// total is that of all three. It is output here, as it is with the others, and the sum
+// is the provider's own, or nobody would pay for it (authoritativeTerminalTokenCount). A
+// reasoning count that fits neither way is an upstream accounting inconsistency, not
+// a reason to reject the response, so the breakdown stays unknown and only the total
+// is kept. A negative count still fails validation.
+func splitOutputUsage(input, output, reasoning, total int64, otherProvenance llmprotocol.UsageProvenance) (outputTotal, outputReasoning, outputOther llmprotocol.TokenCount) {
+	switch {
+	case reasoning < 0:
+		return authoritative(output), authoritative(reasoning), unknownCount()
+	case reasoning > 0 && total-input-output == reasoning:
+		return authoritative(output + reasoning), authoritative(reasoning), authoritative(output)
+	case reasoning > output:
+		return authoritative(output), unknownCount(), unknownCount()
 	}
-	if reasoning > total {
-		return unknownCount(), unknownCount()
-	}
-	return authoritative(reasoning), llmprotocol.TokenCount{
-		Value: llmprotocol.Int64(total - reasoning), Provenance: otherProvenance,
+	return authoritative(output), authoritative(reasoning), llmprotocol.TokenCount{
+		Value: llmprotocol.Int64(output - reasoning), Provenance: otherProvenance,
 	}
 }
 
@@ -392,7 +369,6 @@ func (OpenAIChatCodec) EncodeResponse(response llmprotocol.Response, envelope ll
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	appendChatCacheCreationOmission(&diagnostics, policy, envelope.Format, response.Usage)
 	wire := chatResponseWire{ID: response.ID, Object: "chat.completion", Model: response.Model}
 	if !response.CreatedAt.IsZero() {
 		wire.Created = response.CreatedAt.Unix()

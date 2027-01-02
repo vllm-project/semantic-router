@@ -1,0 +1,42 @@
+name: Netlify Publish
+
+# vllm-sr.ai and recipes.vllm-sr.ai go live twice a day, not on every merge: Netlify bills each
+# production deploy, and a push builds neither (the ignore rule in both netlify.toml files).
+# Run this workflow by hand to publish at once, for a launch or an urgent fix.
+on:
+  schedule:
+    # 10:17 and 22:17 in UTC+8
+    - cron: "17 2,14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netlify-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.site }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - site: vllm-sr.ai
+            site_id: NETLIFY_SITE_ID
+          - site: recipes.vllm-sr.ai
+            site_id: NETLIFY_RECIPES_SITE_ID
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build main on Netlify and wait for it
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars[matrix.site_id] }}
+          SITE_NAME: ${{ matrix.site }}
+        run: python3 tools/ci/netlify_publish.py

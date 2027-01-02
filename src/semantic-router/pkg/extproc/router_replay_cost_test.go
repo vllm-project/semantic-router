@@ -138,7 +138,7 @@ func TestBuildReplayUsageCostIncludesCacheWrites(t *testing.T) {
 						Pricing: config.ModelPricing{
 							Currency:         "USD",
 							PromptPer1M:      1,
-							CachedInputPer1M: 0.1,
+							CachedInputPer1M: extprocFloat64Ptr(0.1),
 							CacheWritePer1M:  &selectedWriteRate,
 							CompletionPer1M:  6,
 						},
@@ -147,7 +147,7 @@ func TestBuildReplayUsageCostIncludesCacheWrites(t *testing.T) {
 						Pricing: config.ModelPricing{
 							Currency:         "USD",
 							PromptPer1M:      5,
-							CachedInputPer1M: 0.5,
+							CachedInputPer1M: extprocFloat64Ptr(0.5),
 							CacheWritePer1M:  &baselineWriteRate,
 							CompletionPer1M:  30,
 						},

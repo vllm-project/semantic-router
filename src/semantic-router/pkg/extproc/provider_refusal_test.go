@@ -182,6 +182,7 @@ func TestABufferedRefusalIsAskedOfAnotherVendorOnce(t *testing.T) {
 	require.Equal(t, []string{"refuse-model", "chat-only"}, call.called)
 	require.Contains(t, string(call.body), "ok from chat-only")
 	require.Equal(t, headers.FinishReasonRefusalRetried, call.header.Get(headers.VSRFinishReason))
+	require.NotContains(t, call.header.Get(headers.VSRWarnings), "stop_details", "nobody misses why the first answer was refused")
 	require.Equal(t, "other-chat", call.header.Get(headers.VSRSelectedModel))
 	require.Equal(t, "other-chat", call.record.SelectedModel)
 	require.Equal(t, "response_complete", call.record.TerminalReason)

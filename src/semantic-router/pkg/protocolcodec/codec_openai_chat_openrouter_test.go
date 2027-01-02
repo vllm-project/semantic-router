@@ -45,15 +45,12 @@ func TestOpenRouterBufferedReplyTranslatesAcrossClientFormats(t *testing.T) {
 					t.Errorf("public %s reply leaked %s: %s", target, forbidden, result.Body)
 				}
 			}
-			expectedDiagnostics := []string{
+			metadata := []string{
 				"provider", "choices.native_finish_reason", "usage.cost", "usage.is_byok",
 				"usage.cost_details", "usage.server_tool_use", "usage.prompt_tokens_details.video_tokens",
 				"usage.completion_tokens_details.image_tokens",
 			}
-			if target == llmprotocol.AnthropicMessagesV1 {
-				expectedDiagnostics = append(expectedDiagnostics, "usage.cache")
-			}
-			assertDiagnosticFields(t, result.Diagnostics, expectedDiagnostics...)
+			assertNotReported(t, result.Diagnostics, metadata...)
 		})
 	}
 }
@@ -144,15 +141,12 @@ func TestOpenRouterStreamRepeatFinishTranslatesAcrossClientFormats(t *testing.T)
 					t.Errorf("public %s stream leaked %s: %s", target, forbidden, public)
 				}
 			}
-			expectedDiagnostics := []string{
+			metadata := []string{
 				"stream.provider", "stream.choices.native_finish_reason", "stream.usage.cost",
 				"stream.usage.is_byok", "stream.usage.cost_details", "stream.usage.server_tool_use",
 				"stream.usage.prompt_tokens_details.video_tokens", "stream.usage.completion_tokens_details.image_tokens",
 			}
-			if target == llmprotocol.AnthropicMessagesV1 {
-				expectedDiagnostics = append(expectedDiagnostics, "usage.cache")
-			}
-			assertDiagnosticFields(t, diagnostics, expectedDiagnostics...)
+			assertNotReported(t, diagnostics, metadata...)
 		})
 	}
 }

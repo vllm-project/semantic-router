@@ -14,6 +14,14 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)
+		if cached := int(ctx.LooperIntermediateUsage.CachedInputTokens); cached > 0 {
+			usage.cachedPromptTokens += cached
+			usage.cachedPromptTokensReported = true
+		}
+		if written := int(ctx.LooperIntermediateUsage.CacheWriteTokens); written > 0 {
+			usage.cacheWriteTokens += written
+			usage.cacheWriteTokensReported = true
+		}
 		// The usage now spans the Looper's calls; the last call's charge is
 		// not their cost, nor its reasoning theirs, and its missing write count
 		// does not make the sum a reads-only receipt.
@@ -32,7 +40,7 @@ func responseUsageFromSemanticUsage(usage llmprotocol.Usage) responseUsageMetric
 		return invalidResponseTerminalUsage("authoritative_usage_invalid")
 	}
 	input, inputReported, inputOK := authoritativeTerminalTokenCount(usage.InputTotal)
-	output, outputReported, outputOK := authoritativeTerminalTokenCount(usage.OutputTotal)
+	output, outputReported, outputOK := settlementOutputTokenCount(usage)
 	total, totalReported, totalOK := settlementTotalTokenCount(usage, input, output)
 	cacheRead, cacheReadReported, cacheReadOK := authoritativeTerminalTokenCount(usage.InputCacheRead)
 	cacheWrite, cacheWriteReported, cacheWriteOK := authoritativeTerminalTokenCount(usage.InputCacheWrite)
@@ -83,6 +91,33 @@ func authoritativeTerminalTokenCount(count llmprotocol.TokenCount) (int, bool, b
 		return 0, true, false
 	}
 	return int(value), true, true
+}
+
+func settlementOutputTokenCount(usage llmprotocol.Usage) (int, bool, bool) {
+	if usage.OutputTotal.Value == nil {
+		return 0, false, usage.OutputTotal.Provenance == "" || usage.OutputTotal.Provenance == llmprotocol.UsageUnknown
+	}
+	value := *usage.OutputTotal.Value
+	maximum := int64(^uint(0) >> 1)
+	if value < 0 || value > maximum {
+		return 0, true, false
+	}
+	switch usage.OutputTotal.Provenance {
+	case llmprotocol.UsageAuthoritative:
+		return int(value), true, true
+	case llmprotocol.UsageDerived:
+		reasoning, reasoningReported, reasoningOK := authoritativeTerminalTokenCount(usage.OutputReasoning)
+		other, otherReported, otherOK := authoritativeTerminalTokenCount(usage.OutputOther)
+		if !reasoningOK || !otherOK || (!reasoningReported && !otherReported) {
+			return 0, true, false
+		}
+		if reasoning > int(^uint(0)>>1)-other || int(value) != reasoning+other {
+			return 0, true, false
+		}
+		return int(value), true, true
+	default:
+		return 0, true, false
+	}
 }
 
 func settlementTotalTokenCount(usage llmprotocol.Usage, input, output int) (int, bool, bool) {

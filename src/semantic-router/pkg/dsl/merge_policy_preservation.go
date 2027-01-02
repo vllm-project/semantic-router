@@ -84,7 +84,7 @@ func BaseDecisionFields() []string {
 // replacement keeps each from the base recipe of its name; the Dashboard
 // deploy keeps the same list.
 func BaseRecipeFields() []string {
-	return []string{"fallback", "hosted_tool_executors", "no_reading", "on_refusal"}
+	return []string{"fallback", "hosted_tool_executors", "no_reading", "on_refusal", "session_token_budget"}
 }
 
 // preserveBaseRecipeField carries a recipe field the DSL cannot express through

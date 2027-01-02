@@ -92,6 +92,9 @@ __all__ = ["Decision3Family", "Decision3Model"]
 
 BATCH_SIZE = 8
 VISION_TOWER = "vision"
+# Approximate text passes pad their width to a multiple of this when the padded shape replays a graph or
+# may still capture one, so many lengths share one captured graph (docs/records/decision3-buckets.md).
+BUCKET_TOKENS = 32
 # Device time one forward that merges requests should take, so a full queue is
 # answered over several short forwards instead of one long one; the running cost per token sizes it.
 COALESCED_FORWARD_SECONDS = 0.3
@@ -271,13 +274,13 @@ class Decision3Family(ModelFamily):
             **details.config["text_config"],
             "attention_mode": details.decision_config.get("attention_mode", "causal"),
         }
-        if details.weights == (gguf.WEIGHT,):
+        if gguf.detects(package.ref):
             return ModelSpec(
                 name=package.model_name,
                 backbone=BackboneSpec(
                     model_type="qwen3_5_text_gguf",
                     config=text,
-                    weight_files=(package.ref.root / gguf.WEIGHT,),
+                    weight_files=(package.ref.root / details.weights[0],),
                 ),
                 dtype=DtypePolicy(autocast=None, bf16_resident=False),
                 max_input_tokens=package.max_input_tokens,
@@ -352,7 +355,17 @@ class Decision3Family(ModelFamily):
     ) -> Decision3Model:
         """A ``Decision3Model``, or a ``StateOnceModel`` for a package whose layout is state-once."""
         decision = package.details["package"].decision_config
-        return self.load_as(package, spec, engine_model, model_class_of(decision))
+        strict = self.options.model_options.get("strict_image_batches", False)
+        if not isinstance(strict, bool):
+            raise PackageError("options.strict_image_batches must be a boolean")
+        if strict and (pkg.is_state_once(decision) or VISION_TOWER not in spec.towers):
+            raise PackageError(
+                "options.strict_image_batches requires a vision model with per-question states"
+            )
+        model = self.load_as(package, spec, engine_model, model_class_of(decision))
+        if strict:
+            model.strict_batches = _image_request
+        return model
 
     def load_as(
         self,
@@ -388,9 +401,22 @@ class Decision3Family(ModelFamily):
             if held == "bfloat16"
             else "float32"
         )
-        readout = load_file(str(root / "readout.safetensors"))["weight"].to(
-            engine_model.device, getattr(torch, readout_dtype)
+        embedded = (
+            details.manifest.get("gguf_readout")
+            and spec.backbone.model_type == "qwen3_5_text_gguf"
         )
+        if embedded:
+            text = spec.backbone.config
+            readout = gguf.readout(
+                spec.backbone.weight_files[0],
+                decision["token_ids"],
+                text["vocab_size"],
+                text["hidden_size"],
+            )
+        else:
+            readout = load_file(str(root / "readout.safetensors"))["weight"].to(
+                engine_model.device, getattr(torch, readout_dtype)
+            )
         parameters = engine_model.parameter_count() + readout.numel()
         expected = package.manifest["parameters"]["loaded"]
         reads_images = VISION_TOWER in spec.towers
@@ -490,7 +516,7 @@ class Decision3Family(ModelFamily):
             licence=package.licence,
             parameters=parameters,
             dtype=(
-                "Q8_0/fp32-readout"
+                f"{package.model_name.removeprefix('d3-nano-')}/{'gguf' if embedded else 'fp32'}-readout"
                 if spec.backbone.model_type == "qwen3_5_text_gguf"
                 else (
                     "fp32"
@@ -541,6 +567,12 @@ class Decision3Family(ModelFamily):
                 },
             )
         return requests
+
+
+def _image_request(items: list[Item]) -> bool:
+    """Per-question D3 assigns the same state media to every row of a request."""
+    media = items[0].media if items else None
+    return media is not None and bool(media.images) and not media.videos
 
 
 def box_padding(options: Mapping[str, Any]) -> img.BoxPadding | None:
@@ -1125,10 +1157,11 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         """A batch that merges requests: rows of several requests, text rows and media rows in a pass each.
 
         The planner gives each lane its own batches, so a batch normally holds one. Text rows run packed where
-        the engine packs rows, else as one left-padded pass, as a request's text rows do. Media rows run in one
-        pass whatever their requests, the images of every request through the tower in one call and each
-        request's features copied into its rows (the exact path runs one copy per row, which rounds
-        differently). Each pass's time per token sizes its lane's later batches.
+        the engine packs rows, else as one left-padded pass, its width rounded up to ``BUCKET_TOKENS`` when that
+        shape replays a graph or may still capture one. Media rows run in one pass whatever their requests, the
+        images of every request through the tower in one call and each request's features copied into its rows
+        (the exact path runs one copy per row, which rounds differently). Each pass's time per token sizes its
+        lane's later batches.
         """
         out: list[list[float] | None] = [None] * len(items)
         for lane, run in (("text", self._text_pass), ("media", self._mixed_pass)):
@@ -1150,7 +1183,7 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
 
     def _text_pass(self, items: list[Item]) -> list[list[float] | None]:
         if not self._packs(items):
-            return self._pass(items)
+            return self._pass(items, BUCKET_TOKENS)
         ids, last = self._packed(items)
         return self._readout(items, ids, torch.ones_like(ids), last, None, packed=True)
 
@@ -1167,11 +1200,20 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
         ends = torch.tensor(list(itertools.accumulate(len(item.ids) for item in items)))
         return ids, ends - 1
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        """The gated adapters a text pass of ``items`` runs."""
+        return None
+
     def _padded(
-        self, items: list[Item]
+        self, items: list[Item], bucket: int = 1
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         width = max(len(item.ids) for item in items)
         rows = len(items)
+        bucketed = -(-width // bucket) * bucket
+        if bucketed != width and self.engine_model.replays_shape(
+            rows, bucketed, True, self._gate(items)
+        ):
+            width = bucketed
         ids = torch.full((rows, width), self.pad_id, dtype=torch.long)
         mask = torch.zeros((rows, width), dtype=torch.long)
         for row, item in enumerate(items):
@@ -1181,8 +1223,8 @@ class Decision3Model(DecisionModel[Item, list[float] | None]):
             mask[row, width - len(item.ids) :] = 1
         return ids, mask, torch.full((rows,), width - 1, dtype=torch.long)
 
-    def _pass(self, items: list[Item]) -> list[list[float] | None]:
-        ids, mask, last = self._padded(items)
+    def _pass(self, items: list[Item], bucket: int = 1) -> list[list[float] | None]:
+        ids, mask, last = self._padded(items, bucket)
         rows = len(items)
         shared = items[0].media
         images = None

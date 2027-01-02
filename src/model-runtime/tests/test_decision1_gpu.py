@@ -34,7 +34,13 @@ from vllm_srun.plugins.base import (  # noqa: E402
 from vllm_srun.runtime import Runtime  # noqa: E402
 from vllm_srun.testing.decision1 import write_package  # noqa: E402
 
-from .test_gpu_fast_path import LENGTHS, _device, batch, qwen3_5  # noqa: E402
+from .test_gpu_fast_path import (  # noqa: E402
+    LENGTHS,
+    _device,
+    _skip_without_gated_delta_prep,
+    batch,
+    qwen3_5,
+)
 
 pytestmark = pytest.mark.gpu
 
@@ -72,6 +78,7 @@ def test_bf16_stream_fast_path_equals_eager(case):
     make, variants = CASES[case]
     reference = build(make(), variants, accelerator, device)
     assert reference.rotary_emb.inv_freq.dtype == torch.float32
+    _skip_without_gated_delta_prep(reference.kernels)
     fused = copy.deepcopy(reference)
     fused.kernels = reference.kernels
     assert fast.fused_unavailable(fused, fused.kernels) is None
