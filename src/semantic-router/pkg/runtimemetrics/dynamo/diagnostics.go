@@ -9,6 +9,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
 )
 
+// Dynamo publishes the last committed group's capacity under the model
+// label, even after withdrawal. Keep an ambiguous count out of admission
+// until it changes or the frontend restarts.
+type capacityGauge struct {
+	start  float64
+	blocks int
+}
+
 type observations struct {
 	rows     []runtimemetrics.Rank
 	booked   int
@@ -16,7 +24,7 @@ type observations struct {
 }
 
 // Join by worker ID first. A DP rank belongs to one worker, not a replica.
-func (p *pool) diagnostics(workers rankMetrics) (observations, error) {
+func (p *pool) diagnostics(workers rankMetrics, useCapacity bool) (observations, error) {
 	obs := observations{complete: len(p.ids) > 0}
 	for _, id := range p.ids {
 		if len(workers[id]) == 0 {
@@ -35,7 +43,7 @@ func (p *pool) diagnostics(workers rankMetrics) (observations, error) {
 				booked := uint64(count)
 				row.RouterInFlightRequests = &booked
 			}
-			if r.blocks != nil {
+			if useCapacity && r.blocks != nil {
 				setBlockUsage(&row, *r.blocks, p.values[totalBlocks], p.values[blockSize])
 			}
 			obs.rows = append(obs.rows, row)

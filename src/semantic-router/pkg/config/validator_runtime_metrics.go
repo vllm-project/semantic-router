@@ -13,6 +13,12 @@ func validateRuntimeMetrics(cfg *RuntimeMetricsConfig, path string) error {
 	if cfg == nil {
 		return nil
 	}
+	if cfg.Type != "vllm_router" && cfg.Type != "dynamo" {
+		return fmt.Errorf("%s.type must be vllm_router or dynamo", path)
+	}
+	if len(cfg.SchedulingEndpoints) > 0 && cfg.Type != "vllm_router" {
+		return fmt.Errorf("%s.scheduling_endpoints requires type vllm_router", path)
+	}
 	if len(cfg.SchedulingEndpoints) > 16 {
 		return fmt.Errorf("%s: at most 16 scheduling endpoints", path)
 	}
@@ -38,9 +44,6 @@ func validateRuntimeMetrics(cfg *RuntimeMetricsConfig, path string) error {
 		if strings.TrimSpace(alias) == "" || alias != strings.TrimSpace(alias) || strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) {
 			return fmt.Errorf("%s.model_ids must map nonempty aliases to exact served model IDs", path)
 		}
-	}
-	if cfg.Type != "vllm_router" && cfg.Type != "dynamo" {
-		return fmt.Errorf("%s.type must be vllm_router or dynamo", path)
 	}
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {

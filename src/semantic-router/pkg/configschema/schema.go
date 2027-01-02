@@ -133,6 +133,7 @@ func GenerateFromSource(repositoryRoot string) ([]byte, error) {
 
 	setCoreEnums(schema)
 	addExecutorSettingConditions(schema)
+	addRuntimeMetricsCondition(schema)
 	deployments := definitionProperty(schema, "CanonicalModelCatalog", "deployments")
 	if deployments == nil {
 		return nil, fmt.Errorf("canonical model deployment schema is missing")
@@ -485,6 +486,23 @@ func setDefinitionPropertyMinLength(root *jsonschema.Schema, definition, propert
 	if field := definitionProperty(root, definition, property); field != nil {
 		field.MinLength = &value
 	}
+}
+
+// Only vLLM Router has separate Program scheduler owners. Allow an empty
+// mapping for Dynamo, just as the Go validator does.
+func addRuntimeMetricsCondition(root *jsonschema.Schema) {
+	owner := root.Definitions["RuntimeMetricsConfig"]
+	if owner == nil {
+		return
+	}
+	dynamo := jsonschema.NewProperties()
+	dynamo.Set("type", &jsonschema.Schema{Const: "dynamo"})
+	limits := jsonschema.NewProperties()
+	limits.Set("scheduling_endpoints", &jsonschema.Schema{MaxProperties: new(uint64)})
+	owner.AllOf = append(owner.AllOf, &jsonschema.Schema{
+		If:   &jsonschema.Schema{Properties: dynamo, Required: []string{"type"}},
+		Then: &jsonschema.Schema{Properties: limits},
+	})
 }
 
 func addRouterLearningStateStoreCondition(root *jsonschema.Schema) {

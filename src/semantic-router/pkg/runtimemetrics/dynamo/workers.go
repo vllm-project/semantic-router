@@ -52,8 +52,8 @@ type targetGroup struct {
 }
 
 type groupInventory struct {
-	available *int
-	members   int
+	available, members int
+	hasAvailable       bool
 }
 
 type queueKey struct {
@@ -215,7 +215,11 @@ func (d *scrape) addInventory(p *pool, key string, labels map[string]string, n i
 		p.otherRoles = true
 		return nil
 	}
-	if labels["state"] != "available" {
+	state := labels["state"]
+	// An explicit pending/excluded count is inventory even if the frontend
+	// omits the zero available count. A worker ID alone is not a count.
+	unavailable := key == inventory && n > 0 && (state == "pending" || state == "excluded")
+	if state != "available" && !unavailable {
 		return nil
 	}
 	target := targetGroup{labels["target_namespace"], labels["target_component"], labels["target_endpoint"], labels["worker_type"]}
@@ -224,11 +228,15 @@ func (d *scrape) addInventory(p *pool, key string, labels map[string]string, n i
 		group = &groupInventory{}
 		p.groups[target] = group
 	}
+	if unavailable {
+		return nil
+	}
 	if key == inventory {
-		if group.available != nil || n > math.MaxInt-p.available {
+		if group.hasAvailable || n > math.MaxInt-p.available {
 			return errInvalidMetrics
 		}
-		group.available = &n
+		group.available = n
+		group.hasAvailable = true
 		p.available += n
 		return nil
 	}

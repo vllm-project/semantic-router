@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRuntimeMetricsConfigValidation(t *testing.T) {
 	valid := RuntimeMetricsConfig{Type: "vllm_router", Endpoint: "https://router.example/prefix", BearerTokenEnv: "ROUTER_TOKEN"}
@@ -49,5 +52,16 @@ func TestSchedulingOwnersAreExplicitAndBounded(t *testing.T) {
 				t.Fatal("invalid scheduler source accepted")
 			}
 		})
+	}
+}
+
+func TestDynamoRuntimeMetricsConfig(t *testing.T) {
+	cfg := &MultiFactorSelectionConfig{RuntimeMetrics: &RuntimeMetricsConfig{Type: "dynamo", Endpoint: "http://frontend:8000"}}
+	if err := validateDecisionMultiFactorAlgorithm("test", cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeMetrics.SchedulingEndpoints = map[string]string{"m": "http://owner"}
+	if err := validateDecisionMultiFactorAlgorithm("test", cfg); err == nil || !strings.Contains(err.Error(), "scheduling_endpoints") {
+		t.Fatalf("expected Dynamo to reject scheduling_endpoints, got %v", err)
 	}
 }

@@ -27,3 +27,26 @@ func TestDecisionMultiFactorWiresRuntimeMetrics(t *testing.T) {
 		t.Fatal("per-request selectors do not share cache")
 	}
 }
+
+func TestDecisionMultiFactorDynamoRuntimeMetrics(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/metrics" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `dynamo_frontend_model_ready{model="a"} 1
+dynamo_frontend_router_workers{model="a",worker_type="decode",state="pending"} 1
+dynamo_frontend_model_ready{model="b"} 1
+dynamo_frontend_router_workers{model="b",worker_type="decode",state="available"} 1
+dynamo_frontend_active_requests{model="b"} 2
+`)
+	}))
+	defer server.Close()
+	router := &OpenAIRouter{}
+	selector := router.newDecisionMultiFactorSelector(&config.MultiFactorSelectionConfig{
+		RuntimeMetrics: &config.RuntimeMetricsConfig{Type: "dynamo", Endpoint: server.URL},
+	})
+	result, err := selector.Select(t.Context(), &selection.SelectionContext{CandidateModels: []config.ModelRef{{Model: "a"}, {Model: "b"}}})
+	if err != nil || result.SelectedModel != "b" || !strings.Contains(result.Reasoning, "runtime_metrics=external") {
+		t.Fatalf("Dynamo runtime wiring: %+v %v", result, err)
+	}
+}

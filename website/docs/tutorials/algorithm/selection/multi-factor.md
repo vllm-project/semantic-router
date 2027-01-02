@@ -102,14 +102,25 @@ algorithm:
       load: 0.2
 ```
 
-A registered Source (for example the built-in `vllm_router` adapter) reads
-fleet health once per refresh interval and shares the observation between
-concurrent decisions using the same source. It matches the exact served
+The built-in `vllm_router` and `dynamo` adapters read fleet health once
+per refresh interval and share the observation between
+concurrent decisions using the same source. SR matches the exact served
 `model_id` to a candidate's model name. Set `model_ids` when SR uses aliases,
 mapping each alias to its served ID. Configure provider bindings to send each
 selected model to that same infrastructure router; the router continues to
 choose its replica and apply its native policies. No prompts are sent to the
 metrics endpoint.
+
+`on_error: fail` is the default when transport, authentication, decoding or
+freshness checks fail. `on_error: local` explicitly permits the original SR
+signal sources during an outage. It does not restore models excluded by a
+successful health observation. A failed refresh never renews old health data;
+an observation expires `refresh_millis` after the HTTP request started.
+Selection reasoning records `runtime_metrics=external` or
+`runtime_metrics=local:unavailable`. Omit `runtime_metrics` for the original
+behavior. Timeouts and refresh intervals default to 250 ms and 1000 ms.
+
+#### vLLM Router
 
 The load factor uses in-flight requests on healthy regular replicas divided by
 their replica count. `slo.max_inflight` uses the fleet total, including active
@@ -133,16 +144,8 @@ response observations. The worker's `cost` field is a relative placement
 factor, not a currency price. Router-wide latency histograms are not assigned
 to individual models. The adapter never substitutes these unrelated values.
 
-`on_error: fail` is the default when transport, authentication, decoding or
-freshness checks fail. `on_error: local` explicitly permits the original SR
-signal sources during an outage. It does not restore models excluded by a
-successful health observation. A failed refresh never renews old health data;
-an observation expires `refresh_millis` after the HTTP request started.
-Selection reasoning records `runtime_metrics=external` or
-`runtime_metrics=local:unavailable`. Omit `runtime_metrics` for the original
-behavior. Timeouts and refresh intervals default to 250 ms and 1000 ms.
-
-Optional model-scoped scheduler owners provide **analysis evidence**:
+Only `vllm_router` accepts nonempty `scheduling_endpoints`. These optional
+model-scoped scheduler owners provide **analysis evidence**.
 
 ```yaml
 runtime_metrics:
@@ -175,6 +178,44 @@ window means are not TTFT/TPOT percentiles; existing Programs' forecasts are
 not forecasts for a new request. Program/session/request identities are omitted
 from these analysis projections.
 
+#### NVIDIA Dynamo
+
+To use one Dynamo frontend, set `algorithm.multi_factor.runtime_metrics`
+as follows. Use the base URL of the frontend that serves the candidate models.
+
+```yaml
+runtime_metrics:
+  type: dynamo
+  endpoint: http://dynamo-frontend:8000
+  on_error: fail
+```
+
+SR reads `GET /metrics` directly and selects a model pool. Dynamo selects
+the worker. Omit `scheduling_endpoints`. The adapter supports aggregated
+workers, including those labeled `decode` by Dynamo 1.8. Disaggregated
+serving has not been verified.
+
+- **Health and load.** SR sums available workers across target groups for
+  each ready model. A pool with only pending or excluded workers has zero
+  healthy replicas. Other models remain eligible. Load uses complete worker
+  bookings per healthy replica, falling back to frontend active requests per
+  replica. The frontend active total feeds `slo.max_inflight`.
+- **Queue.** SR sums scheduler pending counts across policy classes and
+  rounds up after dividing by healthy replicas. Waiting for the first token
+  includes preprocessing. Missing pending counts leave queue depth unknown.
+- **KV capacity.** For a single group, SR uses the highest rank usage and
+  the smallest token headroom derived from router-tracked decode blocks.
+  Dynamo reports block size and capacity per model. During a rollout the
+  latest group can overwrite these gauges. When the scrape shows multiple
+  target groups or another worker role, SR leaves KV usage and headroom
+  unknown, even if the groups have identical hardware. A withdrawn group
+  can leave its block count behind. If SR observed the overlap, it keeps
+  that count out of admission while the same frontend reports it for the
+  model. A new SR instance cannot detect a rollout it never observed.
+  Health, load and queue checks still apply.
+
+#### Capacity and ranking
+
 Capacity evidence feeds **Validity → Admit → Rank**, not the weighted score.
 `weights.kv_pressure`, `headroom`, `queue`, and `cache_affinity` remain accepted
 for config compatibility and are ignored by scoring.
@@ -196,11 +237,9 @@ Program forecasts, rolling latency means and per-Program state stay
 Collecting a field does not establish a performance improvement.
 
 The selector depends on the `runtimemetrics.Source` interface and its normalized
-`Model` and `Pressure`. Backend JSON decoding, authentication, freshness and
-caching live in the adapter package (`runtimemetrics/vllmrouter`), which
-registers itself under `runtime_metrics.type`. Metrics describe an observation,
-not a reservation: concurrent selectors can make the same choice, and replica
-admission remains the backend router's responsibility.
+`Model` and `Pressure`. Each adapter decodes its backend's metrics. The
+shared cache coalesces refreshes. Concurrent selectors can make the same
+choice, and the backend router handles replica admission.
 
 ### Compose Admit with estimates / utility
 

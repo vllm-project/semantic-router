@@ -36,8 +36,9 @@ type Dynamo struct {
 	TokenEnv string
 	Client   *http.Client
 
-	mu       sync.Mutex
-	previous map[string]cacheSample
+	mu        sync.Mutex
+	previous  map[string]cacheSample
+	ambiguous map[string]capacityGauge
 }
 
 func newClient(timeout time.Duration) *http.Client {
@@ -85,8 +86,15 @@ func (f *Dynamo) readMetrics(ctx context.Context) ([]byte, time.Time, error) {
 		return nil, time.Time{}, fmt.Errorf("dynamo metrics status %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err != nil || len(body) > maxResponseBytes {
-		return nil, time.Time{}, fmt.Errorf("dynamo metrics response unreadable or too large")
+	if err != nil {
+		// Cache must let other callers retry a canceled refresh immediately.
+		if ctx.Err() != nil {
+			return nil, time.Time{}, ctx.Err()
+		}
+		return nil, time.Time{}, fmt.Errorf("dynamo metrics response unreadable")
+	}
+	if len(body) > maxResponseBytes {
+		return nil, time.Time{}, fmt.Errorf("dynamo metrics response too large")
 	}
 	return body, observed, nil
 }
@@ -110,9 +118,16 @@ func (f *Dynamo) snapshot(data *scrape, observed time.Time) (runtimemetrics.Snap
 		Scheduling: make(map[string]runtimemetrics.Scheduling),
 	}
 	next := make(map[string]cacheSample)
+	ambiguous := make(map[string]capacityGauge)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for name, p := range data.pools {
+		gauge := capacityGauge{start: data.start, blocks: p.values[totalBlocks]}
+		prev, seen := f.ambiguous[name]
+		uncertain := len(p.groups) > 1 || p.otherRoles || (seen && prev == gauge)
+		if uncertain {
+			ambiguous[name] = gauge
+		}
 		// Membership disappears on withdrawal. Traffic counters may survive it.
 		if len(p.groups) == 0 {
 			if p.values[ready] == 1 && !p.otherRoles {
@@ -123,7 +138,7 @@ func (f *Dynamo) snapshot(data *scrape, observed time.Time) (runtimemetrics.Snap
 		// Counts alone are usable. Once worker identities are reported,
 		// validate each group before joining bookings to the model.
 		for _, group := range p.groups {
-			if group.available == nil || (len(p.ids) > 0 && group.members != *group.available) {
+			if len(p.ids) > 0 && group.members != group.available {
 				return runtimemetrics.Snapshot{}, fmt.Errorf("dynamo inconsistent worker inventory")
 			}
 		}
@@ -131,7 +146,7 @@ func (f *Dynamo) snapshot(data *scrape, observed time.Time) (runtimemetrics.Snap
 			result.Models[name] = runtimemetrics.Model{Inflight: p.values[active]}
 			continue
 		}
-		ranks, err := p.diagnostics(data.workers)
+		ranks, err := p.diagnostics(data.workers, !uncertain)
 		if err != nil {
 			return runtimemetrics.Snapshot{}, err
 		}
@@ -153,5 +168,6 @@ func (f *Dynamo) snapshot(data *scrape, observed time.Time) (runtimemetrics.Snap
 		}
 	}
 	f.previous = next
+	f.ambiguous = ambiguous
 	return result, nil
 }
