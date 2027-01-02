@@ -495,7 +495,7 @@ var officialResponsesStreamMarkers = []map[string]any{
 	{
 		"type": "response.output_text.done", "sequence_number": 6,
 		"item_id": "item_1", "output_index": 0, "content_index": 0,
-		"text": "done", "logprobs": []any{}, "obfuscation": "padding",
+		"text": "done", "logprobs": []any{map[string]any{"token": "done", "logprob": -0.1, "top_logprobs": []any{}}}, "obfuscation": "padding",
 	},
 	{
 		"type": "response.content_part.done", "sequence_number": 7,

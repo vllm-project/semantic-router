@@ -1,4 +1,5 @@
-import { dslHeaderPattern, findBlockClose } from '@/lib/dslMutations'
+import { findDslBlockHeader } from '@/lib/dslHeaders'
+import { findBlockClose } from '@/lib/dslMutations'
 import type { ASTProgram, ASTProjectionMappingDecl, ASTSignalDecl, SymbolTable } from '@/types/dsl'
 import type { AvailableSignal } from './builderPageTypes'
 
@@ -101,6 +102,7 @@ export function chooseDefaultBuilderRoutingScope(ast: ASTProgram | null): string
 function hasDefaultRouting(ast: ASTProgram): boolean {
   return (
     Boolean(ast.strategy) ||
+    Boolean(ast.sessionNamespace) ||
     ast.candidateRequirements != null ||
     Object.keys(ast.modelBindings ?? {}).length > 0 ||
     (ast.signals?.length ?? 0) > 0 ||
@@ -146,14 +148,20 @@ export function mutateBuilderRecipeSource(
 ): string {
   if (!recipeName) return mutation(source)
 
-  const header = new RegExp(dslHeaderPattern('RECIPE', recipeName), 'm').exec(source)
+  const header = findDslBlockHeader(source, 'RECIPE', null, recipeName)
   if (!header) return source
 
-  const openBrace = header.index + header[0].length - 1
-  const closeBrace = findBlockClose(source, openBrace)
+  const closeBrace = findBlockClose(source, header.brace)
   if (closeBrace < 0) return source
 
-  const rawBody = source.slice(openBrace + 1, closeBrace)
+  // A comment after the header's brace stays on the header line.
+  let bodyStart = header.brace + 1
+  const headerLineEnd = source.indexOf('\n', bodyStart)
+  if (headerLineEnd >= 0 && headerLineEnd < closeBrace && /^[ \t]*(?:#.*)?\r?$/.test(source.slice(bodyStart, headerLineEnd))) {
+    bodyStart = source[headerLineEnd - 1] === '\r' ? headerLineEnd - 1 : headerLineEnd
+  }
+
+  const rawBody = source.slice(bodyStart, closeBrace)
   const bodyLines = rawBody
     .replace(/^\r?\n/, '')
     .replace(/\r?\n[ \t]*$/, '')
@@ -164,10 +172,10 @@ export function mutateBuilderRecipeSource(
     .map((line) => line.match(/^[ \t]*/)?.[0].length ?? 0)
   const indentSize = indents.length > 0 ? Math.min(...indents) : 2
   const indent = ' '.repeat(indentSize || 2)
+  // Removes up to indentSize of a line's own indentation, never part of its text.
+  const dedent = (line: string) => line.slice(Math.min(indentSize, line.match(/^[ \t]*/)![0].length))
   const dedented = bodyLines
-    .map((line, index) =>
-      line.trim() && !bodyContinues[index] ? line.slice(Math.min(indentSize, line.length)) : line,
-    )
+    .map((line, index) => (line.trim() && !bodyContinues[index] ? dedent(line) : line))
     .join('\n')
   const mutated = mutation(dedented).trim()
   const mutatedLines = mutated ? mutated.split('\n') : []
@@ -176,7 +184,7 @@ export function mutateBuilderRecipeSource(
     .map((line, index) => (line && !mutatedContinues[index] ? `${indent}${line}` : line))
     .join('\n')
 
-  return `${source.slice(0, openBrace + 1)}\n${reindented}\n${source.slice(closeBrace)}`
+  return `${source.slice(0, bodyStart)}\n${reindented}\n${source.slice(closeBrace)}`
 }
 
 export function summarizeBuilderRoutingScopes(

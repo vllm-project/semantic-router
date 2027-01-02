@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import gc
 import itertools
-from typing import Any, ClassVar
+from typing import Any, ClassVar, get_args
 
 import torch
 
+from ...placement import estimate_bytes
 from ...plugins.base import (
     Accelerator,
     DeviceInfo,
@@ -32,7 +33,26 @@ INSTALL_HINT = (
     "pip install './src/model-runtime[vllm]'"
 )
 ARCHITECTURES = {"qwen3": "Qwen3ForCausalLM", "qwen3_5_text": "Qwen3_5ForCausalLM"}
-GPU_MEMORY_UTILIZATION = 0.5
+
+
+def backbone_parameters(spec: ModelSpec) -> int:
+    backbone = spec.backbone
+    total = sum(
+        safetensors_elements(path, backbone.weight_prefix)
+        for path in backbone.weight_files
+    )
+    if backbone.lora is not None:
+        total += sum(safetensors_elements(path) for path in backbone.lora.weight_files)
+    return total
+
+
+def skip_vision_weights() -> None:
+    from vllm.model_executor.models.utils import WeightsMapper
+    from vllm.models.qwen3_5 import Qwen3_5ForCausalLM
+
+    Qwen3_5ForCausalLM.hf_to_vllm_mapper |= WeightsMapper(
+        orig_to_new_prefix={"model.visual.": None}
+    )
 
 
 class VllmModel(EngineModel):
@@ -44,13 +64,13 @@ class VllmModel(EngineModel):
         spec: ModelSpec,
         device: torch.device,
         device_info: DeviceInfo,
+        lora_request: Any = None,
     ):
         self.llm = llm
+        self.lora_request = lora_request
         self.device = device
         self.device_info = device_info
-        self.parameters = sum(
-            safetensors_elements(path) for path in spec.backbone.weight_files
-        )
+        self.parameters = backbone_parameters(spec)
         self.request_ids = itertools.count()
 
     def forward(self, batch: ForwardBatch) -> ForwardOutput:
@@ -76,6 +96,7 @@ class VllmModel(EngineModel):
                         prompt_token_ids=batch.input_ids[row, :length].tolist()
                     ),
                     PoolingParams(task="token_embed", use_activation=False),
+                    lora_request=self.lora_request,
                 )
             hidden: list[Any] = [None] * len(rows)
             while self.llm.has_unfinished_requests():
@@ -126,8 +147,7 @@ class VllmEngine(Engine):
         if backbone.model_type not in ARCHITECTURES:
             return f"the vllm engine has no {backbone.model_type!r} backbone"
         if (
-            backbone.weight_prefix
-            or backbone.lora is not None
+            (backbone.weight_prefix and backbone.lora is None)
             or backbone.branches
             or backbone.adapters
             or backbone.gated
@@ -151,11 +171,26 @@ class VllmEngine(Engine):
     ) -> VllmModel:
         from vllm import EngineArgs, LLMEngine
         from vllm.config import PoolerConfig
+        from vllm.config.lora import MaxLoRARanks
+        from vllm.lora.request import LoRARequest
         from vllm.usage.usage_lib import UsageContext
         from vllm.v1.executor import Executor
 
         dtype = spec.dtype.autocast or spec.dtype.gpu_weights or spec.dtype.weights
         target = accelerator.torch_device(device)
+        needed = estimate_bytes(spec, backbone_parameters(spec), device.accelerator)
+        assert device.total_memory is not None
+        lora = spec.backbone.lora
+        lora_args: dict[str, Any] = {}
+        if lora is not None:
+            ranks = (rank for rank in get_args(MaxLoRARanks) if rank >= lora.rank)
+            lora_args = {
+                "enable_lora": True,
+                "max_lora_rank": min(ranks, default=lora.rank),
+                "lora_split_k_reduction": "kernel",
+            }
+        if spec.backbone.weight_prefix:
+            skip_vision_weights()
         config = EngineArgs(
             model=str(spec.backbone.weight_files[0].parent),
             runner="pooling",
@@ -166,8 +201,9 @@ class VllmEngine(Engine):
             dtype=dtype,
             max_model_len=spec.max_input_tokens,
             enable_prefix_caching=False,
-            gpu_memory_utilization=GPU_MEMORY_UTILIZATION,
+            gpu_memory_utilization=needed / device.total_memory,
             additional_config={"compile_cache_device": str(target)},
+            **lora_args,
         ).create_engine_config(UsageContext.ENGINE_CONTEXT)
         config.device_config.device = target
         llm = LLMEngine(
@@ -176,4 +212,8 @@ class VllmEngine(Engine):
             log_stats=False,
             multiprocess_mode=False,
         )
-        return VllmModel(llm, spec, target, device)
+        lora_request = None
+        if lora is not None:
+            lora_request = LoRARequest(spec.name, 1, str(lora.weight_files[0].parent))
+            llm.add_lora(lora_request)
+        return VllmModel(llm, spec, target, device, lora_request)

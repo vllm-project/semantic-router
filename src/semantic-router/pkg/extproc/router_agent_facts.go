@@ -29,7 +29,7 @@ func agentFacts(ctx *RequestContext, cfg config.RouterLearningProtectionConfig) 
 	if agentID, _ := protectionAgentID(ctx, cfg); agentID != "" {
 		facts.Role = config.AgentRoleSubagent
 		facts.Type = subagentType(ctx, facts.Harness)
-	} else if sessionID, _ := protectionSessionID(ctx, cfg); sessionID != "" {
+	} else if sessionID, _ := namedSession(ctx, cfg); sessionID != "" {
 		facts.Role = config.AgentRoleMain
 	}
 	if class := harnessRequestClass(ctx, facts.Harness, facts.Role == config.AgentRoleSubagent); class != "" {

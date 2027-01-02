@@ -69,8 +69,9 @@ func NewRedisStore(config StoreConfig) (*RedisStore, error) {
 }
 
 // OpenRedisStore validates the configuration and creates a reusable client.
-// A Router that can start before Redis calls ConnectInBackground, and gates
-// Responses ingress and readiness on StartupReady.
+// A Router that can start before Redis calls ConnectInBackground, and gates the
+// Responses requests that need the store, and its first readiness, on
+// StartupReady.
 func OpenRedisStore(config StoreConfig) (*RedisStore, error) {
 	logging.ComponentEvent("responsestore", "redis_store_init_started", map[string]interface{}{
 		"cluster_mode":    config.Redis.ClusterMode,
