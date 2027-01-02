@@ -12,6 +12,7 @@ import {
 import { RefreshCw, ServerOff } from 'lucide-react'
 
 import {
+  Alert,
   Button,
   Card,
   CardAction,
@@ -288,10 +289,12 @@ export function HomeTrafficChart({
   range: HomeRange
 }) {
   const [metric, setMetric] = useState<Metric>('requests')
-  const windowFailed = !view && needsTrafficWindow(traffic.aggregate) && traffic.windowError
+  const fallbackFailed = needsTrafficWindow(traffic.aggregate) && traffic.windowError
+  const windowFailed = !view && fallbackFailed
   const unavailable = Boolean(
     traffic.unavailable || (traffic.error && !traffic.aggregate) || windowFailed,
   )
+  const refreshError = traffic.error || fallbackFailed
   // Without a series the chart waits for the newest records, which load beside the aggregate.
   const loading =
     !unavailable && !view && (!traffic.aggregate || needsTrafficWindow(traffic.aggregate))
@@ -299,7 +302,7 @@ export function HomeTrafficChart({
   const rangeLabel = HOME_RANGE_LABEL[range]
   const description = unavailable
     ? 'Requests, latency and spend over time'
-    : traffic.error
+    : refreshError
       ? 'Showing the last loaded traffic: the latest refresh failed'
       : view && !view.coversRange
         ? `Last ${formatInsightsCount(view.sampled ?? 0)} requests`
@@ -331,6 +334,21 @@ export function HomeTrafficChart({
           />
         ) : (
           <>
+            {view && refreshError ? (
+              <Alert
+                className="mb-3"
+                tone="warning"
+                title="Traffic refresh failed"
+                actions={
+                  <Button size="sm" variant="outline" onClick={traffic.refresh}>
+                    <RefreshCw />
+                    Try again
+                  </Button>
+                }
+              >
+                Showing the last loaded traffic. {refreshError}
+              </Alert>
+            ) : null}
             {view ? (
               <ChartLegend className="mb-2" items={legendFor(view, metric)} />
             ) : loading ? (
