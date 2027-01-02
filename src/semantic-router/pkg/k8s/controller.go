@@ -35,6 +35,7 @@ type Controller struct {
 // ControllerConfig holds configuration for the controller
 type ControllerConfig struct {
 	Namespace      string
+	GatewayMode    config.GatewayMode
 	Kubeconfig     string
 	StaticConfig   *config.RouterConfig
 	OnConfigUpdate func(context.Context, *config.RouterConfig) error

@@ -59,6 +59,16 @@ type ModelConfig struct {
 	// +kubebuilder:validation:MaxLength=100
 	Name string `json:"name" yaml:"name"`
 
+	// ProviderModelID is the model name sent to the Service. Defaults to name.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	ProviderModelID string `json:"providerModelId,omitempty" yaml:"providerModelId,omitempty"`
+
+	// Backend supplies the inference target for standalone Routers in Kubernetes config mode.
+	// +optional
+	Backend *PoolBackend `json:"backend,omitempty" yaml:"backend,omitempty"`
+
 	// Catalog optionally selects a repository built-in Model Card. Name remains
 	// the request-facing alias used by decisions.
 	// +optional
@@ -78,6 +88,29 @@ type ModelConfig struct {
 	// +optional
 	// +kubebuilder:validation:MaxItems=50
 	LoRAs []LoRAConfig `json:"loras,omitempty" yaml:"loras,omitempty"`
+}
+
+// PoolBackend describes how the Router reaches a model.
+type PoolBackend struct {
+	// Type selects the backend reference format.
+	// +kubebuilder:validation:Enum=service
+	Type string `json:"type" yaml:"type"`
+
+	// Service identifies a Service in the IntelligentPool's namespace.
+	Service PoolServiceBackend `json:"service" yaml:"service"`
+}
+
+// PoolServiceBackend identifies an HTTP inference Service.
+type PoolServiceBackend struct {
+	// Name is the Service name.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	Name string `json:"name" yaml:"name"`
+
+	// Port is the Service port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port" yaml:"port"`
 }
 
 // ModelReasoning selects a built-in reasoning family or defines an inline

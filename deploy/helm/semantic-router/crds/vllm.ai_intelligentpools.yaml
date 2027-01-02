@@ -69,6 +69,38 @@ spec:
                   description: ModelConfig defines the configuration for a single
                     model
                   properties:
+                    backend:
+                      description: Backend supplies the inference target for standalone
+                        Routers in Kubernetes config mode.
+                      properties:
+                        service:
+                          description: Service identifies a Service in the IntelligentPool's
+                            namespace.
+                          properties:
+                            name:
+                              description: Name is the Service name.
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            port:
+                              description: Port is the Service port.
+                              format: int32
+                              maximum: 65535
+                              minimum: 1
+                              type: integer
+                          required:
+                          - name
+                          - port
+                          type: object
+                        type:
+                          description: Type selects the backend reference format.
+                          enum:
+                          - service
+                          type: string
+                      required:
+                      - service
+                      - type
+                      type: object
                     catalog:
                       description: |-
                         Catalog optionally selects a repository built-in Model Card. Name remains
@@ -128,6 +160,12 @@ spec:
                           minimum: 0
                           type: number
                       type: object
+                    providerModelId:
+                      description: ProviderModelID is the model name sent to the Service.
+                        Defaults to name.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
                     reasoning:
                       description: |-
                         Reasoning optionally selects a built-in family or defines the request

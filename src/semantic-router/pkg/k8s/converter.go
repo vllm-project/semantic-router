@@ -30,10 +30,13 @@ import (
 )
 
 // CRDConverter converts Kubernetes CRDs to internal configuration structures
-type CRDConverter struct{}
+type CRDConverter struct {
+	gatewayMode      config.GatewayMode
+	serviceDNSSuffix string
+}
 
 // NewCRDConverter creates a new CRD converter
-func NewCRDConverter() *CRDConverter { return &CRDConverter{} }
+func NewCRDConverter() *CRDConverter { return &CRDConverter{serviceDNSSuffix: serviceDNSSuffix()} }
 
 // Convert builds a canonical v0.5 config from IntelligentPool/IntelligentRoute
 // CRDs plus a static canonical base: the route is its one recipe.
@@ -71,6 +74,9 @@ func (c *CRDConverter) Convert(
 	canonical.Recipes = []config.CanonicalRecipe{recipe}
 
 	canonical.Providers.Models = mergeProviderMetadata(canonical.Providers.Models, convertProviderMetadata(pool.Spec.Models))
+	if err := c.applyPoolBackends(pool, canonical); err != nil {
+		return nil, err
+	}
 	return canonical, nil
 }
 
