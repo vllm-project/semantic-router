@@ -17,12 +17,20 @@ TOKEN_HEX_LENGTH = 64
 MANAGEMENT_SECRET = f"{RELEASE}-dashboard-management"
 
 
-def render(overrides: dict) -> subprocess.CompletedProcess[str]:
+def render(overrides: dict, *extra_args: str) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as directory:
         values = Path(directory) / "values.yaml"
         values.write_text(yaml.safe_dump(overrides), encoding="utf-8")
         return subprocess.run(
-            ["helm", "template", "integration", str(CHART), "-f", str(values)],
+            [
+                "helm",
+                "template",
+                "integration",
+                str(CHART),
+                "-f",
+                str(values),
+                *extra_args,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -30,8 +38,8 @@ def render(overrides: dict) -> subprocess.CompletedProcess[str]:
 
 
 class DashboardManagementTest(unittest.TestCase):
-    def manifests(self, overrides: dict) -> dict:
-        result = render(overrides)
+    def manifests(self, overrides: dict, *extra_args: str) -> dict:
+        result = render(overrides, *extra_args)
         self.assertEqual(result.returncode, 0, result.stderr)
         return {
             (resource["kind"], resource["metadata"]["name"]): resource
@@ -188,6 +196,35 @@ class DashboardManagementTest(unittest.TestCase):
             self.env(manifests, "-dashboard")["TARGET_ROUTER_API_URL"]["value"],
             f"http://{RELEASE}:18080",
         )
+
+    def test_independent_secret_is_not_rendered_by_the_chart_on_upgrade(self):
+        overrides = {
+            "dashboard": {
+                "enabled": True,
+                "managementApi": {"existingSecret": "dashboard-token"},
+            }
+        }
+        manifests = self.manifests(overrides, "--is-upgrade")
+        self.assertNotIn(("Secret", MANAGEMENT_SECRET), manifests)
+        self.assertNotIn(("Secret", "dashboard-token"), manifests)
+        for suffix in ("", "-dashboard"):
+            self.assertEqual(
+                self.env(manifests, suffix)[TOKEN_ENV]["valueFrom"]["secretKeyRef"][
+                    "name"
+                ],
+                "dashboard-token",
+            )
+
+    def test_chart_managed_secret_name_is_stable_across_upgrade_renders(self):
+        manifests = self.manifests({"dashboard": {"enabled": True}}, "--is-upgrade")
+        self.assertIn(("Secret", MANAGEMENT_SECRET), manifests)
+        for suffix in ("", "-dashboard"):
+            self.assertEqual(
+                self.env(manifests, suffix)[TOKEN_ENV]["valueFrom"]["secretKeyRef"][
+                    "name"
+                ],
+                MANAGEMENT_SECRET,
+            )
 
     def test_router_only_keeps_management_local(self):
         manifests = self.manifests({})

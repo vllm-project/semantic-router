@@ -154,6 +154,12 @@ Run `make help` for supported variables such as release, namespace, context,
 and values-file overrides. The chart's `NOTES.txt` prints endpoints for the
 rendered release.
 
+Leave `dashboard.managementApi.existingSecret` unset to keep the management
+Secret. The chart rejects an upgrade that references its own generated
+management Secret, even after a `fullnameOverride` change. A parent chart
+can supply a separate Secret in the same release. Copy the token there
+before changing the setting.
+
 Leave `dashboard.persistence.existingClaim` unset to keep the chart-managed
 Dashboard PVC during an upgrade. The chart rejects an upgrade that sets this
 value to the PVC the same release manages. To switch to an independently
