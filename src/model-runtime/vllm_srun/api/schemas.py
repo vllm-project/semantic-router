@@ -10,8 +10,8 @@ listeners apply the same rules (``systemonecodec`` in the Go module).
 Under 5.0 a request is decoded strictly, any member the schema does not define refused with its name; an
 object state without ``roles`` gives no part a role (the internal form's ``roles: null``); and assets whose
 placeholders lead the state (images, then videos, then one other item) are read in front of that item, as
-``images`` and ``videos`` are. Under 4.0 a request passes as it came, and an object state without ``roles``
-keeps the implicit roles its keys give it.
+``images`` and ``videos`` are, and an image used again in it or in a question is read there too. Under 4.0 a
+request passes as it came, and an object state without ``roles`` keeps the implicit roles its keys give it.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ import binascii
 from dataclasses import dataclass
 from typing import Any
 
+from .. import assets as assetlib
+from ..errors import RequestError
 from .systemone_fields import (
     ASSET_FIELDS,
     ASSET_TYPES,
@@ -75,7 +77,8 @@ class Read:
 
 
 def read(schema: str, path: str, body: Any, headers: Any) -> Read:
-    """A request on one of the System One paths in the internal form; raises ReadError."""
+    """A request on one of the System One paths in the internal form; raises ReadError, or RequestError for the
+    references of its assets."""
     long_context = str(headers.get(LONG_CONTEXT_HEADER, "")).strip().lower()
     if long_context not in ("", "true"):
         raise ReadError("TypeSafe-Danger-Zone-Long-Context takes true")
@@ -227,7 +230,9 @@ def _request(
     images: list[str] = []
     videos: list[str] = []
     if front_media:
-        state, images, videos, assets = _unplace(state, assets, at)
+        state, questions, images, videos, assets = _unplace(
+            state, questions, assets, at
+        )
     for placeholder, asset in assets.items():
         if asset.get("type") == "video":
             raise ReadError(
@@ -308,12 +313,14 @@ def _check_four_body(body: dict[str, Any]) -> None:
 
 
 def _unplace(
-    state: Any, assets: dict[str, Any], at: str
-) -> tuple[Any, list[str], list[str], dict[str, Any]]:
+    state: Any, questions: dict[str, Any], assets: dict[str, Any], at: str
+) -> tuple[Any, dict[str, Any], list[str], list[str], dict[str, Any]]:
     """Media placed in front of a state: an array of image placeholders, then video placeholders, then exactly
-    one other item is that item, read with the media in front of it."""
+    one other item is that item, read with the media in front of it. A placed image stays an asset when that item
+    or a question uses its placeholder again, which is one more use of it there. A video's placeholder is text
+    there."""
     if not isinstance(state, list) or len(state) < _PLACED_MIN_ITEMS:
-        return state, [], [], assets
+        return state, questions, [], [], assets
     images: list[str] = []
     videos: list[str] = []
     used: set[str] = set()
@@ -331,13 +338,21 @@ def _unplace(
         (videos if kind == "video" else images).append(url)
         lead += 1
     if lead == 0 or lead != len(state) - 1:
-        return state, [], [], assets
-    return (
-        state[lead],
-        images,
-        videos,
-        {key: value for key, value in assets.items() if key not in used},
+        return state, questions, [], [], assets
+    try:
+        again = assetlib.references_in(state[lead], questions, assets)
+    except RequestError as exc:
+        raise RequestError(exc.reason, f"{at}assets: {exc}", exc.limit) from exc
+    kept = {
+        name: asset
+        for name, asset in assets.items()
+        if name not in used or (name in again and asset.get("type", "image") == "image")
+    }
+    placed_videos = state[len(images) : lead]
+    state, questions, kept = assetlib.leave_as_text(
+        state[lead], questions, kept, placed_videos
     )
+    return state, questions, images, videos, kept
 
 
 def _data_url(kind: str, asset: dict[str, Any], where: str) -> str:

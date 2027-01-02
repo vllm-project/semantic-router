@@ -706,6 +706,28 @@ func (item *semanticStreamItem) keepServerTool(content llmprotocol.Content) {
 	}
 }
 
+// refused reports whether the streamed answer is a provider's refusal, as
+// responseRefused does for a buffered one: it stopped content_filter, or it
+// is whole and says a refusal and nothing else but reasoning. A stream cut
+// short in a refusal may have had more to say.
+func (state *semanticResponseStreamState) refused() bool {
+	if state.stop == llmprotocol.StopContentFilter {
+		return true
+	}
+	if !state.delivered() {
+		return false
+	}
+	refusal := false
+	for _, item := range state.items {
+		text, citations, _ := item.joinText()
+		if text != "" || len(citations) > 0 || item.hasText || item.toolCall != nil || item.image != nil || item.serverTool != nil {
+			return false
+		}
+		refusal = refusal || item.refusal != ""
+	}
+	return refusal
+}
+
 // streamEventCarriesContent recognizes the first model output for TTFT.
 func streamEventCarriesContent(event llmprotocol.Event) bool {
 	switch {
@@ -896,14 +918,17 @@ func (r *OpenAIRouter) finalizeSemanticStreamingResponse(ctx *RequestContext, st
 func (r *OpenAIRouter) finalizeSemanticStreamingResponseWith(
 	ctx *RequestContext, streamErr error, replace func(*llmprotocol.Response) *llmprotocol.Response,
 ) {
-	clean := streamErr == nil && !ctx.StreamingAborted
-	if replace == nil && !ctx.StreamingComplete {
+	clean, ended := streamErr == nil && !ctx.StreamingAborted, ctx.StreamingComplete
+	semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace)
+	if semanticResponse != nil && !ctx.StreamingAborted {
+		r.finishNativeFallbackResponse(ctx, "")
+	}
+	// A fallback candidate that answered has taken the session over by now, so
+	// its refusal hands the session on from it.
+	if replace == nil && !ended {
 		r.noteStreamedRefusal(ctx)
 	}
-	if semanticResponse := r.completeSemanticStreamWith(ctx, streamErr, replace); semanticResponse != nil {
-		if !ctx.StreamingAborted {
-			r.finishNativeFallbackResponse(ctx, "")
-		}
+	if semanticResponse != nil {
 		r.commitStreamedAnswer(ctx, semanticResponse)
 	}
 	r.endStreamRouterReplay(ctx, clean)
@@ -1172,6 +1197,8 @@ func (r *OpenAIRouter) reportSemanticStreamingUsage(
 	}
 	if totalTokens > 0 {
 		recordSessionTurn(ctx, usage, pricing)
+	} else if responseUsageHasPricableBreakdown(usage) {
+		endSessionHold(ctx, false) // the provider counted, and counted nothing
 	}
 	if ctx.RequestModel == "" {
 		return

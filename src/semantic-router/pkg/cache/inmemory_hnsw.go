@@ -234,8 +234,8 @@ type hnswNeighborDist struct {
 }
 
 func (h *HNSWIndex) buildHNSWNeighborDists(candidates []int, queryEmb []float32, entries []CacheEntry) []hnswNeighborDist {
-	neighbors := make([]hnswNeighborDist, len(candidates))
-	for i, idx := range candidates {
+	neighbors := make([]hnswNeighborDist, 0, len(candidates))
+	for _, idx := range candidates {
 		if idx < 0 || idx >= len(entries) {
 			continue
 		}
@@ -247,7 +247,7 @@ func (h *HNSWIndex) buildHNSWNeighborDists(candidates []int, queryEmb []float32,
 			)
 			continue
 		}
-		neighbors[i] = hnswNeighborDist{idx: idx, dist: h.distance(queryEmb, emb)}
+		neighbors = append(neighbors, hnswNeighborDist{idx: idx, dist: h.distance(queryEmb, emb)})
 	}
 	return neighbors
 }
@@ -268,6 +268,9 @@ func partialSortHNSWNeighborDists(neighbors []hnswNeighborDist, m int) {
 }
 
 func takeHNSWNeighborIndices(neighbors []hnswNeighborDist, m int) []int {
+	if m > len(neighbors) {
+		m = len(neighbors)
+	}
 	result := make([]int, m)
 	for i := 0; i < m; i++ {
 		result[i] = neighbors[i].idx

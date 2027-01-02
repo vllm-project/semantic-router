@@ -256,7 +256,7 @@ func encodeChatMessageWithToolImages(message llmprotocol.Message) (chatMessageWi
 	if err != nil {
 		return chatMessageWire{}, nil, err
 	}
-	wire := chatMessageWire{ID: message.ID, Role: role}
+	wire := chatMessageWire{ID: message.ID, Role: role, ExtraContent: message.ExtraContent}
 	if message.Name != "" {
 		wire.Name, _ = wirejson.Marshal(message.Name)
 	}

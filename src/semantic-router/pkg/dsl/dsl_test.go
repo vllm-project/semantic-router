@@ -3089,7 +3089,7 @@ ROUTE test {
 
 func TestValidateThresholdOutOfRange(t *testing.T) {
 	input := `
-SIGNAL keyword test { operator: "OR" method: "bm25" keywords: ["test"] bm25_threshold: 1.5 }
+SIGNAL keyword test { operator: "OR" method: "ngram" keywords: ["test"] ngram_threshold: 1.5 }
 `
 	diags, _ := Validate(input)
 	found := false
@@ -3101,6 +3101,20 @@ SIGNAL keyword test { operator: "OR" method: "bm25" keywords: ["test"] bm25_thre
 	}
 	if !found {
 		t.Error("expected constraint violation for threshold > 1.0")
+	}
+}
+
+// A BM25 score is a sum over the rule's keywords, so it goes past 1 and so may
+// its threshold; only n-gram similarity, which is at most 1, is capped.
+func TestValidateBM25ThresholdAboveOneIsAllowed(t *testing.T) {
+	input := `
+SIGNAL keyword test { operator: "OR" method: "bm25" keywords: ["test"] bm25_threshold: 1.5 }
+`
+	diags, _ := Validate(input)
+	for _, d := range diags {
+		if d.Level == DiagConstraint && strings.Contains(d.Message, "bm25_threshold") {
+			t.Fatalf("unexpected constraint for bm25_threshold: %s", d.Message)
+		}
 	}
 }
 
