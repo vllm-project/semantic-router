@@ -388,6 +388,9 @@ func RequiredEventCapabilities(event Event) CapabilitySet {
 		event.Content != nil && event.Content.Kind == ContentGeneratedImage {
 		required.bits |= CapabilityImageGeneration
 	}
+	if event.Content != nil && event.Content.Kind == ContentGeneratedAudio {
+		required.bits |= CapabilityAudioOutput
+	}
 	if event.ToolCall != nil && event.ToolCall.Kind == ToolKindCustom {
 		required.bits |= CapabilityCustomTools
 	}
@@ -469,23 +472,25 @@ func responseContentCapabilities(content Content) Capability {
 }
 
 var requestContentCapability = map[ContentKind]Capability{
-	ContentText:     CapabilityText,
-	ContentRefusal:  CapabilityText,
-	ContentImage:    CapabilityImageInput,
-	ContentAudio:    CapabilityAudioInput,
-	ContentVideo:    CapabilityVideoInput,
-	ContentFile:     CapabilityFileInput,
-	ContentToolCall: CapabilityTools,
+	ContentText:           CapabilityText,
+	ContentRefusal:        CapabilityText,
+	ContentImage:          CapabilityImageInput,
+	ContentAudio:          CapabilityAudioInput,
+	ContentGeneratedAudio: CapabilityAudioOutput,
+	ContentVideo:          CapabilityVideoInput,
+	ContentFile:           CapabilityFileInput,
+	ContentToolCall:       CapabilityTools,
 }
 
 var responseContentCapability = map[ContentKind]Capability{
-	ContentText:     CapabilityText,
-	ContentRefusal:  CapabilityText,
-	ContentImage:    CapabilityImageOutput,
-	ContentAudio:    CapabilityAudioOutput,
-	ContentVideo:    CapabilityVideoOutput,
-	ContentFile:     CapabilityFileOutput,
-	ContentToolCall: CapabilityTools,
+	ContentText:           CapabilityText,
+	ContentRefusal:        CapabilityText,
+	ContentImage:          CapabilityImageOutput,
+	ContentAudio:          CapabilityAudioOutput,
+	ContentGeneratedAudio: CapabilityAudioOutput,
+	ContentVideo:          CapabilityVideoOutput,
+	ContentFile:           CapabilityFileOutput,
+	ContentToolCall:       CapabilityTools,
 }
 
 func requestToolResultCapabilities(result *ToolResult) Capability {

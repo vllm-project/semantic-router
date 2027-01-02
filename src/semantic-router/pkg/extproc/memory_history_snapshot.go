@@ -32,6 +32,10 @@ func cloneMemoryContents(contents []llmprotocol.Content) []llmprotocol.Content {
 			content.ToolResult.Content = cloneMemoryContents(content.ToolResult.Content)
 			content.ToolResult.IsError = cloneMemoryValue(content.ToolResult.IsError)
 		}
+		if content.GeneratedAudio != nil {
+			content.GeneratedAudio = cloneMemoryValue(content.GeneratedAudio)
+			content.GeneratedAudio.ExpiresAt = cloneMemoryValue(content.GeneratedAudio.ExpiresAt)
+		}
 		if content.GeneratedImage != nil {
 			content.GeneratedImage = cloneMemoryValue(content.GeneratedImage)
 			content.GeneratedImage.Result = cloneMemoryValue(content.GeneratedImage.Result)

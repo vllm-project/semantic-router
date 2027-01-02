@@ -112,9 +112,11 @@ func (b *memoryHistoryBudget) storedOutput(stored *responseapi.StoredResponse) b
 	return true
 }
 
-// Count the same primary assistant answer consumed by semanticAssistantContent:
-// text, refusals, and each tool call's name, namespace, and arguments. Charge
-// raw bytes so stripping think tags cannot hide unbounded preparation.
+// Count the primary assistant answer consumed by semanticAssistantContent:
+// text, refusals, and each tool call's name, namespace, and arguments. Also
+// charge generated audio conservatively at the admission boundary, even
+// though today's text-only extraction does not retain the current response's
+// audio. Charge raw bytes so stripping think tags cannot hide an oversized input.
 func (b *memoryHistoryBudget) assistantResponse(response *llmprotocol.Response) bool {
 	if response == nil {
 		return true
@@ -130,6 +132,9 @@ func (b *memoryHistoryBudget) assistantResponse(response *llmprotocol.Response) 
 			return false
 		}
 		for _, content := range item.Content {
+			if !b.generatedAudio(content.GeneratedAudio) {
+				return false
+			}
 			switch content.Kind {
 			case llmprotocol.ContentText, llmprotocol.ContentRefusal:
 				if !b.strings(content.Text) {
@@ -168,6 +173,9 @@ func (b *memoryHistoryBudget) contents(contents []llmprotocol.Content, depth int
 		if c.ToolResult != nil && (!b.strings(c.ToolResult.CallID) || !b.contents(c.ToolResult.Content, depth+1)) {
 			return false
 		}
+		if !b.generatedAudio(c.GeneratedAudio) {
+			return false
+		}
 		if c.GeneratedImage != nil {
 			g := c.GeneratedImage
 			if !b.strings(string(g.Status), g.PartialImage, g.Size, g.Quality, g.Background, g.OutputFormat) ||
@@ -177,4 +185,10 @@ func (b *memoryHistoryBudget) contents(contents []llmprotocol.Content, depth int
 		}
 	}
 	return true
+}
+
+// generatedAudio charges the artifact strings on both bounded admission walks.
+// Expiry is fixed-width; its pointer is detached by the snapshot clone.
+func (b *memoryHistoryBudget) generatedAudio(audio *llmprotocol.GeneratedAudio) bool {
+	return audio == nil || b.strings(audio.ID, audio.Data, audio.Transcript)
 }
