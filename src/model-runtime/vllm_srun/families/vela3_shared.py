@@ -2,11 +2,11 @@
 
 The package description's name, model text, a question's threshold override,
 the trained presets, the wordings that mark a relation or evidence question,
-the base UltraBERT tokenizer, the marker layout and the marker check come from
-the same released code for every Vela 3.0 package, so the families share them
-here rather than one importing another's internals. The rows that replace a
-row whose full-input proof failed (``isolate_strict``) are the runtime's rule,
-shared for the same reason.
+the base UltraBERT tokenizer, the marker layout, the marker check and the
+normalisation of a decision's state come from the same released code for every
+Vela 3.0 package, so the families share them here rather than one importing
+another's internals. The rows that replace a row whose full-input proof failed
+(``isolate_strict``) are the runtime's rule, shared for the same reason.
 """
 
 from __future__ import annotations
@@ -70,17 +70,79 @@ def tokens(root: Path) -> Tokens:
     )
 
 
+# Code points no reader can see and no language spells a word with: the
+# soft hyphen, the combining grapheme joiner, the bidi controls, the Mongolian
+# free variation selectors, the zero-width space, the variation selectors and
+# the byte-order mark. The list is explicit, not the whole ``Cf`` category:
+# ``Cf`` also holds U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER,
+# which spell words in Persian and hold emoji sequences (family emoji) together.
+INVISIBLE = (
+    (0x00AD, 0x00AD),  # soft hyphen
+    (0x034F, 0x034F),  # combining grapheme joiner
+    (0x061C, 0x061C),  # Arabic letter mark (bidi control)
+    (0x180B, 0x180D),  # Mongolian free variation selectors
+    (0x200B, 0x200B),  # zero-width space
+    (0x200E, 0x200F),  # left-to-right mark, right-to-left mark
+    (0x202A, 0x202E),  # bidi embedding and override controls
+    (0x2066, 0x2069),  # bidi isolate controls
+    (0xFE00, 0xFE0F),  # variation selectors
+    (0xFEFF, 0xFEFF),  # byte-order mark
+)
+# The full-width ASCII forms U+FF01..U+FF5E fold onto ASCII U+0021..U+007E.
+FULL_WIDTH_FIRST = 0xFF01
+FULL_WIDTH_LAST = 0xFF5E
+FULL_WIDTH_OFFSET = 0xFEE0
+
+
+def invisible(char: str) -> bool:
+    """Whether ``char`` is one of the explicit invisible code points."""
+    point = ord(char)
+    return any(low <= point <= high for low, high in INVISIBLE)
+
+
+def fold_full_width(char: str) -> str:
+    """A full-width ASCII form as its ASCII character; any other character as it is."""
+    point = ord(char)
+    if FULL_WIDTH_FIRST <= point <= FULL_WIDTH_LAST:
+        return chr(point - FULL_WIDTH_OFFSET)
+    return char
+
+
+def normalize_state(text: str) -> str:
+    """A decision's or router question's state in the form the model reads it.
+
+    Only the full-width ASCII forms (U+FF01..U+FF5E) are folded to ASCII, and
+    the explicit code points in `INVISIBLE` are dropped. No other compatibility
+    form is changed: ``NFKC`` would turn ``2⁵⁶`` into ``256``, ``10²`` into
+    ``102`` and ``½`` into a fraction with U+2044. The joiners U+200C and U+200D
+    stay, because they spell words in Persian and hold emoji sequences together.
+
+    Every visible character stays as it is. Combining marks are not removed:
+    in Japanese, Devanagari and Vietnamese a mark is part of the letter
+    (``がっこう``, ``नमस्ते``, ``tiếng Việt``), so dropping marks would change the
+    meaning of text the reports never call an attack. Case is kept for the
+    same reason: an uppercase state is a state the references were measured
+    on, and reading it folded changes their answers.
+    """
+    return "".join(char for char in map(fold_full_width, text) if not invisible(char))
+
+
 def decision_state(
-    tokens: Tokens, state: str, max_len: int, truncates: bool
+    tokens: Tokens, state: str, max_len: int, truncates: bool, folded: bool = True
 ) -> list[int] | None:
     """The first ``max_len + 1`` tokens of a decision's state, read only that far.
 
-    A decision fits its whole state, keeps the state's first tokens
-    (``overflow: truncate``) or fails with ``max_length_exceeded``, so one
-    token past the input tells a longer state from one that fits. ``None`` for
-    a state certainly over the input when no decision ``truncates``: each of
-    them fails, and the state is not read at all.
+    The state is read in ``normalize_state``'s form unless ``folded`` is False,
+    for a reader that shares the state's tokens with span questions and their
+    character offsets (the pico's one pass). A decision fits its whole state,
+    keeps the state's first tokens (``overflow: truncate``) or fails with
+    ``max_length_exceeded``, so one token past the input tells a longer state
+    from one that fits. ``None`` for a state certainly over the input when no
+    decision ``truncates``: each of them fails, and the state is not read at
+    all.
     """
+    if folded:
+        state = normalize_state(state)
     if not truncates and bounds.surely_over(tokens.tokenizer, state, max_len):
         return None
     need = max_len + 1
