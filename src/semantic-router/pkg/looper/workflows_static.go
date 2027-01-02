@@ -37,12 +37,16 @@ func workflowStepFromStaticRole(role config.WorkflowRoleConfig, index int) (work
 	if len(models) == 0 {
 		return workflowPlanStep{}, fmt.Errorf("workflows static role %q requires models", name)
 	}
+	var accessList []string
+	if role.AccessList != nil {
+		accessList = normalizeWorkflowAccessList(*role.AccessList)
+	}
 	return workflowPlanStep{
 		ID:         workflowStaticRoleID(name, index),
 		Role:       name,
 		Models:     models,
 		Prompt:     workflowStaticRolePrompt(name, role.Prompt),
-		AccessList: normalizeWorkflowAccessList(role.AccessList),
+		AccessList: accessList,
 	}, nil
 }
 
