@@ -552,6 +552,20 @@
       unit: proportion
       direction: higher_is_better
       range: [0, 1]
+- id: artificial-analysis/gdp-pdf@1.1.0
+  display_name: GDP.pdf v1.1
+  domain: document_reasoning
+  source: https://artificialanalysis.ai/evaluations/gdp-pdf
+  default_profile: published-standard
+  profiles:
+    - id: published-standard
+      display_name: Published standard
+      description: Source-published agentic all-pass result for the named model variant and reasoning effort.
+  metrics:
+    - id: all_pass
+      unit: proportion
+      direction: higher_is_better
+      range: [0, 1]
 - id: artificial-analysis/briefcase@1.0.0
   display_name: Briefcase
   domain: knowledge_work

@@ -1,3 +1,47 @@
+- id: openai/gpt-6.3-astra
+  display_name: GPT-6.3 Astra
+  description: OpenAI flagship reasoning model for complex coding, visual design, and research.
+  kind: physical
+  publisher: OpenAI
+  presentation:
+    logo: package:openai
+    monogram: O
+    monochrome: true
+  distribution:
+    type: proprietary_api
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  family: gpt-6.3
+  lifecycle: active
+  limits:
+    context_window_size: 1050000
+    max_output_tokens: 128000
+  capabilities:
+  - chat
+  - reasoning
+  - tools
+  - structured_output
+  - vision
+  - audio
+  - long_context
+  modalities:
+    input:
+    - text
+    - image
+    - audio
+    output:
+    - text
+  reasoning_family: gpt-6-astra
+  verification:
+    authority: OpenAI
+    status: claimed
+    verified_at: 2026-12-13
+    source: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  tags:
+  - frontier
+  - proprietary
+  - agentic
+  released_at: '2026-12-11'
+  knowledge_cutoff: '2026-05-18'
 - id: openai/gpt-6.2-astra
   display_name: GPT-6.2 Astra
   description: Multimodal reasoning model for complex software, computer-use, and document tasks.
