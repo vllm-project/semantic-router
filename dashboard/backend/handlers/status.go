@@ -65,7 +65,7 @@ func StatusHandler(routerAPIURL, envoyURL, configDir string, stack StackState, c
 func (m *StatusMonitor) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
+			WriteJSONErrorBody(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
 			return
 		}
 

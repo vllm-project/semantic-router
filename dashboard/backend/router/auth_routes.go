@@ -7,6 +7,7 @@ import (
 
 	auth "github.com/vllm-project/semantic-router/dashboard/backend/auth"
 	"github.com/vllm-project/semantic-router/dashboard/backend/config"
+	"github.com/vllm-project/semantic-router/dashboard/backend/handlers"
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 )
 
@@ -96,12 +97,12 @@ func registerAuthUnavailableRoutes(mux routeRegistrar) {
 	for _, spec := range dashboardAuthRouteSpecs {
 		if spec.method == "*" {
 			registerRouteFunc(mux, authRoutePolicy(spec), func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, authUnavailableResponse, http.StatusServiceUnavailable)
+				handlers.WriteJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
 			})
 			continue
 		}
 		registerAuthMethodRoute(mux, spec, func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, authUnavailableResponse, http.StatusServiceUnavailable)
+			handlers.WriteJSONErrorBody(w, authUnavailableResponse, http.StatusServiceUnavailable)
 		})
 	}
 }
