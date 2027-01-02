@@ -18,75 +18,103 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/utils/entropy"
 )
 
+type qwen4CatalogModel struct {
+	name, catalog, native string
+}
+
+var qwen4CatalogModels = []qwen4CatalogModel{
+	{name: "max", catalog: "qwen/qwen4-max", native: "qwen4-max"},
+	{name: "35b-a3b", catalog: "qwen/qwen4-35b-a3b", native: "qwen4-35b-a3b"},
+}
+
 // A workspace host replaces the legacy DashScope default. Chat Completions
 // uses top_level_effort_boolean_switch: an enabled decision sends
 // reasoning_effort (default high) and enable_thinking true. A disabled
 // decision sends enable_thinking false and leaves reasoning_effort off.
-func TestQwen4MaxUsesWorkspaceEndpointAndDeclaredEfforts(t *testing.T) {
-	for _, effort := range []string{"", "low", "high", "xhigh"} {
-		name := effort
-		if name == "" {
-			name = "default"
-		}
-		t.Run(name, func(t *testing.T) {
-			selected := effort
-			if selected == "" {
-				selected = "high"
+func TestQwen4UsesWorkspaceEndpointAndDeclaredEfforts(t *testing.T) {
+	for _, model := range qwen4CatalogModels {
+		t.Run(model.name, func(t *testing.T) {
+			for _, effort := range []string{"", "low", "high", "xhigh"} {
+				name := effort
+				if name == "" {
+					name = "default"
+				}
+				t.Run(name, func(t *testing.T) {
+					selected := effort
+					if selected == "" {
+						selected = "high"
+					}
+					control := "use_reasoning: true"
+					if effort != "" {
+						control += "\n            reasoning_effort: " + effort
+					}
+					wire := dispatchQwen4(t, model, control, true)
+					assert.Equal(t, map[string]interface{}{
+						"reasoning_effort": selected,
+						"enable_thinking":  true,
+					}, providerReasoningControls(wire))
+					assert.NotContains(t, wire, "thinking_budget")
+				})
 			}
-			control := "use_reasoning: true"
-			if effort != "" {
-				control += "\n            reasoning_effort: " + effort
-			}
-			wire := dispatchQwen4Max(t, control, true)
-			assert.Equal(t, map[string]interface{}{
-				"reasoning_effort": selected,
-				"enable_thinking":  true,
-			}, providerReasoningControls(wire))
 		})
 	}
 }
 
-func TestQwen4MaxDisablesThinking(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		control string
-	}{
-		{name: "use_reasoning false", control: "use_reasoning: false"},
-		{
-			name:    "reasoning_mode disabled",
-			control: "use_reasoning: false\n            reasoning_mode: disabled",
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			wire := dispatchQwen4Max(t, test.control, false)
-			assert.Equal(t, map[string]interface{}{
-				"enable_thinking": false,
-			}, providerReasoningControls(wire))
-			assert.NotContains(t, wire, "reasoning_effort")
+func TestQwen4DisablesThinking(t *testing.T) {
+	for _, model := range qwen4CatalogModels {
+		t.Run(model.name, func(t *testing.T) {
+			for _, test := range []struct {
+				name    string
+				control string
+			}{
+				{name: "use_reasoning false", control: "use_reasoning: false"},
+				{
+					name:    "reasoning_mode disabled",
+					control: "use_reasoning: false\n            reasoning_mode: disabled",
+				},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					wire := dispatchQwen4(t, model, test.control, false)
+					assert.Equal(t, map[string]interface{}{
+						"enable_thinking": false,
+					}, providerReasoningControls(wire))
+					assert.NotContains(t, wire, "reasoning_effort")
+					assert.NotContains(t, wire, "thinking_budget")
+				})
+			}
 		})
 	}
 }
 
-func TestQwen4MaxRejectsUndeclaredReasoning(t *testing.T) {
+func TestQwen4IngressRejectsCallerThinkingBudget(t *testing.T) {
+	ctx := routingTestContext(llmprotocol.OpenAIChatV1, nil)
+	_, immediate := (&OpenAIRouter{}).prepareProtocolRequest(
+		[]byte(`{"model":"routed","messages":[{"role":"user","content":"hello"}],"thinking_budget":4096}`), ctx)
+	require.NotNil(t, immediate)
+	require.EqualValues(t, http.StatusBadRequest, immediate.GetImmediateResponse().GetStatus().GetCode())
+}
+
+func TestQwen4RejectsUndeclaredReasoning(t *testing.T) {
+	model := qwen4CatalogModels[0]
 	for _, effort := range []string{"none", "minimal", "medium", "max"} {
 		t.Run(effort, func(t *testing.T) {
-			_, err := config.ParseYAMLBytes(qwen4MaxConfig("http://127.0.0.1:8000/compatible-mode/v1",
+			_, err := config.ParseYAMLBytes(qwen4Config(model, "http://127.0.0.1:8000/compatible-mode/v1",
 				"use_reasoning: true\n            reasoning_effort: "+effort))
 			require.ErrorContains(t, err, fmt.Sprintf("reasoning_effort %q is not supported", effort))
 		})
 	}
-	_, err := config.ParseYAMLBytes(qwen4MaxConfig("http://127.0.0.1:8000/compatible-mode/v1",
+	_, err := config.ParseYAMLBytes(qwen4Config(model, "http://127.0.0.1:8000/compatible-mode/v1",
 		"use_reasoning: false\n            reasoning_effort: low"))
 	require.ErrorContains(t, err, "reasoning_effort cannot be set while reasoning is disabled")
-	_, err = config.ParseYAMLBytes(qwen4MaxConfig("http://127.0.0.1:8000/compatible-mode/v1",
+	_, err = config.ParseYAMLBytes(qwen4Config(model, "http://127.0.0.1:8000/compatible-mode/v1",
 		"use_reasoning: true\n            reasoning_mode: "+config.ReasoningModeDisabled))
 	require.ErrorContains(t, err, fmt.Sprintf("reasoning_mode %q", config.ReasoningModeDisabled))
-	_, err = config.ParseYAMLBytes(qwen4MaxConfig("http://127.0.0.1:8000/compatible-mode/v1",
+	_, err = config.ParseYAMLBytes(qwen4Config(model, "http://127.0.0.1:8000/compatible-mode/v1",
 		"use_reasoning: true\n            reasoning_mode: "+config.ReasoningModeAdaptive))
 	require.ErrorContains(t, err, fmt.Sprintf("reasoning_mode %q is not supported", config.ReasoningModeAdaptive))
 }
 
-func dispatchQwen4Max(t *testing.T, control string, useReasoning bool) map[string]interface{} {
+func dispatchQwen4(t *testing.T, model qwen4CatalogModel, control string, useReasoning bool) map[string]interface{} {
 	t.Helper()
 	type observation struct {
 		method        string
@@ -109,7 +137,7 @@ func dispatchQwen4Max(t *testing.T, control string, useReasoning bool) map[strin
 	}))
 	t.Cleanup(fixture.Close)
 	endpoint := fixture.URL + "/compatible-mode/v1"
-	cfg, err := config.ParseYAMLBytes(qwen4MaxConfig(endpoint, control))
+	cfg, err := config.ParseYAMLBytes(qwen4Config(model, endpoint, control))
 	require.NoError(t, err)
 	decision := cfg.GetDecisionByName("qwen4_default")
 	require.NotNil(t, decision)
@@ -151,7 +179,7 @@ func dispatchQwen4Max(t *testing.T, control string, useReasoning bool) map[strin
 		assert.Equal(t, "/compatible-mode/v1/chat/completions", observed.path)
 		assert.Equal(t, "Bearer dashscope-fixture-key", observed.authorization)
 		wire := unmarshalReasoningRequest(t, observed.body)
-		assert.Equal(t, "qwen4-max", wire["model"])
+		assert.Equal(t, model.native, wire["model"])
 		return wire
 	default:
 		t.Fatal("DashScope backend did not receive the request")
@@ -159,12 +187,12 @@ func dispatchQwen4Max(t *testing.T, control string, useReasoning bool) map[strin
 	}
 }
 
-func qwen4MaxConfig(endpoint, control string) []byte {
+func qwen4Config(model qwen4CatalogModel, endpoint, control string) []byte {
 	return []byte(fmt.Sprintf(`version: v0.5
 providers:
   models:
     - name: routed
-      catalog: qwen/qwen4-max
+      catalog: %s
       backend_refs:
         - name: primary
           provider: dashscope
@@ -181,5 +209,5 @@ recipes:
         modelRefs:
           - model: routed
             %s
-`, endpoint, control))
+`, model.catalog, endpoint, control))
 }
