@@ -23,6 +23,8 @@ type streamState struct {
 	terminal              bool
 	started               bool
 	usage                 llmprotocol.Usage
+	lastReportedReasoning llmprotocol.TokenCount
+	lastReportedOther     llmprotocol.TokenCount
 	stop                  llmprotocol.StopReason
 	items                 map[int]bool
 	completedItems        map[int]bool
