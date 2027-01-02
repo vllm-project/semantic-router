@@ -226,3 +226,26 @@ Router 合并每个阶段的调用：
 - `modality` 列出选中决策的输出类型，例如 `(text image)`。
 
 评审的截断是 `match.judge.truncated` span 事件，而不是 trace 成员。`POST /api/v1/routing/preview` 针对一个请求评估相同的规则，而不调用模型。[VSR 路由头](api/headers.md)列出了每个头和 trace 成员。
+
+## Router 判断中的图像和视频
+
+Decision 部署可以显式启用请求中的内联图像和视频。默认不启用。该设置按部署生效，适用于请求阶段的 Decision 信号、共享调用的内置问题以及 Decision 选模算法。响应阶段的检查不会继承用户附件。
+
+```yaml
+global:
+  model_catalog:
+    deployments:
+      decision-d3:
+        provider: model_runtime
+        artifact: vllm-sr/d3-lite
+        input:
+          media:
+            images: {max_count: 4}
+            videos: {max_count: 1, max_bytes: 16000000}
+```
+
+将问题或选模器绑定到 `decision-d3`。启动时会验证模型卡是否支持已启用的模态。`max_bytes` 和 `max_count` 只能收紧模型卡或默认限制；省略某种模态即禁用该模态。
+
+图像只接受内联 PNG、JPEG 或 WebP 数据 URL；视频只接受内联 MP4、WebM、QuickTime 或 Matroska 数据 URL。Router 会验证 base64 和容器签名，不会为 Decision 调用获取远程 URL 或文件。无效、不支持、过多或过大的附件会被跳过，原始后端请求仍保留其媒体。
+
+`vllm-sr route preview --request-file request.json` 与实时路由使用相同的部署媒体策略。请将内联附件放在请求的 `messages` 中。预览响应不会包含附件，响应阶段检查也不会继承这些附件。

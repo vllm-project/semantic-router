@@ -94,12 +94,12 @@ func stateText(request Request) string {
 			field(request.Parts[name])
 		}
 	}
-	for _, media := range [][]string{request.Images, request.Videos} {
+	if len(request.Images)+len(request.Videos) > 0 {
+		media := request.mediaKey()
 		key.WriteByte('m')
-		key.WriteString(strconv.Itoa(len(media)))
-		for _, item := range media {
-			field(item)
-		}
+		key.WriteString(strconv.FormatUint(media[0], 16))
+		key.WriteByte(':')
+		key.WriteString(strconv.FormatUint(media[1], 16))
 	}
 	return key.String()
 }
@@ -182,7 +182,7 @@ func fuseDecisions(limit int, calls []*bundleCall) []*bundleTask {
 		var target *bundleTask
 		if entry.group != "" {
 			for _, task := range open[key] {
-				if task.decision.fits(entry.call, entry.text, states) {
+				if task.decision.fits(entry.call, entry.text, states) && task.mediaFits(entry.call.client, entry.call, entry.text) {
 					target = task
 					break
 				}

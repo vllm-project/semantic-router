@@ -139,10 +139,10 @@ func (w *keyWriter) request(request Request) {
 	} else {
 		w.int(-1)
 	}
-	for _, media := range [][]string{request.Images, request.Videos} {
-		w.int(len(media))
-		for _, item := range media {
-			w.string(item)
+	w.int(len(request.Images) + len(request.Videos))
+	if len(request.Images)+len(request.Videos) > 0 {
+		for _, word := range request.mediaKey() {
+			w.word(word)
 		}
 	}
 	w.int(len(request.Questions))

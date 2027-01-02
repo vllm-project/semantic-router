@@ -133,6 +133,7 @@ type decisionCall struct {
 	failoverDeadline time.Time
 	deployment       string
 	response         Response
+	wire             wireBytes
 }
 
 // participant is how one participant's calls count in its bundle: as an
@@ -396,6 +397,8 @@ func (b *Bundle) submit(ctx context.Context, client *Client, task api.BundleTask
 
 // decide parks a decisions call and returns its own answers.
 func (b *Bundle) decide(ctx context.Context, client *Client, decision *decisionCall, body api.DecisionRequest) (Response, exchangeTiming, error) {
+	// Hash attachments here, and not under the bundle's lock when it is sent.
+	decision.request.mediaKey()
 	call := &bundleCall{ctx: ctx, task: api.BundleTask{Decisions: &body}, done: make(chan struct{}), decision: decision, sent: make(chan struct{})}
 	if err := b.park(client, call); err != nil {
 		return Response{}, exchangeTiming{}, err
