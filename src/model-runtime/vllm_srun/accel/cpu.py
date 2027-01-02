@@ -38,6 +38,12 @@ from .kernels import (
     reference_kernels,
 )
 
+# MKL sets up its vector math (cos, sin, exp) in a process's first call. Where two
+# threads share that call, one can compute its part at low accuracy (PyTorch 2.14.1
+# on Intel CPUs, not 2.16.0), and a model's first answers then differ from its
+# next ones. One element runs on one thread, before any model does.
+torch.ones(1).cos()
+
 X86_ARCHES = frozenset({"x86_64", "AMD64", "i386", "i686"})
 _LOCK = threading.Lock()
 T = TypeVar("T")
