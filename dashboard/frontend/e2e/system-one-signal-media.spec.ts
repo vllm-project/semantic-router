@@ -79,7 +79,11 @@ test('both signal editors update media warnings while editing', async ({ page })
   await expect(sheet.getByText(/does not read video input/)).toHaveCount(0)
   await sheet.getByRole('switch', { name: 'Video' }).click()
   await expect(sheet.getByText(/does not read video input/)).toBeVisible()
-  await sheet.getByRole('button', { name: '9 more settings at their defaults' }).click()
+  // The signal-level settings follow the nested Question and Input settings.
+  await sheet
+    .getByRole('button', { name: /more settings at their defaults/ })
+    .last()
+    .click()
   await sheet.getByLabel('Deployment', { exact: true }).fill('video')
   await expect(sheet.getByText(/does not read video input/)).toHaveCount(0)
   await sheet.getByLabel('Deployment', { exact: true }).fill('vision')
