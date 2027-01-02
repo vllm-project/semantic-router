@@ -219,9 +219,17 @@ func memoryHistoryForExtractor(
 	if err != nil {
 		return nil, err
 	}
+	// Signed and redacted thinking goes unconditionally on this internal
+	// path: nothing here returns to a client or to the signing model, and
+	// the extractor cannot read a signature. Other losses, such as
+	// tool_result.is_error, still follow the accepted-loss list.
+	projected, dropDiagnostics := llmprotocol.DropSignedReasoning(
+		llmprotocol.Request{Generation: 1, Model: "memory-history", Messages: history},
+		llmprotocol.OpenAIChatV1,
+	)
 	encoded, err := engine.EncodeRequest(
 		llmprotocol.OpenAIChatV1,
-		llmprotocol.Request{Generation: 1, Model: "memory-history", Messages: history},
+		projected,
 		llmprotocol.Envelope{},
 	)
 	if err != nil {
@@ -229,7 +237,10 @@ func memoryHistoryForExtractor(
 	}
 	// The extraction runs after the reply, so what the encode dropped, such
 	// as a Responses blob, is counted and logged rather than sent to a client.
-	recordProtocolDiagnostics(&RequestContext{TargetFormat: llmprotocol.OpenAIChatV1}, encoded.Diagnostics)
+	recordProtocolDiagnostics(
+		&RequestContext{TargetFormat: llmprotocol.OpenAIChatV1},
+		append(dropDiagnostics, encoded.Diagnostics...),
+	)
 	request, err := parseOpenAIRequest(encoded.Body)
 	if err != nil {
 		return nil, fmt.Errorf("parse encoded history: %w", err)
