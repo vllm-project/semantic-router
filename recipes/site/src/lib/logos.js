@@ -11,6 +11,7 @@ export const LOGOS = {
   antigravity: { file: "antigravity-color.svg", title: "Antigravity" },
   "deepseek-harness": { file: "deepseek-color.svg", title: "DeepSeek Harness" },
   pi: { file: "pi-logo.svg", title: "Pi" },
+  "copilot-cli": { file: "githubcopilot.svg", title: "Copilot CLI", mono: true },
   // Model vendors and families.
   anthropic: { file: "anthropic.svg", title: "Anthropic", mono: true },
   claude: { file: "claude-color.svg", title: "Claude" },

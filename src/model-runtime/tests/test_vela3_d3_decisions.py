@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
+from vllm_srun.engines.native import fast
 from vllm_srun.families.vela3_d3 import model as vela3_model
 from vllm_srun.families.vela3_d3.gates import Gates
 from vllm_srun.plugins.base import AdapterGate, ForwardBatch
@@ -127,8 +129,11 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
 
     ``describe()`` sees no device, so the policy carries the scope and the
     engine applies it: on any other accelerator the CUDA and ROCm approximate
-    kernels (``cuda-fused-approximate.md``) keep the base's consent, which is
-    off -- no GPU record covers this family. The scope leaves the CPU consent
+    kernels keep the base's consent, which is off -- on CUDA they change span
+    answers of vela3-lite and a decision of vela3-mini
+    (``cuda-fused-approximate.md``). The decision3 base consents only on
+    ascend910_93 (``npu-fla-chunk-ascend910_93.md``), so vela3_d3's npu-wide
+    scope widens it to every measured SoC. The scope leaves the CPU consent
     alone: zentorch's FP32 linear, which ``cpu-zentorch-d3.md`` measured on
     these sizes.
     """
@@ -140,7 +145,12 @@ def test_the_family_consent_is_scoped_to_the_npu(runtimes) -> None:
     assert policy.consents_on("cuda", False) is False
     assert policy.consents_on("rocm", False) is False
     base = runtimes[1].lookup(None).model.engine_model.spec.dtype
-    assert not base.approximate_kernels and base.approximate_accelerators is None
+    assert base.approximate_kernels
+    assert base.approximate_accelerators == frozenset({"npu:ascend910_93"})
+    assert base.consents_on("npu", False, "ascend910_93") is True
+    assert base.consents_on("npu", False, "ascend950dt") is False
+    assert base.consents_on("cuda", False, "sm_90") is False
+    assert base.consents_on("rocm", False, "gfx942") is False
     # On the CPU the engine applies the base's CPU consent: the linear slot only.
     assert policy.consents_on("cpu", True) == base.approximate_cpu_kernels
     assert base.approximate_cpu_kernels == frozenset({"linear"})
@@ -368,6 +378,41 @@ def test_unified_decision_and_span_forward_matches_separate_passes(
         else:
             assert torch.allclose(torch.tensor(got), torch.tensor(want), atol=1e-4)
 
+    # A full cache can replay the mixed adapter key even as prompt lengths change.
+    width = max(seen[0].lengths)
+    bucket = vela3_model.BUCKET_TOKENS
+    rounded = -(-width // bucket) * bucket
+    assert seen[0].input_ids.shape == (5, width) and width < rounded
+    engine = model.engine_model
+    graphs = HostGraphs(engine.backbone, None, max_graphs=1, gate=engine.gate)
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "graphs", graphs)
+        for _ in range(3):
+            model.run_approximate(items)
+        assert graphs.stats["captures"] == 1
+        graphs.stats["full"] += 1
+        before = graphs.stats["replays"]
+        changed = list(
+            model.plan({**state, "user": state["user"] + "!"}, questions).items
+        )
+        model.run_approximate(changed)
+        assert max(seen[-1].lengths) != width
+        assert seen[-1].input_ids.shape == (5, rounded)
+        assert graphs.stats["replays"] == before + 1
+
+        # When only the original width fits, keep the compact unrounded pass.
+        patch.setattr(model, "forward_token_budget", lambda: 5 * width)
+        seen.clear()
+        model.run_approximate(items)
+        assert len(seen) == 1 and seen[0].input_ids.shape == (5, width)
+        patch.setattr(model, "forward_token_budget", lambda: None)
+        patch.setattr(
+            vela3_model, "UNIFIED_MAX_PAD_RATIO", 5 * width / sum(seen[0].lengths)
+        )
+        seen.clear()
+        model.run_approximate(items)
+        assert len(seen) == 1 and seen[0].input_ids.shape == (5, width)
+
     # Causal backbones must never unify causal decisions with noncausal spans.
     monkeypatch.setattr(model.engine_model, "noncausal", False)
     seen.clear()
@@ -398,3 +443,45 @@ def test_unified_decision_and_span_forward_matches_separate_passes(
     fallback_pad = model.run_approximate(items)
     assert len(seen) > 1
     assert len(fallback_pad) == len(items)
+
+
+class HostGraphs(fast.Graphs):
+    """The graph cache with forwards on the host in place of device graphs."""
+
+    def eager(self, input_ids, attention_mask, padded):
+        return self.backbone(input_ids, attention_mask)
+
+    def _capture(self, key, inputs, body):
+        if len(self.graphs) >= self.max_graphs:
+            self.stats["full"] += 1
+            return None
+        static = tuple(value.clone() for value in inputs)
+        output = body(*static)
+        entry = {
+            "inputs": static,
+            "graph": SimpleNamespace(replay=lambda: output.copy_(body(*static))),
+            "output": output,
+        }
+        self.graphs[key] = entry
+        self.stats["captures"] += 1
+        return entry
+
+
+def test_merged_gated_rows_keep_replaying_once_the_graph_cache_is_full(
+    runtimes, monkeypatch
+) -> None:
+    """A captured shape is asked for with the adapters its graph was captured with."""
+    model = runtimes[0].lookup(None).model
+    engine = model.engine_model
+    graphs = HostGraphs(engine.backbone, None, max_graphs=1, gate=engine.gate)
+    monkeypatch.setattr(engine, "graphs", graphs)
+    items = list(model.plan("Merge two sorted lists.", {"attack": NOUL}).items)
+    exact = model.run(items)
+    monkeypatch.setattr(graphs, "seen", {})
+    for _ in range(3):
+        merged = model.run_approximate(items)
+    assert graphs.stats["captures"] == 1 and graphs.stats["replays"] == 2
+    graphs.stats["full"] += 1  # another shape found no room
+    model.run_approximate(items)
+    assert graphs.stats["replays"] == 3
+    assert torch.allclose(torch.tensor(merged), torch.tensor(exact), atol=1e-4)

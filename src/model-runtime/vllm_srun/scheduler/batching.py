@@ -16,7 +16,9 @@ requests already queued without waiting and keeps its forwards short
 multi-question request whose common state pays off runs as one packed
 shared-context tree instead (``SharedContext``); on a model whose items each
 name their own context (``LoadedModel.merges_shared_batches``: state-once
-models), whole requests share those forwards (``shared_batches``).
+models), whole requests share those forwards (``shared_batches``), and a
+request over the token budget runs in several where the model keeps its
+context between them (``LoadedModel.context_split``).
 
 The golden check plans its requests as references: each alone, in the
 forwards the model's released runtime runs for one request (``reference``),
@@ -31,8 +33,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS
+from ..errors import RuntimeServiceError
 from ..plugins.base import Batch, Job, LoadedModel, WorkItem
-from .planner import cost, exact_split, length_class, padded
+from ..plugins.execution import BatchPolicy
+from .planner import cost, exact_split, length_class, padded, validate_split
 
 if TYPE_CHECKING:
     from ..config import EngineArgs
@@ -60,7 +64,7 @@ def _batch(
 
 
 def reference(
-    model: LoadedModel[Any, Any] | None,
+    model: BatchPolicy[Any] | None,
     jobs: list[Job],
     token_budget: int | None,
 ) -> list[Batch]:
@@ -70,7 +74,7 @@ def reference(
     physical batches set (``LoadedModel.exact_batches``).
     """
     return [
-        Batch(parts=[(job, list(indices))])
+        Batch(parts=[(job, indices)])
         for job in jobs
         for indices in exact_split(model, job.items, token_budget)
     ]
@@ -246,15 +250,25 @@ def shared_batches(
     ``max_rows``. Requests of a different key, or whose key is None, keep
     running alone, so a burst of distinct large states waits no longer than
     it would with the runs-alone rule.
+
+    A forward of a split request counts the tokens it holds
+    (``Batch.tokens``), and the batches that hold a request's first items come
+    first: they encode the states the others continue.
     """
-    units = sorted(trees, key=lambda batch: -sum(cost(item) for item in batch.items()))
+
+    def size_of(batch: Batch) -> int:
+        if batch.tokens is not None:
+            return batch.tokens
+        return sum(cost(item) for item in batch.items())
+
+    units = sorted(trees, key=lambda batch: -size_of(batch))
     batches: list[Batch] = []
     current: list[Batch] = []
     tokens = rows = 0
     # the current batch's packing key, when it holds over-budget trees
     over_key: Hashable | None = None
     for unit in units:
-        size = sum(cost(item) for item in unit.items())
+        size = size_of(unit)
         count = len(unit.items())
         unit_key = (
             key(unit.items()[0])
@@ -275,6 +289,7 @@ def shared_batches(
         over_key = over_key or unit_key
     if current:
         batches.append(_shared(current))
+    batches.sort(key=lambda batch: all(indices[0] > 0 for _, indices in batch.parts))
     return batches
 
 
@@ -344,22 +359,32 @@ class SharedContext:
     def __init__(self, policy: SharePolicy | None = None):
         self.policy = policy or SharePolicy()
         self.threshold = self.policy.min_shared_tokens
-        self.model: LoadedModel[Any, Any] | None = None
+        self.model: BatchPolicy[Any] | None = None
 
-    def unavailable(self, model: LoadedModel[Any, Any]) -> str | None:
+    def unavailable(
+        self, model: BatchPolicy[Any], *, supports_shared_context: bool | None = None
+    ) -> str | None:
         """None when ``model`` can run shared-context trees, else the reason it cannot."""
-        if not model.engine_model.supports_shared_context:
+        if supports_shared_context is None:
+            # Direct tools still pass a loaded model without a binding.
+            engine = cast(LoadedModel[Any, Any], model).engine_model
+            supports_shared_context = engine.supports_shared_context
+        if not supports_shared_context:
             return "the loaded engine model has no shared-context forward"
         if self.policy.mode != "tree" or self.policy.tau > 0:
             return "only tree mode with tau 0 is implemented"
         return None
 
-    def bind(self, model: LoadedModel[Any, Any]) -> None:
+    def bind(
+        self, model: BatchPolicy[Any], *, shared_threshold: int | None = None
+    ) -> None:
         self.model = model
         if self.threshold is None:
-            engine = model.engine_model
-            config = engine.spec.backbone.config if engine.spec is not None else {}
-            self.threshold = auto_shared_tokens(config, engine.replays_graphs)
+            if shared_threshold is None:
+                engine = cast(LoadedModel[Any, Any], model).engine_model
+                config = engine.spec.backbone.config if engine.spec is not None else {}
+                shared_threshold = auto_shared_tokens(config, engine.replays_graphs)
+            self.threshold = shared_threshold
 
     def share(self, items: list[WorkItem], token_budget: int | None) -> int:
         """The prefix this job shares, or 0 when its rows are batched as usual."""
@@ -396,13 +421,15 @@ class Batcher:
             args.max_num_batched_tokens or DEFAULT_MAX_NUM_BATCHED_TOKENS
         )
         self.shared = shared
-        self.model: LoadedModel[Any, Any] | None = None
+        self.model: BatchPolicy[Any] | None = None
 
-    def bind(self, model: LoadedModel[Any, Any]) -> None:
-        """Take what planning needs from the model this batcher serves."""
+    def bind(
+        self, model: BatchPolicy[Any], *, shared_threshold: int | None = None
+    ) -> None:
+        """Bind a live policy. Direct callers may still pass a loaded model alone."""
         self.model = model
         if self.shared is not None:
-            self.shared.bind(model)
+            self.shared.bind(model, shared_threshold=shared_threshold)
 
     @property
     def coalesces(self) -> bool:
@@ -410,32 +437,80 @@ class Batcher:
             self.model is not None and self.model.batch_invariant
         )
 
+    def _strict(self, job: Job, token_budget: int | None) -> list[Batch]:
+        """Keep a released split intact or reject the request before its first forward."""
+        model = self.model
+        assert model is not None
+        batches = reference(model, [job], token_budget)
+        for batch in batches:
+            rows = batch.items()
+            lane = model.lane(rows[0])
+            cap = min(
+                self.max_num_batched_tokens,
+                token_budget or self.max_num_batched_tokens,
+                model.coalesced_token_budget(lane) or self.max_num_batched_tokens,
+            )
+            tokens = padded(max(cost(row) for row in rows)) * len(rows)
+            if len(rows) > self.max_num_seqs or tokens > cap:
+                raise RuntimeServiceError(
+                    "request_too_large",
+                    f"strict batch needs {len(rows)} rows and {tokens} padded tokens, "
+                    f"above the serving limits of {self.max_num_seqs} rows or {cap} tokens",
+                )
+            batch.lane = lane
+        return batches
+
     def plan(self, jobs: list[Job], token_budget: int | None) -> list[Batch]:
+        isolated: list[Batch] | None = None
         trees: list[Batch] = []
         rest: list[Job] = []
-        for job in jobs:
-            prefix = self.shared.share(job.items, token_budget) if self.shared else 0
-            if prefix:
-                trees.append(
-                    Batch(
-                        parts=[(job, list(range(len(job.items))))], shared_prefix=prefix
-                    )
-                )
-            else:
-                rest.append(job)
         model = self.model
-        if len(trees) > 1 and model is not None and model.merges_shared_batches:
-            budget = min(
-                token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
+        shared_budget = min(
+            token_budget or self.max_num_batched_tokens, self.max_num_batched_tokens
+        )
+        family = model.coalesced_token_budget() if model is not None else None
+        if family:
+            shared_budget = min(shared_budget, family)
+        for job in jobs:
+            if job.strict:
+                batches = self._strict(job, token_budget)
+                if isolated is None:
+                    isolated = batches
+                else:
+                    isolated.extend(batches)
+                continue
+            prefix = self.shared.share(job.items, token_budget) if self.shared else 0
+            if not prefix:
+                rest.append(job)
+                continue
+            split = (
+                model.context_split(job.items, shared_budget)
+                if model is not None
+                else None
             )
-            family = model.coalesced_token_budget()
+            if split is None:
+                whole = list(range(len(job.items)))
+                trees.append(Batch(parts=[(job, whole)], shared_prefix=prefix))
+                continue
+            parts = [(list(indices), tokens) for indices, tokens in split]
+            validate_split((indices for indices, _ in parts), len(job.items))
+            for indices, tokens in parts:
+                if type(tokens) is not int or tokens < 0:
+                    raise ValueError("custom split contains an invalid token count")
+                trees.append(
+                    Batch(parts=[(job, indices)], shared_prefix=prefix, tokens=tokens)
+                )
+        if len(trees) > 1 and model is not None and model.merges_shared_batches:
             trees = shared_batches(
                 trees,
-                min(budget, family) if family else budget,
+                shared_budget,
                 self.max_num_seqs,
                 model.splits_forwards,
                 model.packing_key,
             )
+        if isolated:
+            isolated.extend(trees)
+            trees = isolated
         if not rest:
             return trees
         if model is not None and model.batch_invariant:

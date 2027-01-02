@@ -3,6 +3,9 @@
 Status: **measured on Ascend 910_9362 (199), CANN 9.1.0, torch_npu 2.10.0.post4** —
 `d3-mini` base, causal state-once layout.
 
+> Follow-up: `_sdpa_attention` now prefers the fused infer-attention op in its
+> TND layout when available; see `npu-fused-infer-attention.md`.
+
 ## What changed
 
 `engines/native/models/branch.py` gains `_sdpa_attention`: per segment of a branched

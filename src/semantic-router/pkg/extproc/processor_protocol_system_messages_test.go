@@ -17,12 +17,25 @@ import (
 // declares that the model lacks the developer role.
 func systemMessagesRouter(t *testing.T, accepted, noDeveloperRole bool) *OpenAIRouter {
 	t.Helper()
-	lossy, unsupported := "[]", ""
+	return systemMessagesRouterFor(t, accepted, noDeveloperRole, "vllm", "")
+}
+
+// systemMessagesRouterFor serves the model from another provider, or with
+// system_messages of its own.
+func systemMessagesRouterFor(t *testing.T, accepted, noDeveloperRole bool, provider, systemMessages string) *OpenAIRouter {
+	t.Helper()
+	lossy, unsupported, apiFormat := "[]", "", "chat_completions"
+	if provider == "anthropic" {
+		apiFormat = "messages"
+	}
+	if systemMessages != "" {
+		unsupported = "\n      system_messages: " + systemMessages
+	}
 	if accepted {
 		lossy = `["messages[].role"]`
 	}
 	if noDeveloperRole {
-		unsupported = "\n      unsupported_capabilities: [developer_role]"
+		unsupported += "\n      unsupported_capabilities: [developer_role]"
 	}
 	return dispatchPluginsRouter(t, fmt.Sprintf(`
 version: v0.5
@@ -32,10 +45,10 @@ providers:
   models:
     - name: chat-model
       provider_model_id: chat-model
-      api_format: chat_completions%s
+      api_format: %s%s
       backend_refs:
         - name: chat-backend
-          provider: vllm
+          provider: %s
           endpoint: http://127.0.0.1:8000/v1
 global:
   services:
@@ -51,7 +64,7 @@ recipes:
           conditions: []
         modelRefs:
           - model: chat-model
-`, unsupported, lossy))
+`, apiFormat, unsupported, provider, lossy))
 }
 
 // sendSystemMessagesRequest runs body through the request phases and returns
@@ -150,6 +163,58 @@ func TestChatSystemMessagesInsideTheConversationBecomeUserTextInPlace(t *testing
 				}, sent)
 				require.Contains(t, warnings, `protocol;action=approximated;reason="2 system messages sent as user text in place";field="messages[].role"`)
 			})
+		}
+	}
+}
+
+// A provider's catalog entry says what it does with a later system message, and
+// a model's own system_messages replaces it. A backend that follows one where it
+// stands gets it there, whatever loss the operator accepts. One that reads a
+// single system message gets a single one, whether or not the operator thought
+// of it: Gemini's own endpoint would read the last and forget the first.
+func TestSystemMessagesGoOutTheWayTheBackendTakesThem(t *testing.T) {
+	const body = `{"model":"chat-model","messages":[{"role":"system","content":"You are a geography tutor."},{"role":"user","content":"What is the capital of Spain?"},` +
+		`{"role":"assistant","content":"Madrid"},{"role":"user","content":"And of Italy?"},{"role":"system","content":"Answer in French from now on."}]}`
+	inPlace := []string{
+		"system: You are a geography tutor.", "user: What is the capital of Spain?", "assistant: Madrid", "user: And of Italy?", "system: Answer in French from now on.",
+	}
+	first := append(append([]string{}, inPlace[:3]...), "user: And of Italy? + Answer in French from now on.")
+	for _, backend := range []struct {
+		provider, systemMessages string
+		refused, accepted        []string // what it gets without the opt-in, and with it
+	}{
+		{"vllm", "", inPlace, first},
+		{"vllm", "anywhere", inPlace, inPlace},
+		{"vllm", "first", first, first},
+		{"openai", "", inPlace, inPlace},
+		{"openai", "first", first, first},
+		{"gemini", "", first, first},
+		{"gemini", "anywhere", inPlace, inPlace},
+	} {
+		for accepted, want := range map[bool][]string{false: backend.refused, true: backend.accepted} {
+			t.Run(fmt.Sprintf("%s/%s/opt_in=%t", backend.provider, backend.systemMessages, accepted), func(t *testing.T) {
+				router := systemMessagesRouterFor(t, accepted, false, backend.provider, backend.systemMessages)
+				sent, warnings := sendSystemMessagesRequest(t, router, "/v1/chat/completions", body)
+				require.Equal(t, want, sent)
+				require.Equal(t, len(want) == len(first), strings.Contains(warnings, `field="messages[].role"`), "x-vsr-warnings = %q", warnings)
+			})
+		}
+	}
+}
+
+// The field is about Chat and Responses backends. Where a Messages backend takes
+// a system message is Anthropic's rule, and what becomes of one elsewhere is the
+// opt-in's, whatever the model's entry says.
+func TestSystemMessagesSettingLeavesMessagesBackendsAlone(t *testing.T) {
+	const body = `{"model":"chat-model","messages":[{"role":"system","content":"You are a geography tutor."},{"role":"user","content":"What is the capital of Spain?"},` +
+		`{"role":"assistant","content":"Madrid"},{"role":"system","content":"Answer in French from now on."},{"role":"user","content":"And of Italy?"}]}`
+	for _, systemMessages := range []string{"", "anywhere", "first"} {
+		for accepted, want := range map[bool][]string{
+			false: {"system: Answer in French from now on.", "user: And of Italy?"},
+			true:  {"user: Answer in French from now on. + And of Italy?"},
+		} {
+			sent, _ := sendSystemMessagesRequest(t, systemMessagesRouterFor(t, accepted, false, "anthropic", systemMessages), "/v1/chat/completions", body)
+			require.Equal(t, append([]string{"user: What is the capital of Spain?", "assistant: Madrid"}, want...), sent, "%q, opt-in %t", systemMessages, accepted)
 		}
 	}
 }

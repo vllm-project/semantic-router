@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -39,8 +40,10 @@ type providerDispatch struct {
 	compressionPending          bool
 	callerMode                  llmprotocol.ReasoningMode
 	callerEffort, callerDisplay string
+	callerPrefixMismatch        string
 	callerBudget                *int64
 	callerOutputLimit           *int64
+	callerDiagnostics           llmprotocol.Diagnostics
 	entrypoint                  string
 	logicalModel                string
 	backendModel                string
@@ -55,6 +58,13 @@ type providerDispatch struct {
 	// request carries; the mode is empty where the Router wrote none.
 	reasoningMode   string
 	reasoningEffort string
+	// placedEffort is where the request sets its effort, nil for a backend that
+	// takes one effort for the whole request.
+	placedEffort *placedEffort
+	// backendPooled marks a model with several backends, among which Envoy
+	// picks the one that answers; backendName is only the one that shapes
+	// the request.
+	backendPooled bool
 }
 
 // prepareProviderDispatch is the only point where a neutral request becomes a
@@ -88,7 +98,9 @@ func (r *OpenAIRouter) prepareModelDispatch(
 	dispatch.entrypoint = entrypoint
 	dispatch.callerMode, dispatch.callerEffort = request.ReasoningMode, request.ReasoningEffort
 	dispatch.callerDisplay, dispatch.callerBudget = request.ReasoningDisplay, request.ReasoningBudgetTokens
+	dispatch.callerPrefixMismatch = request.ReasoningPrefixMismatch
 	dispatch.callerOutputLimit = request.Sampling.MaxOutputTokens
+	ctx.routeOutputLimit = ctx.routeOutputLimit || dispatch.callerOutputLimit == nil
 	changed, err := r.prepareProviderRequest(request, dispatch, ctx)
 	if err != nil {
 		return nil, err
@@ -126,6 +138,7 @@ func bindProviderRequest(ctx *RequestContext, dispatch *providerDispatch, reques
 	if !ctx.LooperRequest {
 		ctx.primaryBackendName = dispatch.backendName
 	}
+	ctx.replayUpstream = dispatchUpstream(dispatch)
 	ctx.ResponseVendor = resolveResponseVendor(dispatch.profile)
 	attachSemanticRequest(ctx, request)
 	ctx.RequestModel, ctx.VSRSelectedModel = dispatch.logicalModel, dispatch.logicalModel
@@ -257,6 +270,7 @@ func (r *OpenAIRouter) resolveProviderDispatchForBackendModel(
 		backendAddress: backendAddress, backendName: backendName,
 		profile: profile, targetFormat: targetFormat,
 		decisionName: decisionName, useReasoning: useReasoning,
+		backendPooled: len(r.Config.GetEndpointsForModel(backendModel)) > 1,
 	}, nil
 }
 
@@ -296,26 +310,32 @@ func (r *OpenAIRouter) applyDispatchDecision(
 	dispatch *providerDispatch,
 	ctx *RequestContext,
 ) (bool, error) {
-	if explicitAnthropicReasoningDisabled(ctx, dispatch) {
-		// The backend keeps the client's thinking off whatever a decision chose.
-		ctx.VSRReasoningMode = "off"
-	}
-	if dispatch.decisionName == "" {
+	changed := r.applyDispatchReasoning(request, dispatch, ctx)
+	if dispatch.decisionName == "" && (ctx.VSRSelectedDecision != nil || ctx.LooperRequest) {
 		// A Looper hop already carries its decision's prompt; a request that
 		// matched no decision, or names a concrete model, runs its defaults'.
-		if ctx.VSRSelectedDecision != nil || ctx.LooperRequest {
-			return false, nil
-		}
-		return r.addSemanticSystemPromptIfConfigured(request, "", dispatch.logicalModel, ctx)
+		return false, nil
 	}
-	changed := r.applyDispatchReasoning(request, dispatch, ctx)
 	injected, err := r.addSemanticSystemPromptIfConfigured(
 		request, dispatch.decisionName, dispatch.logicalModel, ctx,
 	)
 	return changed || injected, err
 }
 
+// applyDispatchReasoning asks a model for the reasoning that its decision or the client
+// wants of it, and notes that for the trace. The first model gets its reasoning here,
+// and so does every other that takes the request over.
 func (r *OpenAIRouter) applyDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
+	if dispatch.decisionName == "" || r.passesReasoningThrough(ctx) {
+		ctx.keptClientEffort = ctx.clientReasoningEffort != "" // Nobody else sets one here.
+	}
+	changed := dispatch.decisionName != "" && r.writeDispatchReasoning(request, dispatch, ctx)
+	// A client's own off counts, whatever a decision chose.
+	ctx.VSRReasoningMode = cmp.Or(r.offOrOn(ctx, request, dispatch), ctx.VSRReasoningMode)
+	return changed
+}
+
+func (r *OpenAIRouter) writeDispatchReasoning(request *llmprotocol.Request, dispatch *providerDispatch, ctx *RequestContext) bool {
 	if r.passesReasoningThrough(ctx) {
 		return false
 	}
@@ -436,7 +456,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 			return nil, err
 		}
 	}
-	primary := dispatch.logicalModel
+	primary, proposed := dispatch.logicalModel, *dispatch
+	proposed.callerDiagnostics = slices.Clip(ctx.ProtocolDiagnostics)
+	ctx.firstDispatch = &proposed
 	candidate, admission, err := r.prepareAdmittedDispatch(dispatch, ctx)
 	if candidate.alternate != nil {
 		commitDispatchCandidate(ctx, dispatch, candidate)
@@ -486,6 +508,9 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	} else {
 		ctx.maskingScans = nil
 	}
+	if refusal := r.reserveSessionTokens(ctx, dispatch.logicalModel, ctx.SemanticRequest); refusal != nil {
+		return r.respondSessionTokensRefused(ctx, firstNonEmpty(dispatch.entrypoint, primary), dispatch.logicalModel, refusal), nil
+	}
 	// Every dispatch, a Looper hop's included, reserves its estimated cost
 	// last, on the request the provider receives.
 	if refusal := r.reserveDispatchSpend(ctx, dispatch.logicalModel, ctx.SemanticRequest); refusal != nil {
@@ -506,12 +531,14 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 		common.HeaderMutation = &ext_proc.HeaderMutation{}
 	}
 	appendContentLengthHeader(&common.HeaderMutation.SetHeaders, prepared.byteLength())
+	appendMessageEffortBeta(&common.HeaderMutation.SetHeaders, ctx, dispatch)
 	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = dispatch.reasoningMode, dispatch.reasoningEffort
 	if err := commitAgenticSessionDecision(ctx); err != nil {
 		return nil, err
 	}
-	if thread := ctx.responseThread; thread != nil {
-		// Default routes can dispatch a model without a selector decision.
+	r.commitHandoff(ctx)
+	if thread := ctx.responseThread; thread != nil && ctx.hostedToolExecution == nil {
+		// A hosted tool executor serves one call, not the thread. Default routes can dispatch a model without a selector decision.
 		thread.dispatch(ctx.ResponseObjectState.GeneratedResponseID, dispatch.effectiveBackendModel(), time.Now())
 	}
 	if ctx.FallbackRequest != nil {
@@ -526,6 +553,7 @@ func (r *OpenAIRouter) finalizeProviderDispatchResponse(
 	}
 	bindPreparedDispatchArtifact(common, ctx, prepared)
 	r.noteSentPrompt(ctx, dispatch, prepared.body)
+	notePlacedEffort(dispatch)
 	logging.ComponentDebugEvent("extproc", "provider_dispatch_encoded", map[string]interface{}{
 		"request_id":  ctx.RequestID,
 		"model":       dispatch.logicalModel,

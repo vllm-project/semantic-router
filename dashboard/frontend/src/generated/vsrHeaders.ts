@@ -235,7 +235,7 @@ export const X_VSR_DELEGATED_CREDENTIAL = 'x-vsr-delegated-credential'
 /** Any non-empty value asks the native gateway for a `103 Early Hints` response once the request is routed, before the provider call: the selected recipe, decision and model, and `x-vsr-trace` for a caller `global.router.headers.debug` allows. Behind Envoy it changes nothing. Surface: control. */
 export const X_VSR_EARLY_HINTS = 'x-vsr-early-hints'
 
-/** A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer. Surface: public. */
+/** A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, on a stream refused before any of its answer, and on one a `response_guard` held and let through; Router Replay records every refusal. Absent from every other answer. Surface: public. */
 export const X_VSR_FINISH_REASON = 'x-vsr-finish-reason'
 
 /** In-process request authentication; the Router drops it from every client request. Surface: internal. */
@@ -250,7 +250,7 @@ export const X_VSR_KV_MAPPER_ID = 'x-vsr-kv-mapper-id'
 /** Address of the pod that holds the source model's KV cache. Surface: internal. */
 export const X_VSR_KV_SOURCE_POD = 'x-vsr-kv-source-pod'
 
-/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
+/** What the request did along its decision's ladder of (model, effort) steps, under Router Learning protection: `effort_up` or `effort_down` (the same model at the next effort), `model_up` or `model_down` (another model), `keep` (the held model at the held effort), `end` (a move that could go no further kept the held step), `hold` (a tool turn, or a turn the agent's harness wrote, held on its instruction's step), `handoff` (a tool turn that gave its loop to the decision's handoff model), `return` (one that gave it back) or `fresh` (a fresh choice of the decision that matched). Surface: public. */
 export const X_VSR_LADDER_MOVE = 'x-vsr-ladder-move'
 
 /** Listener an Envoy gateway received the request on; the generated Envoy listener sets it ahead of ext_proc, replacing a client's value, and the Router applies that listener's `apis`. The standalone gateway ignores it. Surface: internal. */

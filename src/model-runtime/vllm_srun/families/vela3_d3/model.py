@@ -19,6 +19,7 @@ released runtime does.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
@@ -37,7 +38,14 @@ from ...plugins.base import (
 )
 from ...plugins.decisions import RequestPlan, ResolvedDecision
 from ...scheduler import yielding
-from ..decision3.family import BATCH_SIZE, COST_SMOOTHING, Decision3Model, Item, passes
+from ..decision3.family import (
+    BATCH_SIZE,
+    BUCKET_TOKENS,
+    COST_SMOOTHING,
+    Decision3Model,
+    Item,
+    passes,
+)
 from ..decision3.state_once import StateOnceModel
 from ..vela3_shared import invalid
 from .gates import Gates
@@ -196,12 +204,14 @@ class Vela3D3Model(Decision3Model):
 
     gates: Gates
     spans: Spans
+    _plan_cache_tls: threading.local
     replay_gated: ClassVar[bool] = False
 
     def attach(self, gates: Gates, spans: Spans) -> None:
         """Give the loaded base model the package's gates and span questions (``Vela3D3Family.load``)."""
         self.gates = gates
         self.spans = spans
+        self._plan_cache_tls = threading.local()
 
     def plan(
         self, state: Any, questions: dict[str, Any], scan: int | None = None
@@ -210,14 +220,26 @@ class Vela3D3Model(Decision3Model):
         if not isinstance(questions, dict):
             return super().plan(state, questions, scan)
         asked, rest = split_spans(questions)
-        plan = self._decisions(state, rest, scan) if rest else None
-        return with_spans(plan, asked, list(questions), self._span_planner(state))
+        cache: dict[Any, Any] = {}
+        self._plan_cache_tls.cache = cache
+        try:
+            plan = self._decisions(state, rest, scan) if rest else None
+            return with_spans(
+                plan, asked, list(questions), self._span_planner(state, cache)
+            )
+        finally:
+            self._plan_cache_tls.cache = None
 
-    def _span_planner(self, state: Any) -> Callable[[str, dict[str, Any]], SpanItem]:
+    def _span_planner(
+        self, state: Any, cache: dict[Any, Any] | None = None
+    ) -> Callable[[str, dict[str, Any]], SpanItem]:
         """Plans one span question over ``state`` with the base's length check."""
+        shared_cache: dict[Any, Any] = {} if cache is None else cache
 
         def plan_span(question_id: str, question: dict[str, Any]) -> SpanItem:
-            return self.spans.plan(question_id, question, state, self.length_error)
+            return self.spans.plan(
+                question_id, question, state, self.length_error, cache=shared_cache
+            )
 
         return plan_span
 
@@ -448,12 +470,27 @@ class GatedDecisions(Vela3D3Model):
         ):
             return super().run_approximate(items)
 
+        adapters = [adapter_of(item) for item in dec_items]
+        adapters.extend(entry[2] for entry in entries)
+        gate = (
+            AdapterGate(per_row=tuple(adapters))
+            if any(a is not None for a in adapters)
+            else None
+        )
+        bucketed = -(-width // BUCKET_TOKENS) * BUCKET_TOKENS
+        if (
+            bucketed != width
+            and bucketed * total_rows <= max_tokens
+            and bucketed * total_rows <= UNIFIED_MAX_PAD_RATIO * sum_tokens
+            and self.engine_model.replays_shape(total_rows, bucketed, True, gate)
+        ):
+            width = bucketed
+
         max_pos = max(1, *(len(e[4]) for e in entries))
         input_ids = torch.full((total_rows, width), self.pad_id, dtype=torch.long)
         attention_mask = torch.zeros((total_rows, width), dtype=torch.long)
         gather = torch.zeros((total_rows, max_pos), dtype=torch.long)
         query = torch.empty((total_rows,), dtype=torch.long)
-        adapters: list[str | None] = []
 
         for row, item in enumerate(dec_items):
             length = len(item.ids)
@@ -461,22 +498,15 @@ class GatedDecisions(Vela3D3Model):
             attention_mask[row, :length] = 1
             gather[row, 0] = length - 1
             query[row] = length - 1
-            adapters.append(adapter_of(item))
 
-        for offset, (_, window, route, _, positions) in enumerate(entries):
+        for offset, (_, window, _, _, positions) in enumerate(entries):
             row = n_dec + offset
             length = len(window.ids)
             input_ids[row, :length] = torch.as_tensor(window.ids, dtype=torch.long)
             attention_mask[row, :length] = 1
             gather[row, : len(positions)] = torch.as_tensor(positions, dtype=torch.long)
             query[row] = length - 1
-            adapters.append(route)
 
-        gate = (
-            AdapterGate(per_row=tuple(adapters))
-            if any(a is not None for a in adapters)
-            else None
-        )
         paused = yielding.paused()
         started = time.perf_counter()
         output = self.engine_model.forward(
@@ -530,6 +560,10 @@ class GatedDecisions(Vela3D3Model):
             return False
         return super()._packs(items)
 
+    def _gate(self, items: list[Item]) -> AdapterGate | None:
+        adapters = tuple(adapter_of(item) for item in items)
+        return AdapterGate(per_row=adapters) if any(adapters) else None
+
     def _readout(
         self,
         items: list[Item],
@@ -543,9 +577,8 @@ class GatedDecisions(Vela3D3Model):
         noncausal: bool = False,
     ) -> list[list[float] | None]:
         """The base's readout, routing each row to its gated adapter in one pass; a caller gate runs as set."""
-        adapters = [adapter_of(item) for item in items]
-        order = Gates.pass_order(adapters)
-        if not order or adapter is not None or noncausal:
+        gate = self._gate(items)
+        if gate is None or adapter is not None or noncausal:
             return super()._readout(
                 items, ids, mask, last, images, states, packed, adapter, noncausal
             )
@@ -558,7 +591,7 @@ class GatedDecisions(Vela3D3Model):
             last,
             None,
             states,
-            adapter=AdapterGate(per_row=tuple(adapters)),
+            adapter=gate,
         )
 
 
