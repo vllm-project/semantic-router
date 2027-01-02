@@ -34,6 +34,11 @@ import (
 // Request contains the input for looper execution
 type Request struct {
 	Grounding *GroundingBackends
+
+	// TrustedContext is reference text explicitly supplied by the caller for
+	// faithfulness checks. Chat roles and tool IDs do not establish trust.
+	TrustedContext string `json:"-"`
+
 	// OriginalRequest is the OpenAI chat completion request from the client
 	OriginalRequest *openai.ChatCompletionNewParams
 

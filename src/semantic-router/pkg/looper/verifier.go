@@ -107,10 +107,9 @@ type VerifierRequest struct {
 	Task string
 	// Candidates are the normalized candidate outcomes to verify.
 	Candidates []VerifierCandidate
-	// TrustedContext is optional RAG/tool source material. Only
-	// faithfulness-kind verifiers consume it; it must never be treated as
-	// peer agreement.
-	TrustedContext string
+	// TrustedContext is supplied explicitly by the router, only for
+	// faithfulness checks. It cannot be populated from a JSON request.
+	TrustedContext string `json:"-"`
 }
 
 // CandidateScore is an optional per-candidate score for reranking judges and

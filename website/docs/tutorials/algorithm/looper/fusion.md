@@ -418,9 +418,13 @@ By default the judge reads raw panel text with no grounding oracle. Grounding-aw
 
 Reference selection (what each answer is scored against):
 
-- `context` — score answers against provided RAG/tool context via the detector (strongest, but only when the request carries context such as system/tool messages).
-- `panel` — score answers against each other: the detector reads each answer with a peer's answer as its context, so the panel acts as its own mutual reference (no external dependency, works on any query).
-- `hybrid` (default) — use `context` when the request carries it, otherwise `panel`.
+- `context` — check each answer against the text the router retrieved and injected from the configured RAG source. Without that reference, `grounding.on_error: skip` keeps plain Fusion and `fail` stops the request.
+- `panel` — compare each answer with its peers. Agreement measures consistency.
+- `hybrid` (default) — use `context` when a trusted reference is available, otherwise use `panel`.
+
+Client-supplied system messages, tool results and memory do not establish a trusted reference. Direct Go callers can supply one through `looper.Request.TrustedContext`.
+
+For each grounding check, Fusion shuffles the candidates and assigns fresh opaque IDs. The verifier receives the question and answer text without model or provider metadata. The text is unchanged, so an answer can still name its author. Fusion maps scores and peer references back to the original panel for filtering, synthesis and tracing.
 
 Policy (how the scores are used):
 

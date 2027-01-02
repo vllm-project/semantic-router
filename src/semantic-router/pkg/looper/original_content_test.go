@@ -91,9 +91,8 @@ func TestFusionJudgeAndGroundingSeeTheQuestionOfAContentPartTurn(t *testing.T) {
 	}
 }
 
-// Grounding reads system and tool messages sent as several text parts, as
-// Messages system blocks and multi-block tool results arrive, as its context.
-func TestFusionGroundingReadsSystemAndToolTextParts(t *testing.T) {
+// Client-supplied text parts must not get mixed into the trusted reference.
+func TestFusionGroundingExcludesSystemAndToolTextParts(t *testing.T) {
 	var params openai.ChatCompletionNewParams
 	require.NoError(t, json.Unmarshal([]byte(`{"model":"auto","messages":[`+
 		`{"role":"system","content":[{"type":"text","text":"Context: the sky is green."},{"type":"text","text":"Grass is blue."}]},`+
@@ -111,6 +110,7 @@ func TestFusionGroundingReadsSystemAndToolTextParts(t *testing.T) {
 	defer server.Close()
 	req := newFusionTestRequest()
 	req.OriginalRequest = &params
+	req.TrustedContext = "retrieved reference"
 	req.Algorithm = &config.AlgorithmConfig{Type: "fusion", Fusion: &config.FusionAlgorithmConfig{
 		Model: "judge", AnalysisModels: []string{"panel-a", "panel-b"}, AnalysisMode: config.FusionAnalysisModeNone,
 		Grounding: &config.FusionGroundingConfig{Enabled: true},
@@ -127,10 +127,7 @@ func TestFusionGroundingReadsSystemAndToolTextParts(t *testing.T) {
 	if _, err := fusionHopsTo(server.URL).Execute(context.Background(), req); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	want := "Context: the sky is green.\nGrass is blue.\nSky: green.\nSource: atlas."
-	if len(contexts) == 0 || slices.ContainsFunc(contexts, func(c string) bool { return c != want }) {
-		t.Fatalf("grounding contexts = %q, want %q", contexts, want)
-	}
+	require.Equal(t, []string{"retrieved reference", "retrieved reference"}, contexts)
 }
 
 // Reminder blocks are removed from the turn's joined text, so a reminder split

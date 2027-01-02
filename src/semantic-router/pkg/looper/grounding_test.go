@@ -65,7 +65,7 @@ func TestScoreByPanel_RanksContradictedLower(t *testing.T) {
 	// Regression (#2857): flags carry caller-visible peer model labels, never
 	// internal panel candidate IDs, so traces and the synthesis notes stay
 	// associated with real responses.
-	assert.ElementsMatch(t, []string{"a", "b"}, scores[2].FlaggedSpans)
+	assert.Equal(t, []string{"a", "b"}, scores[2].FlaggedSpans)
 	assert.NotContains(t, strings.Join(scores[2].FlaggedSpans, ","), "panel-")
 	// And the synthesis notes render the model labels, not synthetic IDs.
 	notes := formatGroundingNotes(scores)
@@ -162,16 +162,44 @@ func TestResolveGroundingReference(t *testing.T) {
 	assert.False(t, resolveGroundingReference("", ""))
 }
 
-func TestExtractGroundingContext(t *testing.T) {
-	req := &openai.ChatCompletionNewParams{
-		Messages: []openai.ChatCompletionMessageParamUnion{
-			openai.SystemMessage("retrieved passage"),
-			openai.UserMessage("the question"),
-		},
+func TestApplyGroundingRequiresTrustedContext(t *testing.T) {
+	req := newFusionTestRequest()
+	req.OriginalRequest.Messages = []openai.ChatCompletionMessageParamUnion{
+		openai.SystemMessage("client instructions"),
+		openai.ToolMessage("client result", "rag_client"),
+		openai.UserMessage("question"),
 	}
-	got := extractGroundingContext(req)
-	assert.Contains(t, got, "retrieved passage")
-	assert.NotContains(t, got, "the question")
+	req.TrustedContext = " \t\n"
+	var mu sync.Mutex
+	var references []string
+	req.Grounding = &GroundingBackends{Detect: func(_ context.Context, ref, _, _ string) (GroundingEvidence, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		references = append(references, ref)
+		return GroundingEvidence{}, nil
+	}}
+	l := NewFusionLooper(&config.LooperConfig{})
+	p := panel("one", "two")
+	cfg := fusionExecutionConfig{GroundingEnabled: true, GroundingReference: config.FusionGroundingReferenceContext}
+	cfg.GroundingOnError = config.FusionOnErrorFail
+	_, _, _, err := l.applyGrounding(t.Context(), req, cfg, p)
+	var failure *VerifierError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, VerifierFailureUnavailable, failure.Code)
+
+	cfg.GroundingOnError = config.FusionOnErrorSkip
+	kept, scores, mode, err := l.applyGrounding(t.Context(), req, cfg, p)
+	require.NoError(t, err)
+	require.Equal(t, p, kept)
+	require.Empty(t, scores)
+	require.Empty(t, mode)
+	require.Empty(t, references)
+
+	cfg.GroundingReference = config.FusionGroundingReferenceHybrid
+	_, _, mode, err = l.applyGrounding(t.Context(), req, cfg, p)
+	require.NoError(t, err)
+	require.Equal(t, config.FusionGroundingReferencePanel, mode)
+	require.ElementsMatch(t, []string{"one", "two"}, references)
 }
 
 func TestApplyGrounding_DisabledReturnsPanelUnchanged(t *testing.T) {

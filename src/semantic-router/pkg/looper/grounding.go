@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/openai/openai-go"
-
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
@@ -18,11 +16,11 @@ import (
 // hallucination (groundedness) detector.
 //
 // Reference selection (config.FusionGroundingReference*):
-//   - context: score answers against provided RAG/tool context.
+//   - context: score answers against explicitly trusted context.
 //   - panel:   score answers against each other: every peer answer is the
 //     context the detector reads a response against (the panel acts as its
 //     own mutual reference).
-//   - hybrid:  use context when the request carries it, otherwise the panel.
+//   - hybrid:  use trusted context when available, otherwise the panel.
 //
 // Honest framing: grounding measures faithfulness/consistency, not truth. With no
 // authoritative source we can only down-weight the least-supported responses, not
@@ -86,7 +84,7 @@ func (l *FusionLooper) applyGrounding(
 		backends = &GroundingBackends{}
 	}
 	question := extractOriginalContent(req.OriginalRequest)
-	contextText := extractGroundingContext(req.OriginalRequest)
+	contextText := req.TrustedContext
 	useContext := resolveGroundingReference(cfg.GroundingReference, contextText)
 
 	if useContext {
@@ -142,98 +140,60 @@ func resolveGroundingReference(mode, contextText string) (useContext bool) {
 // panel as its own mutual reference. It routes through the shared
 // peer-consistency verifier contract (issue #2857).
 func scoreByPanel(ctx context.Context, question string, panel []*ModelResponse, cfg fusionExecutionConfig, detect HallucinationDetectFunc) ([]groundingScore, error) {
-	if detect == nil {
-		return nil, fmt.Errorf("hallucination detector backend not configured")
-	}
-	candidates, idx := groundingVerifierCandidates(panel)
-	res, err := NewPeerConsistencyVerifier(detect, cfg.GroundingContradictionPenalty).
-		Verify(ctx, &VerifierRequest{Task: question, Candidates: candidates})
-	if err != nil {
-		return nil, err
-	}
-	return groundingScoresFromVerifier(res, panel, idx), nil
+	return scoreGrounding(ctx, NewPeerConsistencyVerifier(detect, cfg.GroundingContradictionPenalty), question, "", panel)
 }
 
-// scoreByContext scores each response by its faithfulness to the provided context
-// (fewer unsupported spans => higher score). It routes through the shared
-// faithfulness verifier contract (issue #2857); scoring is unchanged.
 func scoreByContext(ctx context.Context, contextText, question string, panel []*ModelResponse, detect HallucinationDetectFunc) ([]groundingScore, error) {
-	if detect == nil {
-		return nil, fmt.Errorf("hallucination detector backend not configured")
-	}
-	candidates, idx := groundingVerifierCandidates(panel)
-	res, err := NewFaithfulnessVerifier(detect).
-		Verify(ctx, &VerifierRequest{Task: question, TrustedContext: contextText, Candidates: candidates})
+	return scoreGrounding(ctx, NewFaithfulnessVerifier(detect), question, contextText, panel)
+}
+
+func scoreGrounding(ctx context.Context, verifier Verifier, task, trustedContext string, panel []*ModelResponse) ([]groundingScore, error) {
+	req, index := blindVerifierRequest(verifier.Kind(), task, trustedContext, panel)
+	res, err := verifier.Verify(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	return groundingScoresFromVerifier(res, panel, idx), nil
-}
-
-// groundingVerifierCandidates converts the panel to contract candidates with
-// index-tagged opaque IDs, preserving order and skipping nil slots so results
-// map back by index exactly like the legacy path.
-func groundingVerifierCandidates(panel []*ModelResponse) ([]VerifierCandidate, []int) {
-	candidates := make([]VerifierCandidate, 0, len(panel))
-	idx := make([]int, 0, len(panel))
-	for i, r := range panel {
-		if r == nil {
-			continue
-		}
-		candidates = append(candidates, VerifierCandidate{ID: fmt.Sprintf("panel-%d", i), Content: r.Content})
-		idx = append(idx, i)
+	if res == nil || res.Kind != verifier.Kind() {
+		return nil, NewVerifierError(VerifierFailureMalformed, fmt.Errorf("unexpected grounding result"))
 	}
-	return candidates, idx
+	return groundingScoresFromVerifier(res, panel, index)
 }
 
-// groundingScoresFromVerifier rebuilds per-index grounding scores from a
-// verifier result using the candidate order established by
-// groundingVerifierCandidates. Peer-consistency flags reference peers by their
-// internal candidate ID and are remapped to caller-visible model labels so
-// traces, grounding spans, and the synthesis notes stay associated with real
-// responses. Only peer-consistency flags are ID-based; faithfulness flags are
-// arbitrary unsupported text spans and pass through verbatim (a literal span
-// like "panel-0" must never be rewritten) (regression #2857).
-func groundingScoresFromVerifier(res *VerifierResult, panel []*ModelResponse, idx []int) []groundingScore {
+// Grounding needs exactly one score per presented answer. Only peer flags
+// refer to other candidates. Faithfulness flags are literal text spans, even
+// when a span happens to equal a candidate ID.
+func groundingScoresFromVerifier(res *VerifierResult, panel []*ModelResponse, index map[string]int) ([]groundingScore, error) {
+	if len(res.Scores) != len(index) {
+		return nil, NewVerifierError(VerifierFailureMalformed, fmt.Errorf("incomplete grounding scores"))
+	}
 	scores := make([]groundingScore, len(panel))
-	byID := make(map[string]groundingScore, len(res.Scores))
-	for _, s := range res.Scores {
-		byID[s.CandidateID] = groundingScore{Score: s.Confidence, FlaggedSpans: s.Flags}
-	}
-	var idToModel map[string]string
-	if res.Kind == VerifierKindPeerConsistency {
-		idToModel = make(map[string]string, len(idx))
-		for _, i := range idx {
-			idToModel[fmt.Sprintf("panel-%d", i)] = modelName(panel[i])
+	seen := make([]bool, len(panel))
+	for _, score := range res.Scores {
+		i, ok := index[score.CandidateID]
+		if !ok || seen[i] {
+			return nil, NewVerifierError(VerifierFailureMalformed, fmt.Errorf("unknown or duplicate grounding candidate"))
 		}
-	}
-	for _, i := range idx {
-		id := fmt.Sprintf("panel-%d", i)
-		scores[i] = groundingScore{Model: modelName(panel[i])}
-		if gs, ok := byID[id]; ok {
-			scores[i].Score = gs.Score
-			scores[i].FlaggedSpans = remapFlaggedSpans(gs.FlaggedSpans, idToModel)
+		seen[i] = true
+		flags := score.Flags
+		if res.Kind == VerifierKindPeerConsistency && len(flags) > 0 {
+			// Restore panel order in synthesis notes, independent of the shuffle.
+			peers := make([]int, len(flags))
+			for k, id := range flags {
+				j, found := index[id]
+				if !found || j == i {
+					return nil, NewVerifierError(VerifierFailureMalformed, fmt.Errorf("invalid grounding peer"))
+				}
+				peers[k] = j
+			}
+			sort.Ints(peers)
+			flags = make([]string, len(peers))
+			for k, j := range peers {
+				flags[k] = panel[j].Model
+			}
 		}
+		scores[i] = groundingScore{Model: panel[i].Model, Score: score.Confidence, FlaggedSpans: flags}
 	}
-	return scores
-}
-
-// remapFlaggedSpans resolves internal candidate IDs in flag spans to their
-// caller-visible model labels; textual spans (e.g. hallucination-detector
-// output) pass through unchanged.
-func remapFlaggedSpans(spans []string, idToModel map[string]string) []string {
-	if len(spans) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(spans))
-	for _, s := range spans {
-		if model, ok := idToModel[s]; ok {
-			out = append(out, model)
-		} else {
-			out = append(out, s)
-		}
-	}
-	return out
+	return scores, nil
 }
 
 // filterPanelByScore returns the panel ranked by score (desc), dropping responses
@@ -265,42 +225,6 @@ func filterPanelByScore(panel []*ModelResponse, scores []groundingScore, cfg fus
 		}
 	}
 	return kept
-}
-
-// extractGroundingContext returns the authoritative context for the request:
-// the text of its system and tool messages, string content or text parts
-// (where RAG/tool output is conventionally injected). Empty when the request
-// carries no such context.
-func extractGroundingContext(req *openai.ChatCompletionNewParams) string {
-	if req == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, message := range req.Messages {
-		var texts []string
-		switch {
-		case message.OfSystem != nil:
-			texts = contentTexts(message.OfSystem.Content.OfString.Value, message.OfSystem.Content.OfArrayOfContentParts)
-		case message.OfTool != nil:
-			texts = contentTexts(message.OfTool.Content.OfString.Value, message.OfTool.Content.OfArrayOfContentParts)
-		}
-		for _, text := range texts {
-			if strings.TrimSpace(text) != "" {
-				b.WriteString(text)
-				b.WriteString("\n")
-			}
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// contentTexts lists a message's string content and the text of its parts.
-func contentTexts(text string, parts []openai.ChatCompletionContentPartTextParam) []string {
-	texts := []string{text}
-	for _, part := range parts {
-		texts = append(texts, part.Text)
-	}
-	return texts
 }
 
 // formatGroundingNotes renders a concise groundedness summary for the judge
@@ -341,13 +265,6 @@ func groundingSynthesisNotes(scores []groundingScore, policy string) string {
 		return "Weight each panel answer by its groundedness score below: prefer better-supported answers and treat flagged/contradicted claims with extra skepticism. Do not discard a lower-scoring answer if it is the only one that is correct — consistency is not the same as correctness.\n\n" + notes
 	}
 	return notes
-}
-
-func modelName(r *ModelResponse) string {
-	if r == nil {
-		return ""
-	}
-	return r.Model
 }
 
 func clamp01(v float64) float64 {

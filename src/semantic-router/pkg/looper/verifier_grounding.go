@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -51,8 +52,11 @@ func (v *FaithfulnessVerifier) Verify(ctx context.Context, req *VerifierRequest)
 	if v.detect == nil {
 		return nil, NewVerifierError(VerifierFailureUnavailable, fmt.Errorf("hallucination detector backend not configured"))
 	}
-	if len(req.Candidates) == 0 {
+	if req == nil || len(req.Candidates) == 0 {
 		return nil, NewVerifierError(VerifierFailureNoCandidate, fmt.Errorf("faithfulness verifier requires a candidate"))
+	}
+	if strings.TrimSpace(req.TrustedContext) == "" {
+		return nil, NewVerifierError(VerifierFailureUnavailable, fmt.Errorf("faithfulness verifier requires trusted context"))
 	}
 	start := time.Now()
 	best := -1.0
