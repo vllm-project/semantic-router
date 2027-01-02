@@ -200,6 +200,93 @@ def test_installation_surfaces_offer_minimal_human_and_agent_paths() -> None:
     assert 'export PATH="$HOME/.local/bin:$PATH"' in install
 
 
+def test_v04_installation_docs_pin_v04_and_scope_agent_skill() -> None:
+    v04_install_docs = (
+        (
+            REPO_ROOT
+            / "website"
+            / "versioned_docs"
+            / "version-v0.4"
+            / "installation"
+            / "installation.md",
+            "Current builds only",
+        ),
+        (
+            REPO_ROOT
+            / "website"
+            / "i18n"
+            / "zh-Hans"
+            / "docusaurus-plugin-content-docs"
+            / "version-v0.4"
+            / "installation"
+            / "installation.md",
+            "仅支持当前版本构建",
+        ),
+    )
+    for path, limitation_marker in v04_install_docs:
+        content = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "CURL_INSTALL_COMMAND",
+            "PIP_INSTALL_COMMAND",
+            "UV_INSTALL_COMMAND",
+            "--channel dev",
+            "--channel stable",
+            "--pre",
+            "--prerelease",
+        ):
+            assert forbidden not in content, f"{path} should not contain {forbidden!r}"
+
+        assert (
+            "curl -fsSL https://vllm-sr.ai/install.sh | "
+            "bash -s -- --pip-spec vllm-sr==0.4.0 --runtime skip" in content
+        )
+        assert (
+            "curl -fsSL https://vllm-sr.ai/install.sh | "
+            "bash -s -- --pip-spec vllm-sr==0.4.0\n" in content
+        )
+        assert "python -m pip install --upgrade vllm-sr==0.4.0" in content
+        assert "uv tool install --upgrade vllm-sr==0.4.0" in content
+        assert '<Link to="/docs/installation">' in content
+        assert "<Link to={AGENT_INSTALL_DOC_PATH}>" in content
+
+        prompt_marker = '<CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>'
+        assert limitation_marker in content
+        assert prompt_marker in content
+        assert content.index(limitation_marker) < content.index(prompt_marker)
+
+    v04_agent_docs = (
+        (
+            REPO_ROOT
+            / "website"
+            / "versioned_docs"
+            / "version-v0.4"
+            / "installation"
+            / "agent.md",
+            "Current builds only",
+        ),
+        (
+            REPO_ROOT
+            / "website"
+            / "i18n"
+            / "zh-Hans"
+            / "docusaurus-plugin-content-docs"
+            / "version-v0.4"
+            / "installation"
+            / "agent.md",
+            "仅支持当前版本构建",
+        ),
+    )
+    for path, limitation_marker in v04_agent_docs:
+        content = path.read_text(encoding="utf-8")
+        prompt_marker = '<CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>'
+        assert limitation_marker in content
+        assert prompt_marker in content
+        assert content.index(limitation_marker) < content.index(prompt_marker)
+        assert "<Link to={AGENT_INSTALL_DOC_PATH}>" in content
+        assert '<Link to="/docs/installation">' in content
+        assert "(installation.md)" in content
+
+
 def test_agent_skill_installs_a_current_cli_and_verifies_a_routed_answer() -> None:
     skill = VLLM_SR_AGENT_SKILL_PATH.read_text(encoding="utf-8")
     references = VLLM_SR_AGENT_SKILL_PATH.parent / "references"

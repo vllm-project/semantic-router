@@ -8,6 +8,7 @@ translation:
   outdated: false
 ---
 
+import Link from '@docusaurus/Link'
 import Tabs from '@theme/Tabs'
 import TabItem from '@theme/TabItem'
 import CodeBlock from '@theme/CodeBlock'
@@ -15,9 +16,6 @@ import {
   AGENT_INSTALL_DOC_PATH,
   AGENT_INSTALL_PROMPT,
   AGENT_SKILL_PATH,
-  CURL_INSTALL_COMMAND,
-  PIP_INSTALL_COMMAND,
-  UV_INSTALL_COMMAND,
 } from '@site/src/data/installation'
 
 # 快速开始
@@ -34,7 +32,7 @@ import {
 `--runtime skip` 跳过容器运行时准备。例如：
 
 ```bash
-curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel stable --runtime skip
+curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --pip-spec vllm-sr==0.4.0 --runtime skip
 ```
 
 这些参数属于安装脚本。`vllm-sr serve --runtime` 用于选择容器运行时
@@ -42,27 +40,48 @@ curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --channel stable --runtime
 
 ## 安装
 
+下面的 `curl`、`pip` 和 `uv` 命令均锁定为 `vllm-sr==0.4.0`，与本页 v0.4 文档保持一致。如需安装最新版本或开发渠道，请查看<Link to="/docs/installation">最新版安装指南</Link>。
+
 <Tabs groupId="install-method" defaultValue="curl" values={[
- {label: 'curl', value: 'curl'},
- {label: 'pip', value: 'pip'},
- {label: 'uv', value: 'uv'},
- {label: 'Agent', value: 'agent'},
+  {label: 'curl', value: 'curl'},
+  {label: 'pip', value: 'pip'},
+  {label: 'uv', value: 'uv'},
+  {label: 'Agent', value: 'agent'},
 ]}>
- <TabItem value="curl">
- <CodeBlock language="bash">{CURL_INSTALL_COMMAND}</CodeBlock>
- </TabItem>
- <TabItem value="pip">
- <CodeBlock language="bash">{PIP_INSTALL_COMMAND}</CodeBlock>
- </TabItem>
- <TabItem value="uv">
- <CodeBlock language="bash">{UV_INSTALL_COMMAND}</CodeBlock>
- </TabItem>
- <TabItem value="agent">
- 将此提示词复制到你的编码 Agent 中：
- <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
- 该提示词指向公开、自包含的 <a href={AGENT_SKILL_PATH}>vLLM SR agent skill</a>。
- 工作流和安全边界见 <a href={AGENT_INSTALL_DOC_PATH}>使用 Agent 安装</a>。
- </TabItem>
+  <TabItem value="curl">
+
+```bash
+curl -fsSL https://vllm-sr.ai/install.sh | bash -s -- --pip-spec vllm-sr==0.4.0
+```
+
+  </TabItem>
+  <TabItem value="pip">
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade vllm-sr==0.4.0
+```
+
+  </TabItem>
+  <TabItem value="uv">
+
+```bash
+uv tool install --upgrade vllm-sr==0.4.0
+```
+
+  </TabItem>
+  <TabItem value="agent">
+    <p>
+      <strong>仅支持当前版本构建：</strong>公开的 <a href={AGENT_SKILL_PATH}>vLLM SR agent skill</a> 仅支持当前版本构建（v0.5 / <code>main</code>），不支持 v0.4。如需安装 <code>vllm-sr==0.4.0</code>，请使用上方锁定版本的 <code>curl</code>、<code>pip</code> 或 <code>uv</code> 标签页。如需通过 Agent 安装当前版本，请参考<Link to={AGENT_INSTALL_DOC_PATH}>最新版用 Agent 安装指南</Link>（或<Link to="/docs/installation">最新版安装指南</Link>）。
+    </p>
+    <p>将此提示词复制到你的编码 Agent 中（仅适用于当前版本构建）：</p>
+    <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
+    <p>
+      该提示词指向公开、自包含的 <a href={AGENT_SKILL_PATH}>vLLM SR agent skill</a>。
+      最新工作流和安全边界见<Link to={AGENT_INSTALL_DOC_PATH}>最新版用 Agent 安装指南</Link>，v0.4 归档页见<Link to="/docs/v0.4/installation/agent">使用 Agent 安装（v0.4）</Link>。
+    </p>
+  </TabItem>
 </Tabs>
 
 验证 CLI：

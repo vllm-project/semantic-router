@@ -543,6 +543,10 @@ domains:
       - website/i18n/*/docusaurus-plugin-content-docs/current/model-runtime/**
       - website/i18n/*/docusaurus-plugin-content-docs/current/tutorials/signal/systemone.md
       - website/i18n/*/docusaurus-plugin-content-docs/current/tutorials/algorithm/selection/systemone.md
+      - website/versioned_docs/version-v0.4/installation/installation.md
+      - website/versioned_docs/version-v0.4/installation/agent.md
+      - website/i18n/zh-Hans/docusaurus-plugin-content-docs/version-v0.4/installation/installation.md
+      - website/i18n/zh-Hans/docusaurus-plugin-content-docs/version-v0.4/installation/agent.md
     checks: [make vllm-sr-test]
     verifications: [cli-unit]
 

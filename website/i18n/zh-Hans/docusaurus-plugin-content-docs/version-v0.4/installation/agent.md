@@ -8,15 +8,21 @@ translation:
   outdated: false
 ---
 
+import Link from '@docusaurus/Link'
 import CodeBlock from '@theme/CodeBlock'
 import {
+  AGENT_INSTALL_DOC_PATH,
   AGENT_INSTALL_PROMPT,
   AGENT_SKILL_PATH,
 } from '@site/src/data/installation'
 
 # 使用 Agent 安装
 
-将此提示词粘贴到可以使用终端、并能访问目标机器的编码 Agent 中，即可安装 vLLM Semantic Router：
+:::caution 仅支持当前版本构建
+公开的 <a href={AGENT_SKILL_PATH}>vLLM SR Skill</a> 仅支持当前版本构建（v0.5 / `main`），不支持 v0.4。下方提示词会按照<Link to={AGENT_INSTALL_DOC_PATH}>最新版用 Agent 安装指南</Link>安装开发渠道（另见<Link to="/docs/installation">最新版安装指南</Link>）。如需安装 `vllm-sr==0.4.0`，请改用 [v0.4 快速开始](installation.md) 中锁定版本的 `curl`、`pip` 或 `uv` 命令。
+:::
+
+将此提示词粘贴到可以使用终端、并能访问目标机器的编码 Agent 中，即可安装当前版本的 vLLM Semantic Router：
 
 <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
 

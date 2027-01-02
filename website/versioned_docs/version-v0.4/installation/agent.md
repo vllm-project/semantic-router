@@ -4,16 +4,22 @@ title: Install with an agent
 description: Give an agent one prompt to install, configure, and verify vLLM Semantic Router through its CLI and Router API.
 ---
 
+import Link from '@docusaurus/Link'
 import CodeBlock from '@theme/CodeBlock'
 import {
+  AGENT_INSTALL_DOC_PATH,
   AGENT_INSTALL_PROMPT,
   AGENT_SKILL_PATH,
 } from '@site/src/data/installation'
 
 # Install with an agent
 
+:::caution Current builds only
+The public <a href={AGENT_SKILL_PATH}>vLLM SR Skill</a> targets current builds (v0.5 / `main`), not v0.4. The prompt below installs the development channel from the <Link to={AGENT_INSTALL_DOC_PATH}>current Install with an agent guide</Link> (see also the <Link to="/docs/installation">current installation guide</Link>). To install `vllm-sr==0.4.0` instead, use the pinned `curl`, `pip`, or `uv` commands in the [v0.4 Quickstart](installation.md).
+:::
+
 Paste this prompt into a coding agent that can use a terminal and access the
-machine where you want to run vLLM Semantic Router:
+machine where you want to run a current build of vLLM Semantic Router:
 
 <CodeBlock language="text">{AGENT_INSTALL_PROMPT}</CodeBlock>
 
