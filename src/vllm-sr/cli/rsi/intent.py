@@ -8,8 +8,7 @@ from typing import Any
 import yaml
 
 from cli.rsi.paths import freeze_intent_paths
-from cli.rsi.planes import plane_for_layer
-from cli.rsi.scope import normalize_layer
+from cli.rsi.planes import normalize_layer, plane_for_layer
 from cli.sr_bench.preparations import PROFILES
 
 BACKENDS = ("local", "native", "fixture")
@@ -70,10 +69,23 @@ def validate_intent(payload: dict[str, Any]) -> dict[str, Any]:
     direction = str(objective.get("direction") or "minimize")
     if direction not in {"minimize", "maximize"}:
         raise ValueError("intent.objective.direction must be minimize or maximize")
-    payload["objective"] = {
+    kept_objective = {
         "metric": str(objective["metric"]),
         "direction": direction,
     }
+    for key in (
+        "min_improvement_pct",
+        "min_improvement_pp",
+        "accuracy_slack_pp",
+        "latency_slack_pct",
+    ):
+        if objective.get(key) is not None:
+            kept_objective[key] = _optional_nonneg(objective.get(key), key)
+    if objective.get("pareto") is not None:
+        if not isinstance(objective.get("pareto"), bool):
+            raise ValueError("intent.objective.pareto must be a boolean")
+        kept_objective["pareto"] = objective["pareto"]
+    payload["objective"] = kept_objective
     measure = payload.get("measure") or {}
     if not isinstance(measure, dict):
         raise ValueError("intent.measure must be a mapping")
@@ -116,7 +128,40 @@ def _constraints(payload: Any) -> dict[str, Any]:
         constraints["quality"] = {"min_accuracy": min_accuracy}
     if max_error_rate is not None:
         constraints["reliability"] = {"max_error_rate": max_error_rate}
+    change = payload.get("change") or {}
+    if change:
+        if not isinstance(change, dict):
+            raise ValueError("intent.constraints.change must be a mapping")
+        kept_change: dict[str, Any] = {}
+        if change.get("min_changed_lines") is not None:
+            lines = int(change["min_changed_lines"])
+            if lines < 0:
+                raise ValueError("min_changed_lines must be >= 0")
+            kept_change["min_changed_lines"] = lines
+        if change.get("min_core_packages") is not None:
+            packages = int(change["min_core_packages"])
+            if packages < 0:
+                raise ValueError("min_core_packages must be >= 0")
+            kept_change["min_core_packages"] = packages
+        prefixes = change.get("core_prefixes")
+        if prefixes is not None:
+            if not isinstance(prefixes, list) or not all(
+                isinstance(item, str) and item.strip() for item in prefixes
+            ):
+                raise ValueError("core_prefixes must be a list of path prefixes")
+            kept_change["core_prefixes"] = [item.strip() for item in prefixes]
+        if kept_change:
+            constraints["change"] = kept_change
     return constraints
+
+
+def _optional_nonneg(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"intent.objective {name} must be a number")
+    number = float(value)
+    if number < 0:
+        raise ValueError(f"intent.objective {name} must be >= 0")
+    return number
 
 
 def _optional_ratio(value: Any, name: str) -> float | None:

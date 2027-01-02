@@ -28,7 +28,7 @@ const (
 	rsiDefaultLoopEvery  = 300
 	rsiMaxLedgerEntries  = 50
 	rsiMaxOutputBytes    = 8192
-	rsiDefaultProposer   = "d3_stage_bo"
+	rsiDefaultProposer   = "stage_bo"
 	rsiDefaultAPIVersion = "rsi/v1alpha1"
 )
 

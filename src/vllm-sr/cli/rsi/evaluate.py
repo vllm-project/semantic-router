@@ -7,17 +7,19 @@ from pathlib import Path
 from typing import Any
 
 from cli.rsi.engine import EvaluationSession
+from cli.rsi.surface import surface_for
 
 
 def evaluate_candidate(
     *,
     intent: dict[str, Any],
     workdir: Path,
-    adapter_path: Path | None = None,
     frozen_scope: dict[str, Any] | None = None,
     measure_plan: Path | None = None,
 ) -> dict[str, Any]:
     paths = intent.get("paths") or {}
+    layer = str(intent.get("layer") or "system")
+    surface = surface_for(layer)
     source_root = Path(str(paths.get("source_root") or ".")).expanduser()
     config_path = Path(str(paths.get("config") or "config.yaml")).expanduser()
     model_root = _optional_path(paths.get("model_root"))
@@ -35,9 +37,11 @@ def evaluate_candidate(
         port_offset=int(intent.get("port_offset") or 0),
         startup_timeout=float(intent.get("startup_timeout") or 180),
         request_timeout=float(intent.get("request_timeout") or 30),
-        layer=str(intent.get("layer") or "system"),
+        surface=surface,
+        layer=layer,
         model_root=model_root,
-        adapter_path=adapter_path or _optional_path(paths.get("adapter")),
+        adapter_path=surface.adapter_path(workdir)
+        or _optional_path(paths.get("adapter")),
         data_path=data_path,
         measure_path=manifest,
         router_bin=_optional_path(paths.get("router_bin")),

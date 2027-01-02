@@ -19,16 +19,13 @@ from cli.rsi.contract import (
 from cli.rsi.factory import build_runtime
 from cli.rsi.identity import collect_identity
 from cli.rsi.measure import load_manifest, run_bench
-from cli.rsi.model.load import load_binding
-from cli.rsi.model.overlay import (
-    bind_runtime_config,
-    materialize_runtime_model,
-    overlay_root,
-)
+from cli.rsi.planes import normalize_layer
+from cli.rsi.ports import SurfacePort
 from cli.rsi.quality import score_benchmark_report
 from cli.rsi.runtime import ServiceHandle, StartSpec, TargetRuntime
-from cli.rsi.scope import declare_scope, enforce_scope, normalize_layer
+from cli.rsi.scope import declare_scope, enforce_scope
 from cli.rsi.store import SessionStore
+from cli.rsi.surface import surface_for
 from cli.validator import validate_user_config
 
 _ORDER = {
@@ -55,6 +52,7 @@ class EvaluationSession:
         startup_timeout: float,
         request_timeout: float,
         runtime: TargetRuntime | None = None,
+        surface: SurfacePort | None = None,
         layer: str = "system",
         model_root: Path | None = None,
         adapter_path: Path | None = None,
@@ -73,6 +71,7 @@ class EvaluationSession:
         self.request_timeout = request_timeout
         self.runtime = runtime or build_runtime(backend)
         self.layer = normalize_layer(layer)
+        self.surface = surface or surface_for(self.layer)
         self.model_root = model_root
         self.adapter_path = adapter_path
         self.data_path = data_path
@@ -154,25 +153,18 @@ class EvaluationSession:
             return inconclusive("service", "precheck has not passed")
         if not session.get("passed"):
             return candidate_failure("service", "precheck rejected the candidate")
-        adapter = self._adapter_path()
-        config_path = self.config_path.resolve()
-        if self.model_root is not None and adapter is not None:
-            try:
-                overlay = materialize_runtime_model(
-                    self.model_root,
-                    adapter,
-                    overlay_root(self.store.workdir),
-                )
-                config_path = bind_runtime_config(
-                    self.config_path,
-                    self.store.workdir,
-                    self.model_root,
-                    Path(overlay["runtime_model"]),
-                )
-            except (OSError, ValueError) as exc:
-                failed = candidate_failure("service", str(exc))
-                self._emit_start(failed)
-                return failed
+        try:
+            config_path = self.surface.prepare_config(
+                config_path=self.config_path.resolve(),
+                attempt_dir=self.store.workdir,
+                campaign_dir=self.campaign_dir,
+                model_root=self.model_root,
+                adapter_path=self._adapter_path(),
+            )
+        except (OSError, ValueError) as exc:
+            failed = candidate_failure("service", str(exc))
+            self._emit_start(failed)
+            return failed
         spec = StartSpec(
             config_path=config_path,
             workdir=self.store.workdir,
@@ -339,10 +331,7 @@ class EvaluationSession:
     def _adapter_path(self) -> Path | None:
         if self.adapter_path is not None:
             return self.adapter_path
-        binding = load_binding(self.store.workdir)
-        if binding and binding.get("path"):
-            return Path(str(binding["path"]))
-        return None
+        return self.surface.adapter_path(self.campaign_dir)
 
     def _enforce_scope(self, identity: dict[str, Any]) -> None:
         path = self.store.workdir / "scope.json"

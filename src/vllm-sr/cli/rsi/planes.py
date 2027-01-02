@@ -25,7 +25,7 @@ _PLANE_CADENCE = {
 }
 
 
-def normalize_layer_name(layer: str) -> str:
+def normalize_layer(layer: str) -> str:
     value = (layer or "system").strip().lower()
     if value not in LAYERS:
         raise ValueError("layer must be recipe, system, or model")
@@ -33,7 +33,7 @@ def normalize_layer_name(layer: str) -> str:
 
 
 def plane_for_layer(layer: str) -> str:
-    return _LAYER_PLANE[normalize_layer_name(layer)]
+    return _LAYER_PLANE[normalize_layer(layer)]
 
 
 def layer_for_plane(plane: str) -> str:
@@ -44,7 +44,7 @@ def layer_for_plane(plane: str) -> str:
 
 
 def describe_layer(layer: str) -> dict[str, Any]:
-    chosen = normalize_layer_name(layer)
+    chosen = normalize_layer(layer)
     plane = plane_for_layer(chosen)
     return {
         "layer": chosen,

@@ -24,7 +24,7 @@ def meta_tune(
     from recipe_lab.rsi.configspace import default_space
 
     tel = orch.telemetry
-    base_prop = tel.get("d3") or orch.registry.get("d3_stage_bo")
+    base_prop = tel.get("proposer") or orch.registry.get("stage_bo")
     if base_prop is None:
         return {"status": "no_proposer"}
     backend = getattr(tel["backend"], "_b", tel["backend"])

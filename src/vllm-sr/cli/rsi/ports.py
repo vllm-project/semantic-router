@@ -1,8 +1,8 @@
 """Hexagonal ports for the inner RSI campaign kernel.
 
 The kernel judges a campaign. Proposers, trainers, evaluators, runtimes,
-actuators, and ledgers stay behind these ports so Codex, InferRSI, or a
-human can plug in without importing the kernel internals.
+surfaces, actuators, and ledgers stay behind these ports so Codex, InferRSI,
+or a human can plug in without importing the kernel internals.
 """
 
 from __future__ import annotations
@@ -43,10 +43,31 @@ class EvaluatorPort(Protocol):
         *,
         intent: dict[str, Any],
         workdir: Path,
-        adapter_path: Path | None = None,
         frozen_scope: dict[str, Any] | None = None,
         measure_plan: Path | None = None,
     ) -> dict[str, Any]: ...
+
+
+class SurfacePort(Protocol):
+    """Mutable campaign artifacts that are not source or config."""
+
+    def adapter_path(self, campaign_dir: Path) -> Path | None: ...
+
+    def adapter_digest(self, campaign_dir: Path) -> str: ...
+
+    def prepare_config(
+        self,
+        *,
+        config_path: Path,
+        attempt_dir: Path,
+        campaign_dir: Path,
+        model_root: Path | None,
+        adapter_path: Path | None,
+    ) -> Path: ...
+
+    def snapshot_files(self) -> tuple[str, ...]: ...
+
+    def snapshot_dirs(self) -> tuple[str, ...]: ...
 
 
 class LedgerPort(Protocol):

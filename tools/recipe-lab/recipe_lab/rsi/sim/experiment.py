@@ -21,7 +21,7 @@ from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3.client import NullClient
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.models import IntentSpec
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
 from recipe_lab.rsi.registry import build_registry
@@ -68,7 +68,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "A4_stage_bo",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         "stats",
         "stat",
         note="STAGE-BO + non-inferiority gate",
@@ -76,7 +76,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "A6_stage_bo_topo",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         "stats",
         "stat",
         True,
@@ -90,7 +90,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "A6x_no_gate",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         "stats",
         "point",
         True,
@@ -191,7 +191,7 @@ def _build_orchestrator(
     )
     space = default_space(capabilities=("single_turn",))
     extra: dict[str, Any] = {
-        "d3_stage_bo": D3StageBOProposer(
+        "stage_bo": StageBOProposer(
             backend,
             space,
             evidence,
@@ -420,7 +420,7 @@ def format_table(summary: dict[str, Any]) -> str:
             sv = r["cost_saving_vs_flat"]
             lines.append(
                 f"{name:26s} {r['quality'][0]:.3f}+-{r['quality'][1]:.3f}  {r['cost'][0]:6.3f}+-{r['cost'][1]:.3f}  "
-                f"{(sv[0]*100 if sv else 0):+6.1f}+-{(sv[1]*100 if sv else 0):4.1f}%  "
+                f"{(sv[0] * 100 if sv else 0):+6.1f}+-{(sv[1] * 100 if sv else 0):4.1f}%  "
                 f"{(r['quality_ok_rate'] if r['quality_ok_rate'] is not None else 0):4.2f} {r['slo_rate']:4.2f} {r['promotions']:5.1f} {r['harmful_per_run']:5.2f} {r['decisions']:4.1f}"
             )
     return "\n".join(lines)

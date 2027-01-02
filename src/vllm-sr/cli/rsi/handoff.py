@@ -8,7 +8,7 @@ from cli.rsi.planes import describe_layer, plane_for_layer
 
 ROUTING_COMMAND = (
     "python -m recipe_lab.rsi.cli autotune "
-    "--intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --rounds 1"
+    "--intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi --rounds 32"
 )
 
 

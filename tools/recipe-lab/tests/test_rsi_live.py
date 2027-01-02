@@ -195,11 +195,11 @@ def test_one_intent_file_tunes_the_router_end_to_end(tmp_path):
     assert "promoted" in statuses, statuses
     live = yaml.safe_load(config.read_text())
     assert real_schema_errors(live) == []
-    # the ledger shows d3 proposed and the gate judged
+    # the ledger shows the decision-model proposer ran and the gate judged
     kinds = {r["kind"] for r in orch.ledger.list(limit=10000)}
     assert {"candidate", "verdict", "promotion.applied"} <= kinds
     tel = orch.telemetry
-    assert tel["d3"].d3_calls > 0 and tel["backend"].count > 0
+    assert tel["proposer"].decision_calls > 0 and tel["backend"].count > 0
 
 
 def test_an_existing_router_config_is_adopted_as_version_zero(tmp_path):
@@ -668,11 +668,13 @@ def test_management_actuator_canary_renders_weighted_targets_and_restores(monkey
     act = ManagementActuator(
         "http://127.0.0.1:8080",
         token="secret-token-123",
-        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
-            base_router_cfg,
-            d,
-            canary_document=canary_document,
-            canary_percent=canary_percent,
+        render=lambda d, *, canary_document=None, canary_percent=0.0: (
+            render_router_config(
+                base_router_cfg,
+                d,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
+            )
         ),
     )
     assert client_tokens == ["secret-token-123"]
@@ -847,11 +849,13 @@ def test_live_settings_and_file_actuator_canary_defaults(tmp_path):
     fa = FileActuator(
         active_cfg,
         reload_command=f"echo reloaded >> {marker}",
-        render=lambda d, *, canary_document=None, canary_percent=0.0: render_router_config(
-            base_router_cfg,
-            d,
-            canary_document=canary_document,
-            canary_percent=canary_percent,
+        render=lambda d, *, canary_document=None, canary_percent=0.0: (
+            render_router_config(
+                base_router_cfg,
+                d,
+                canary_document=canary_document,
+                canary_percent=canary_percent,
+            )
         ),
     )
     fa.apply(base_doc, mode="full", traffic_percent=100)
@@ -896,7 +900,7 @@ def test_build_orchestrator_live_canary_wires_split_and_drops_protection(tmp_pat
     assert orch.evaluator.canary.restore is not None
     assert orch.evaluator.canary.base_recipe == RECIPE_NAME
     assert orch.evaluator.canary.canary_recipe == CANARY_RECIPE
-    assert "protection" not in orch.telemetry["d3"].space.names()
+    assert "protection" not in orch.telemetry["proposer"].space.names()
 
 
 def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
@@ -918,9 +922,11 @@ def test_build_orchestrator_canary_restore_preserves_canary_split(tmp_path):
     )
 
     calls: list[tuple[str, float, dict | None]] = []
-    orch.actuator.apply = lambda doc, *, mode="full", traffic_percent=100.0, base_document=None: (  # type: ignore[method-assign]
-        calls.append((mode, float(traffic_percent), base_document))
-        or {"status": "applied"}
+    orch.actuator.apply = (
+        lambda doc, *, mode="full", traffic_percent=100.0, base_document=None: (  # type: ignore[method-assign]
+            calls.append((mode, float(traffic_percent), base_document))
+            or {"status": "applied"}
+        )
     )
 
     active = orch.versions.get_active()

@@ -15,6 +15,7 @@ from cli.main import main
 from cli.rsi.agent_entry import RSI_AGENT_MODEL
 from cli.rsi.engine import EvaluationSession
 from cli.rsi.model.overlay import bind_runtime_config
+from cli.rsi.model.service import ModelService
 from cli.rsi.session import RsiSession
 from click.testing import CliRunner
 
@@ -266,12 +267,6 @@ def test_ready_before_service_is_inconclusive(tmp_path):
 
 
 def test_agent_config_publishes_rsi_agent(tmp_path):
-    output = tmp_path / "optimizer.yaml"
-    session = RsiSession(tmp_path / ".rsi")
-    payload = session.publish_agent_config(TEMPLATE, output)
-    assert payload["model"] == RSI_AGENT_MODEL
-    text = output.read_text(encoding="utf-8")
-    assert RSI_AGENT_MODEL in text
     result = CliRunner().invoke(
         rsi,
         [
@@ -338,11 +333,11 @@ def test_model_layer_export_load_and_qualify(tmp_path):
         "\n".join(json.dumps(row) for row in rows) + "\n",
         encoding="utf-8",
     )
-    session = RsiSession(tmp_path / ".rsi")
+    model = ModelService(tmp_path / ".rsi")
     snapshot = tmp_path / "snapshot"
-    exported = session.export_data("labels", labels, snapshot)
+    exported = model.export_data("labels", labels, snapshot)
     assert exported["samples"] == 4
-    refused = session.train_adapter(
+    refused = model.train_adapter(
         adapter_name="decision",
         snapshot=snapshot,
         destination=tmp_path / "unused",
@@ -351,10 +346,10 @@ def test_model_layer_export_load_and_qualify(tmp_path):
     assert refused["status"] == "candidate_failure"
     artifact = tmp_path / "adapter"
     _write_agent_package(artifact, rows)
-    loaded = session.load_adapter(artifact)
+    loaded = model.load_adapter(artifact)
     assert loaded["adapter_name"] == "decision"
     assert "runtime_model" not in loaded
-    scored = session.qualify(snapshot, artifact)
+    scored = model.qualify(snapshot, artifact)
     assert scored["samples"] == 4
     assert scored["accuracy"] == 1
     evaluation = _evaluation(tmp_path, layer="model")
@@ -374,8 +369,7 @@ def test_load_adapter_overlays_signal_runtime_model(tmp_path):
     artifact = tmp_path / "adapter"
     rows = [{"text": "hello", "label": "fast"}]
     _write_agent_package(artifact, rows)
-    session = RsiSession(tmp_path / "state")
-    loaded = session.load_adapter(artifact, model_root)
+    loaded = ModelService(tmp_path / "state").load_adapter(artifact, model_root)
     overlay = Path(loaded["runtime_model"])
     assert overlay.is_dir()
     assert (overlay / "decision_lora.safetensors").read_bytes() == b"agent-lora"
@@ -404,7 +398,7 @@ def test_bench_holdout_export_is_rejected(tmp_path):
         json.dumps({"kind": "training-matrix", "split": "holdout", "cases": []}),
         encoding="utf-8",
     )
-    result = RsiSession(tmp_path / ".rsi").export_data(
+    result = ModelService(tmp_path / ".rsi").export_data(
         "bench", export, tmp_path / "snapshot"
     )
     assert result["status"] == "candidate_failure"
@@ -427,7 +421,7 @@ def test_legacy_adapter_schema_is_rejected(tmp_path):
         ),
         encoding="utf-8",
     )
-    result = RsiSession(tmp_path / ".rsi").load_adapter(artifact)
+    result = ModelService(tmp_path / ".rsi").load_adapter(artifact)
     assert result["status"] == "candidate_failure"
     assert "vllm-sr.signal-adapter.v1" in result["reason"]
 

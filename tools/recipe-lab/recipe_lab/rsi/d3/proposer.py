@@ -924,7 +924,7 @@ class D3ItemProposer:
         out = uniq[: self.top_k]
         remaining = self.budget - (self._now() - start_evals)
         if self.refine and remaining >= 8:
-            # d3 chose structure; STAGE-BO refines continuous thresholds on leftover budget.
+            # The decision model chose structure; STAGE-BO refines continuous thresholds.
             cur_doc = (
                 (uniq[0][2] if isinstance(uniq[0][2], dict) else doc_of(uniq[0][2]))
                 if uniq
@@ -935,9 +935,9 @@ class D3ItemProposer:
             def seeded() -> Version:
                 return dataclasses.replace(version, document=cur_doc)
 
-            from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+            from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 
-            refiner = D3StageBOProposer(
+            refiner = StageBOProposer(
                 self.backend,
                 self.space,
                 self.evidence,

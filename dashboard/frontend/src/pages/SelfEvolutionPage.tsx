@@ -246,7 +246,7 @@ const SelfEvolutionPage: React.FC = () => {
         decision_url: decisionURL.trim() || undefined,
         explore_rate: parseOptionalNumber(exploreRate) ?? 0.3,
         live_canary: liveCanary,
-        proposer: 'd3_stage_bo',
+        proposer: 'stage_bo',
       }
       const res = await fetch(withBasePath('/api/rsi/intent'), {
         method: 'PUT',
@@ -423,7 +423,7 @@ const SelfEvolutionPage: React.FC = () => {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Algorithm: <code>d3_stage_bo</code>
+            Algorithm: <code>stage_bo</code>
             {loop?.every_seconds ? ` | Every ${loop.every_seconds}s` : ''}
           </CardContent>
         </Card>

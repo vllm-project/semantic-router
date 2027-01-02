@@ -1,7 +1,8 @@
-"""Semantic Decision Model (hosted d3, local d3, or chat LLM) + local subspace STAGE-BO proposer.
+"""Pluggable decision model + local subspace STAGE-BO proposer.
 
 Two-layer architecture for rich vllm-sr routing configs:
-  1. Structural semantic layer (pluggable ``DecisionClient``, default ``vllm-sr/d3-flash``):
+  1. Structural semantic layer (pluggable ``DecisionClient``: any System One
+     model or chat LLM, including Vela, MOBIUS, and d3):
      Reads observed per-domain quality/cost/traffic summaries and decides
      structural actions per domain:
        - drop_to_default  (prune redundant decision)
@@ -347,9 +348,9 @@ class _SubspaceHandle:
                 if d is not None:
                     esc = (d.setdefault("algorithm", {})).setdefault("escalate", {})
                     esc.setdefault("order", "cost")
-                    esc.setdefault("accept", {}).setdefault("systemone", {})[
-                        "gte"
-                    ] = val
+                    esc.setdefault("accept", {}).setdefault("systemone", {})["gte"] = (
+                        val
+                    )
             elif kind == "cx_gte":
                 d = decs_by.get(nm)
                 if d is not None:
@@ -368,10 +369,10 @@ class _SubspaceHandle:
         return out
 
 
-class D3StageBOProposer:
-    """Pluggable semantic decision model (d3 or chat LLM) + local subspace STAGE-BO refiner."""
+class StageBOProposer:
+    """Pluggable semantic decision model + local subspace STAGE-BO refiner."""
 
-    name = "d3_stage_bo"
+    name = "stage_bo"
     ungated = True
 
     def __init__(
@@ -391,9 +392,9 @@ class D3StageBOProposer:
         d3_url: str | None = None,
         d3_api_key: str | None = None,
         d3_cache_dir: str | Path | None = None,
-        d3_every: int = 5,
-        d3_workers: int = 8,
-        max_d3_domains: int = 10,
+        decision_every: int = 5,
+        decision_workers: int = 8,
+        max_decision_domains: int = 10,
         nsga_gen: int = 12,
         max_hist: int = 40,
         refit_every: int = 4,
@@ -406,9 +407,9 @@ class D3StageBOProposer:
         self.max_evaluations = max(4, int(max_evaluations))
         self.top_k = top_k
         self.min_bank = max(0, int(min_bank))
-        self.d3_every = max(1, int(d3_every))
-        self.d3_workers = max(1, int(d3_workers))
-        self.max_d3_domains = max(1, int(max_d3_domains))
+        self.decision_every = max(1, int(decision_every))
+        self.decision_workers = max(1, int(decision_workers))
+        self.max_decision_domains = max(1, int(max_decision_domains))
         self.nsga_gen = max(10, int(nsga_gen))
         self.max_hist = max(20, int(max_hist))
         self.refit_every = max(1, int(refit_every))
@@ -432,7 +433,7 @@ class D3StageBOProposer:
         self._round = 0
         self._iter = 0
         self._stall = 0
-        self._last_d3_round = -999
+        self._last_decision_round = -999
         self._tr_radius = 0.35
         self._cost_scale: float | None = None
         self._lat_scale: float | None = None
@@ -443,9 +444,9 @@ class D3StageBOProposer:
         self._last_fit_round = -999
 
         # Telemetry
-        self.d3_calls = 0
-        self.d3_cache_hits = 0
-        self.d3_errors: list[str] = []
+        self.decision_calls = 0
+        self.decision_cache_hits = 0
+        self.decision_errors: list[str] = []
 
     @staticmethod
     def _norm_profile(profile: str) -> str:
@@ -551,7 +552,7 @@ class D3StageBOProposer:
             out[d] = out.get(d, 0.0) + 1.0 / n
         return out
 
-    def _ask_d3_domain(
+    def _ask_decision_domain(
         self,
         dom: str,
         share: float,
@@ -699,10 +700,10 @@ class D3StageBOProposer:
         }
         try:
             reply = self.client.ask(state, questions)
-            self.d3_calls = self.client.calls
-            self.d3_cache_hits = self.client.cache_hits
+            self.decision_calls = self.client.calls
+            self.decision_cache_hits = self.client.cache_hits
         except Exception as e:
-            self.d3_errors.append(str(e)[:120])
+            self.decision_errors.append(str(e)[:120])
             return {}
 
         act1, act2, act_c = _parse_choice(reply.get("action"))
@@ -852,7 +853,7 @@ class D3StageBOProposer:
             return None
         return out
 
-    def _d3_structural_candidates(
+    def _decision_structural_candidates(
         self,
         parent: dict[str, Any],
         ctx: SpaceContext,
@@ -875,7 +876,7 @@ class D3StageBOProposer:
         tasks = []
         glob_lat = lat_map.get("*") or {}
         for dom in dom_pool:
-            if len(tasks) >= self.max_d3_domains:
+            if len(tasks) >= self.max_decision_domains:
                 break
             raw = ctx.stats.get(dom) or ctx.stats.get("*") or {}
             st = {m: v for m, v in raw.items() if m in models}
@@ -1049,10 +1050,12 @@ class D3StageBOProposer:
             return cands
 
         judgments: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=min(self.d3_workers, len(tasks))) as ex:
+        with ThreadPoolExecutor(
+            max_workers=min(self.decision_workers, len(tasks))
+        ) as ex:
             futs = [
                 ex.submit(
-                    self._ask_d3_domain,
+                    self._ask_decision_domain,
                     dom,
                     sh,
                     rows,
@@ -1072,7 +1075,7 @@ class D3StageBOProposer:
         if not judgments:
             return cands
 
-        # 1. Full d3 top-1 structural proposal across all judged domains.
+        # 1. Full decision-model top-1 structural proposal across all judged domains.
         full_doc = _set_default_model(copy.deepcopy(parent), def_models, def_mf)
         for j in judgments:
             act = j["action"][0] or "keep_static"
@@ -1084,7 +1087,7 @@ class D3StageBOProposer:
             )
             if nxt is not None:
                 full_doc = nxt
-        cands.append((full_doc, "d3:full_top1"))
+        cands.append((full_doc, "decision:full_top1"))
 
         # 2. High-confidence only proposal.
         conf_doc = copy.deepcopy(parent)
@@ -1102,7 +1105,7 @@ class D3StageBOProposer:
                     conf_doc = nxt
                     changed_conf = True
         if changed_conf:
-            cands.append((conf_doc, "d3:conf_top1"))
+            cands.append((conf_doc, "decision:conf_top1"))
 
         # 3. Single-domain surgical edits.
         ranked = sorted(
@@ -1120,17 +1123,17 @@ class D3StageBOProposer:
                 parent, dom, act1 or "keep_static", p1, s1, g1, models, ctx
             )
             if d1 is not None:
-                cands.append((d1, f"d3:dom:{dom}:{act1}"))
+                cands.append((d1, f"decision:dom:{dom}:{act1}"))
             if act2 and act2 != act1:
                 d2 = self._apply_domain_spec(parent, dom, act2, p1, s1, g1, models, ctx)
                 if d2 is not None:
-                    cands.append((d2, f"d3:alt_act:{dom}:{act2}"))
+                    cands.append((d2, f"decision:alt_act:{dom}:{act2}"))
             if p2 and p2 != p1:
-                d3 = self._apply_domain_spec(
+                alt_doc = self._apply_domain_spec(
                     parent, dom, act1 or "keep_static", p2, s1, g1, models, ctx
                 )
-                if d3 is not None:
-                    cands.append((d3, f"d3:alt_pick:{dom}"))
+                if alt_doc is not None:
+                    cands.append((alt_doc, f"decision:alt_pick:{dom}"))
             if (
                 profile != "latency_first"
                 and j in ranked[:3]
@@ -1143,7 +1146,7 @@ class D3StageBOProposer:
                     parent, dom, "cascade", p1, s1, g1, models, ctx
                 )
                 if dc is not None:
-                    cands.append((dc, f"d3:probe_casc:{dom}"))
+                    cands.append((dc, f"decision:probe_casc:{dom}"))
         return cands
 
     # ---- Inner local subspace STAGE-BO (official ICML 2026 core) ----
@@ -1572,18 +1575,18 @@ class D3StageBOProposer:
                 lat_map = {}
         top_domains = [d for d, _ in sorted(shares.items(), key=lambda kv: -kv[1])]
 
-        run_d3 = (
+        run_decision = (
             self._round == 1
             or drifted
             or recovering
-            or (self._round - self._last_d3_round) >= self.d3_every
+            or (self._round - self._last_decision_round) >= self.decision_every
             or self._stall >= 2
         )
         best_struct_doc = parent
         best_struct_m = parent_m
-        if run_d3:
-            self._last_d3_round = self._round
-            d3_cands = self._d3_structural_candidates(
+        if run_decision:
+            self._last_decision_round = self._round
+            decision_cands = self._decision_structural_candidates(
                 parent,
                 ctx,
                 models,
@@ -1595,7 +1598,7 @@ class D3StageBOProposer:
                 caps,
                 lat_map,
             )
-            for doc, tag in d3_cands:
+            for doc, tag in decision_cands:
                 res = _eval_doc(doc, tag)
                 if res is None:
                     continue
@@ -1726,7 +1729,7 @@ class D3StageBOProposer:
                 self.name,
                 version,
                 doc,
-                f"D3+STAGE-BO[{profile}] ({origin}): q {parent_q:.3f}->{q:.3f}, c {parent_c:.4f}->{c:.4f}{lat_msg}, evals={used}, d3={self.d3_calls}/{self.d3_cache_hits}",
+                f"STAGE-BO[{profile}] ({origin}): q {parent_q:.3f}->{q:.3f}, c {parent_c:.4f}->{c:.4f}{lat_msg}, evals={used}, decision={self.decision_calls}/{self.decision_cache_hits}",
                 findings,
             )
             if cand is not None and not doc_validation_errors(cand.document):

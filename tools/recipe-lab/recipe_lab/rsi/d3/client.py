@@ -1,4 +1,4 @@
-"""System One clients: the hosted d3 API, a disk cache, and test doubles.
+"""Decision clients: hosted System One, a local System One model, chat LLMs, and test doubles.
 
 The API key is read only from the environment (``VLLM_SR_API_KEY``). It is never
 written to disk, logged, or put in a cache key.
@@ -21,11 +21,13 @@ from typing import Any, Protocol, runtime_checkable
 
 DEFAULT_URL = "https://app.vllm-sr.ai/v1/systemone"
 DEFAULT_MODEL = "vllm-sr/d3-flash"
+DEFAULT_ROUTER_URL = "http://127.0.0.1:8899"
+DEFAULT_SYSTEMONE_PATH = "/v1/systemone"
 
 
 @runtime_checkable
 class DecisionClient(Protocol):
-    """Minimal contract shared by hosted d3, local d3, and chat-LLM decision models."""
+    """Minimal contract shared by System One models and chat-LLM decision models."""
 
     model: str
     calls: int
@@ -54,6 +56,26 @@ def load_d3_api_key() -> str:
 
 class D3Error(RuntimeError):
     pass
+
+
+def systemone_url(url: str | None = None, router_url: str | None = None) -> str:
+    """Resolve a System One endpoint from an explicit URL or a router base URL."""
+    raw = (url or "").strip()
+    if raw:
+        trimmed = raw.rstrip("/")
+        if trimmed.endswith(DEFAULT_SYSTEMONE_PATH):
+            return trimmed
+        if trimmed.endswith("/v1"):
+            return trimmed + "/systemone"
+        if "://" in trimmed:
+            return trimmed + DEFAULT_SYSTEMONE_PATH
+        return trimmed
+    base = (router_url or DEFAULT_ROUTER_URL).rstrip("/")
+    if base.endswith(DEFAULT_SYSTEMONE_PATH):
+        return base
+    if base.endswith("/v1"):
+        return base + "/systemone"
+    return base + DEFAULT_SYSTEMONE_PATH
 
 
 class D3Client:
@@ -127,7 +149,34 @@ class D3Client:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = e
                 time.sleep(min(2.0**attempt, 20.0) + random.random())
-        raise D3Error(f"d3 request failed after {self.retries} tries: {last}")
+        raise D3Error(f"System One request failed after {self.retries} tries: {last}")
+
+
+class LocalSystemOneClient(D3Client):
+    """Ask whichever System One model the local router or runtime is serving.
+
+    Vela, MOBIUS, d3, and later decision families share this endpoint. The
+    client does not assume a hosted key or a d3 package layout.
+    """
+
+    def __init__(
+        self,
+        model: str | None = None,
+        *,
+        url: str | None = None,
+        router_url: str | None = None,
+        cache_dir: str | Path | None = None,
+        timeout: float = 60.0,
+        retries: int = 3,
+    ) -> None:
+        super().__init__(
+            model=model or "primary",
+            url=systemone_url(url, router_url),
+            api_key="local",
+            cache_dir=cache_dir,
+            timeout=timeout,
+            retries=retries,
+        )
 
 
 class RandomClient:
@@ -393,11 +442,12 @@ def build_decision_client(
     retries: int = 3,
     llm: Any | None = None,
 ) -> DecisionClient:
-    """Construct a DecisionClient for hosted d3, local d3, or any chat LLM."""
+    """Construct a DecisionClient for a System One model or any chat LLM."""
     kind = str(backend or "auto").strip().lower()
     if kind in {"none", "null", "off"}:
         return NullClient()
-    if kind == "local_d3" or (kind == "auto" and local_url):
+    legacy_local_d3 = kind == "auto" and local_url and not url and not router_url
+    if kind == "local_d3" or legacy_local_d3:
         from recipe_lab.rsi.d3.local import LOCAL_URL, LocalD3Client
 
         return LocalD3Client(
@@ -405,6 +455,24 @@ def build_decision_client(
             url=local_url or url or LOCAL_URL,
             cache_dir=cache_dir,
             timeout=max(timeout, 60.0),
+        )
+    local_systemone = kind in {
+        "local_systemone",
+        "systemone",
+        "local_decision",
+        "router_systemone",
+    }
+    auto_local = kind == "auto" and (
+        router_url or local_url or (url and "systemone" in url)
+    )
+    if local_systemone or auto_local:
+        return LocalSystemOneClient(
+            model=model,
+            url=url or local_url,
+            router_url=router_url,
+            cache_dir=cache_dir,
+            timeout=max(timeout, 60.0),
+            retries=retries,
         )
     if kind in {"router_llm", "openai_chat", "chat_llm", "llm"}:
         from recipe_lab.rsi.feedback.llm import ALIAS
@@ -425,7 +493,7 @@ def build_decision_client(
             cache_dir=cache_dir,
             timeout=max(timeout, 30.0),
         )
-    # Default ("auto" without local_url, or "hosted_d3" / "d3"): hosted System One d3.
+    # hosted_d3 / d3, or auto with no local router: hosted System One.
     return D3Client(
         model=model or DEFAULT_MODEL,
         url=url,

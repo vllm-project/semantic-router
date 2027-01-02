@@ -26,7 +26,7 @@ Use `./launch_models.example.sh` as a template for your accelerator device map (
 
 ## RSI control plane
 
-RSI uses the unified `d3_stage_bo` proposer (pluggable decision model + multi-constraint STAGE-BO) with four built-in presets (`cost_saver`, `balanced`, `quality_first`, `latency_first`).
+RSI uses the unified `stage_bo` proposer (pluggable decision model + multi-constraint STAGE-BO) with four built-in presets (`cost_saver`, `balanced`, `quality_first`, `latency_first`).
 
 ```bash
 pip install -e tools/recipe-lab
@@ -41,7 +41,8 @@ python -m recipe_lab.rsi.cli init \
   --max-p95-ms 1500 \
   --decision-backend auto \
   --autonomy shadow
-# Supported --decision-backend values: auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
+# Supported --decision-backend values: auto | local_systemone | hosted_d3 | local_d3 | router_llm | openai_chat | none
+# auto asks the live router's System One decision model (Vela, MOBIUS, d3, ...)
 # or use the checked-in examples/rsi-live/intent.yaml
 
 python -m recipe_lab.rsi.cli plan --intent examples/rsi-live/intent.yaml \

@@ -12,7 +12,6 @@ from recipe_lab.rsi.docdiff import diff_sites
 from recipe_lab.rsi.docpath import get_path, parse_path, set_path
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
 from recipe_lab.rsi.evolve import recipe as R
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.engine import (
     EvolutionEngine,
     Scored,
@@ -20,6 +19,7 @@ from recipe_lab.rsi.evolve.engine import (
     non_dominated_sort,
 )
 from recipe_lab.rsi.evolve.ladder import posterior_deltas
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.evolve.stats import non_inferiority, paired_diff_ci
 from recipe_lab.rsi.models import (
     AutonomyMode,
@@ -482,7 +482,7 @@ def test_stage_bo_can_propose_onboarded_model(world_backend, tmp_path):
     old = [n for n in names if n != "m/new"]
     version = _version(static_doc(old))
     inv = InventorySnapshot(models=names, cost_order=names)
-    prop = D3StageBOProposer(
+    prop = StageBOProposer(
         backend,
         default_space(capabilities=("single_turn",)),
         client=NullClient(),

@@ -29,9 +29,9 @@ Production routing recipes often grow to thousands of lines across domains, sign
 - Use `shadow` or `propose` mode first to validate candidates on replay logs before enabling `canary` or `auto` closed-loop promotion.
 - Skip or pause RSI when routing is strictly static and fixed to a single model.
 
-## Two-Layer Search Algorithm (`d3_stage_bo`)
+## Two-Layer Search Algorithm (`stage_bo`)
 
-RSI uses a single unified search algorithm (`d3_stage_bo`) combining two complementary layers:
+RSI uses a single unified search algorithm (`stage_bo`) combining two complementary layers:
 
 1. **Structural Semantic Layer (Pluggable `DecisionClient`)**: Reads per-domain quality, cost, P95 latency, and traffic share to choose structural edits (`keep_static`, `cascade`, `split_complexity`, `drop_to_default`), primary models, and fallback models.
 2. **Continuous Refinement Layer (Multi-Constraint STAGE-BO)**: Extracts the active continuous subspace (default `multi_factor` weights, domain signal `gte` thresholds, cascade acceptance gates, complexity cutoffs) and optimizes it under hard SLO constraints with paired statistical gating. If optional `STAGE_BO_SRC` / BoTorch dependencies are absent, RSI automatically falls back to local trust-region refinement.
@@ -60,8 +60,10 @@ The semantic layer depends only on the `DecisionClient` interface (`ask(state, q
 
 | Backend | Description | Configuration |
 | --- | --- | --- |
+| `auto` | Use the live router's System One decision model | `router_url`, optional `decision_model` |
+| `local_systemone` | Any local System One model: Vela, MOBIUS, d3, or a later family | `decision_url` or `router_url`, `decision_model` |
 | `hosted_d3` | Hosted System One `vllm-sr/d3-flash` | `VLLM_SR_API_KEY` (or `VLLM_SR_API_KEY_FILE`) |
-| `local_d3` | Local fine-tuned or base d3 server | `d3_local_url: http://127.0.0.1:8765/v1/systemone` |
+| `local_d3` | Local d3 package server that expects the package question format | `d3_local_url: http://127.0.0.1:8765/v1/systemone` |
 | `router_llm` | Reuse the router's own chat model (`vllm-sr/rsi-internal` or any alias) | `decision_backend: router_llm`, optional `decision_model` |
 | `openai_chat` | Any OpenAI-compatible `/v1/chat/completions` endpoint (Qwen, DeepSeek, GPT, etc.) | `decision_backend: openai_chat`, `decision_url`, `decision_model` |
 | `none` | Skip semantic structure calls and run STAGE-BO continuous tuning only | `decision_backend: none` |
@@ -103,7 +105,7 @@ python -m recipe_lab.rsi.cli rollback \
 Open the **Self-Evolution** page (`/routing/self-evolution`, or `/self-evolution`) in the Semantic Router Dashboard to manage RSI visually:
 
 1. Pick a strategy preset (`cost_saver`, `balanced`, `quality_first`, or `latency_first`) and set optional hard constraints.
-2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`).
+2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `local_systemone`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`).
 3. Save the intent, run a single validation round (**Run Once**), start/stop the continuous background loop, or roll back to the previous config version.
 4. Inspect the append-only evolution ledger (verdicts, promotions, quality, cost, and P95 latency per round).
 

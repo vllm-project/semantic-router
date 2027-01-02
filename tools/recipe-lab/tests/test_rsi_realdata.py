@@ -10,8 +10,8 @@ np = pytest.importorskip("numpy")
 
 from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3.client import NullClient
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.objective import summarize
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.models import (
     AutonomyMode,
     IntentSpec,
@@ -223,7 +223,7 @@ def test_stage_bo_can_search_multi_factor_weights(backend, tmp_path):
         document=doc,
     )
     inv = InventorySnapshot(models=MODELS, cost_order=MODELS)
-    prop = D3StageBOProposer(
+    prop = StageBOProposer(
         backend,
         default_space(enabled=["algorithm"]),
         client=NullClient(),

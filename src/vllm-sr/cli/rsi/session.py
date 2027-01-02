@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from cli.rsi.adapters import ExternalTrainerAdapter, KernelEvaluator, SnapshotActuator
-from cli.rsi.agent_entry import prepare_agent_config
+from cli.rsi.adapters import KernelEvaluator, SnapshotActuator
 from cli.rsi.ceiling import analyze_routing_ceiling
+from cli.rsi.change import change_failure, source_change
 from cli.rsi.contract import candidate_failure, inconclusive, receipt
 from cli.rsi.diagnose import (
     load_diagnosis,
@@ -17,14 +17,11 @@ from cli.rsi.diagnose import (
     write_diagnosis,
 )
 from cli.rsi.gate import accepts
-from cli.rsi.handoff import final_handoff, inner_handoff
+from cli.rsi.handoff import ROUTING_COMMAND, final_handoff, inner_handoff
 from cli.rsi.identity import collect_identity
 from cli.rsi.intent import load_intent, write_intent
 from cli.rsi.ledger import Ledger
 from cli.rsi.measure import freeze_measure_plan
-from cli.rsi.model.data import export_snapshot
-from cli.rsi.model.load import bind_adapter, load_binding
-from cli.rsi.model.qualify import qualify_adapter
 from cli.rsi.paths import (
     DEFAULT_WORKDIR,
     STATE_NAME,
@@ -32,17 +29,28 @@ from cli.rsi.paths import (
     resolve_session_workdir,
 )
 from cli.rsi.planes import describe_layer
+from cli.rsi.ports import ActuatorPort, EvaluatorPort, LedgerPort, SurfacePort
 from cli.rsi.proposer import build_proposer
 from cli.rsi.scope import declare_scope
+from cli.rsi.surface import surface_for
 
 
 class RsiSession:
-    def __init__(self, workdir: Path) -> None:
+    """Campaign kernel. Model training and adapter binding live in ModelService."""
+
+    def __init__(
+        self,
+        workdir: Path,
+        *,
+        evaluator: EvaluatorPort | None = None,
+        actuator: ActuatorPort | None = None,
+        ledger: LedgerPort | None = None,
+    ) -> None:
         self.workdir = resolve_session_workdir(workdir)
         self.state_path = self.workdir / STATE_NAME
-        self.ledger = Ledger(self.workdir)
-        self.evaluator = KernelEvaluator()
-        self.actuator = SnapshotActuator()
+        self.ledger = ledger or Ledger(self.workdir)
+        self.evaluator = evaluator or KernelEvaluator()
+        self.actuator = actuator or SnapshotActuator()
 
     @staticmethod
     def init(
@@ -206,8 +214,7 @@ class RsiSession:
                 f"rsi session is empty in {self.workdir}",
                 workdir=str(self.workdir),
                 next_command=(
-                    "vllm-sr rsi start --intent intent.yaml "
-                    f"--workdir {self.workdir}"
+                    f"vllm-sr rsi start --intent intent.yaml --workdir {self.workdir}"
                 ),
             )
         intent = state.get("intent") or {}
@@ -261,11 +268,7 @@ class RsiSession:
                     reason="diagnosis recommended a different inner plane",
                 )["next_command"]
             elif recommended == "routing":
-                next_command = (
-                    "python -m recipe_lab.rsi.cli autotune "
-                    "--intent .vllm-sr/rsi/intent.yaml "
-                    "--workdir .vllm-sr/rsi --rounds 1"
-                )
+                next_command = ROUTING_COMMAND
         return receipt(
             "diagnose",
             diagnosis=diagnosis,
@@ -317,15 +320,7 @@ class RsiSession:
             "ceiling",
             analysis=analysis,
             handoff=handoff,
-            next_command=(
-                handoff["next_command"]
-                if handoff
-                else (
-                    "python -m recipe_lab.rsi.cli autotune "
-                    "--intent .vllm-sr/rsi/intent.yaml "
-                    "--workdir .vllm-sr/rsi --rounds 1"
-                )
-            ),
+            next_command=(handoff["next_command"] if handoff else ROUTING_COMMAND),
         )
 
     def round(self) -> dict[str, Any]:
@@ -340,6 +335,26 @@ class RsiSession:
         rounds = int(state.get("rounds") or 0)
         if rounds >= budget:
             return candidate_failure("round", f"round budget exhausted: {budget}")
+        change = self._change_report(state)
+        blocked = change_failure(state.get("intent") or {}, change)
+        if blocked:
+            rounds += 1
+            state["rounds"] = rounds
+            self._restore(state)
+            state["stage"] = "active"
+            self._save(state)
+            result = {
+                "accepted": False,
+                "reason": blocked,
+                "change": change,
+                "rounds": rounds,
+            }
+            self.ledger.append("round", result)
+            return receipt(
+                "round",
+                next_command=f"vllm-sr rsi round --workdir {self.workdir}",
+                **result,
+            )
         evaluated = self._evaluate(state)
         rounds += 1
         state["rounds"] = rounds
@@ -363,6 +378,7 @@ class RsiSession:
             "reason": reason,
             "metrics": evaluated["metrics"],
             "identity": evaluated["identity"],
+            "change": change,
             "rounds": rounds,
         }
         if accepted:
@@ -428,92 +444,24 @@ class RsiSession:
     def show_ledger(self, limit: int = 50) -> dict[str, Any]:
         return receipt("ledger", events=self.ledger.read(limit))
 
-    def export_data(
-        self, source: str, input_path: Path, output_dir: Path
-    ) -> dict[str, Any]:
-        try:
-            snapshot = export_snapshot(source, input_path, output_dir)
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            return candidate_failure("data-export", str(exc))
-        return receipt("data-export", **snapshot)
-
-    def train_adapter(
-        self,
-        *,
-        adapter_name: str,
-        snapshot: Path,
-        destination: Path,
-        base_revision: str,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        try:
-            package = ExternalTrainerAdapter().train(
-                adapter_name=adapter_name,
-                snapshot=snapshot,
-                destination=destination,
-                base_revision=base_revision,
-                params=params or {},
-            )
-        except (OSError, ValueError) as exc:
-            return candidate_failure("train", str(exc))
-        return receipt("train", **package)
-
-    def load_adapter(
-        self,
-        artifact: Path,
-        model_root: Path | None = None,
-    ) -> dict[str, Any]:
-        try:
-            binding = bind_adapter(
-                self.workdir,
-                artifact,
-                model_root=model_root or self._intent_path("model_root"),
-            )
-        except (OSError, ValueError) as exc:
-            return candidate_failure("load-adapter", str(exc))
-        return receipt("load-adapter", **binding)
-
-    def qualify(self, snapshot: Path, artifact: Path | None = None) -> dict[str, Any]:
-        target = artifact
-        if target is None:
-            binding = load_binding(self.workdir)
-            if binding and binding.get("path"):
-                target = Path(str(binding["path"]))
-        if target is None:
-            return inconclusive("qualify", "candidate adapter is required")
-        try:
-            scored = qualify_adapter(target, snapshot)
-        except (OSError, ValueError) as exc:
-            return inconclusive("qualify", str(exc))
-        return receipt("qualify", **scored)
-
-    def publish_agent_config(self, config_path: Path, output: Path) -> dict[str, Any]:
-        try:
-            payload = prepare_agent_config(config_path, output)
-        except (OSError, ValueError) as exc:
-            return candidate_failure("agent-config", str(exc))
-        return receipt("agent-config", **payload)
-
     def _evaluate(self, state: dict[str, Any]) -> dict[str, Any]:
-        binding = load_binding(self.workdir)
-        adapter_path = None
-        if binding and binding.get("path"):
-            adapter_path = Path(str(binding["path"]))
         measure = (state.get("measure") or {}).get("path")
         return self.evaluator.evaluate(
             intent=state["intent"],
             workdir=self.workdir,
-            adapter_path=adapter_path,
             frozen_scope=state.get("scope"),
             measure_plan=Path(str(measure)) if measure else None,
         )
 
+    def _surface(self, intent: dict[str, Any]) -> SurfacePort:
+        return surface_for(str(intent.get("layer") or "system"))
+
     def _identity(self, intent: dict[str, Any], measure_path: Path) -> dict[str, Any]:
         paths = intent.get("paths") or {}
-        binding = load_binding(self.workdir)
-        adapter = _optional_path(paths.get("adapter"))
-        if binding and binding.get("path"):
-            adapter = Path(str(binding["path"]))
+        surface = self._surface(intent)
+        adapter = surface.adapter_path(self.workdir) or _optional_path(
+            paths.get("adapter")
+        )
         return collect_identity(
             Path(str(paths.get("source_root") or ".")),
             Path(str(paths.get("config") or "config.yaml")),
@@ -524,10 +472,35 @@ class RsiSession:
             workdir=self.workdir,
         ).as_dict()
 
-    def _intent_path(self, key: str) -> Path | None:
-        state = self._load() or {}
-        paths = (state.get("intent") or {}).get("paths") or {}
-        return _optional_path(paths.get(key))
+    def _change_report(self, state: dict[str, Any]) -> dict[str, Any]:
+        intent = state.get("intent") or {}
+        paths = intent.get("paths") or {}
+        snapshot = ((state.get("incumbent") or {}).get("snapshot")) or state.get(
+            "snapshot"
+        )
+        report: dict[str, Any] = {}
+        if snapshot:
+            source = Path(str(snapshot)) / "source"
+            current = Path(str(paths.get("source_root") or "."))
+            prefixes = ((intent.get("constraints") or {}).get("change") or {}).get(
+                "core_prefixes"
+            )
+            report.update(
+                source_change(
+                    source,
+                    current,
+                    core_prefixes=prefixes or (),
+                )
+            )
+        incumbent_adapter = str(
+            ((state.get("incumbent") or {}).get("identity") or {}).get("adapter_digest")
+            or ""
+        )
+        current_adapter = self._surface(intent).adapter_digest(self.workdir)
+        report["adapter_changed"] = (
+            bool(current_adapter) and current_adapter != incumbent_adapter
+        )
+        return report
 
     def _restore(self, state: dict[str, Any]) -> None:
         snapshot = ((state.get("incumbent") or {}).get("snapshot")) or state.get(

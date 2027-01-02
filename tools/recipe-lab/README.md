@@ -673,7 +673,7 @@ pytest tests/native_srbench_run.py
 
 ## Configuration Self-Evolution (RSI Control Plane)
 
-`recipe_lab.rsi` provides the live closed-loop control plane driven by a single unified proposer (`d3_stage_bo`: pluggable semantic decision model + multi-constraint STAGE-BO).
+`recipe_lab.rsi` provides the live closed-loop control plane driven by a single unified proposer (`stage_bo`: pluggable semantic decision model + multi-constraint STAGE-BO).
 
 ```bash
 # Create an IntentSpec with one of 4 presets (cost_saver | balanced | quality_first | latency_first)
@@ -692,4 +692,4 @@ python -m recipe_lab.rsi.cli autotune --intent .vllm-sr/rsi/intent.yaml --workdi
 python -m recipe_lab.rsi.cli rollback --intent .vllm-sr/rsi/intent.yaml --workdir .vllm-sr/rsi
 ```
 
-Supported `--decision-backend` values: `auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.
+Supported `--decision-backend` values: `auto`, `local_systemone`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`. `auto` asks the live router's System One decision model. See `website/docs/tutorials/learning/self-evolution.md` and `examples/rsi-live/README.md` for full details.

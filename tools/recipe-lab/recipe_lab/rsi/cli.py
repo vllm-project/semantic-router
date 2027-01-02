@@ -214,12 +214,20 @@ def build_parser() -> argparse.ArgumentParser:
         default="balanced",
         help="Strategy preset: cost_saver | balanced | quality_first | latency_first (or Chinese alias)",
     )
-    sp.add_argument("--proposer", default="d3_stage_bo", choices=("d3_stage_bo",))
+    sp.add_argument("--proposer", default="stage_bo", choices=("stage_bo",))
     sp.add_argument(
         "--decision-backend",
         default="auto",
-        choices=("auto", "hosted_d3", "local_d3", "router_llm", "openai_chat", "none"),
-        help="Decision model backend for d3_stage_bo semantic layer",
+        choices=(
+            "auto",
+            "local_systemone",
+            "hosted_d3",
+            "local_d3",
+            "router_llm",
+            "openai_chat",
+            "none",
+        ),
+        help="Decision model backend for the Routing RSI semantic layer",
     )
     sp.add_argument(
         "--decision-model",

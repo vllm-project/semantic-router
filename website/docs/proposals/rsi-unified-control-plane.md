@@ -29,8 +29,8 @@ Humans provide IntentSpec (providers, redlines, autonomy). Three planes share on
 
 ## Code & Docs
 
-- Orchestrator & unified `d3_stage_bo` search: `tools/recipe-lab/recipe_lab/rsi/`
-- Pluggable decision backends (`hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`): `tools/recipe-lab/recipe_lab/rsi/d3/client.py`
+- Orchestrator & unified `stage_bo` search: `tools/recipe-lab/recipe_lab/rsi/`
+- Pluggable decision backends (`auto`, `local_systemone`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, `none`): `tools/recipe-lab/recipe_lab/rsi/d3/client.py`
 - Recipe-lab CLI: `python -m recipe_lab.rsi.cli …`
 - Agent project RSI: `vllm-sr rsi …` (see `src/vllm-sr/cli/rsi/AGENT.md`)
 - Dashboard control plane: `/self-evolution` (`dashboard/backend/handlers/rsi.go`, `dashboard/frontend/src/pages/SelfEvolutionPage.tsx`)

@@ -147,7 +147,7 @@ class ShortLoopConfig:
 @dataclass
 class LongLoopConfig:
     enabled: bool = True
-    proposers: list[str] = field(default_factory=lambda: ["d3_stage_bo"])
+    proposers: list[str] = field(default_factory=lambda: ["stage_bo"])
     max_candidates_per_round: int = 32
     topology_enabled: bool = True
     # Bounded numeric parameters the long loop may tune on every decision:
@@ -157,7 +157,7 @@ class LongLoopConfig:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None) -> LongLoopConfig:
         data = data or {}
-        proposers = list(data.get("proposers") or ["d3_stage_bo"])
+        proposers = list(data.get("proposers") or ["stage_bo"])
         return cls(
             enabled=bool(data.get("enabled", True)),
             proposers=proposers,
@@ -296,7 +296,7 @@ class IntentSpec:
                     },
                     "long_loop": {
                         "enabled": True,
-                        "proposers": list(proposers or ["d3_stage_bo"]),
+                        "proposers": list(proposers or ["stage_bo"]),
                         "topology_enabled": True,
                     },
                     "constraints": constraints,

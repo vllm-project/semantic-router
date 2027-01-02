@@ -1,4 +1,4 @@
-"""Unit tests for D3+STAGE-BO proposer, presets, CLI init, and live schema sanitization."""
+"""Unit tests for STAGE-BO proposer, presets, CLI init, and live schema sanitization."""
 
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from recipe_lab.rsi.configspace import default_space
 from recipe_lab.rsi.d3.client import (
     D3Client,
     LLMDecisionClient,
+    LocalSystemOneClient,
     NullClient,
     build_decision_client,
 )
 from recipe_lab.rsi.d3.local import LocalD3Client
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.objective import summarize
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.feedback.llm import RouterLLM
 from recipe_lab.rsi.live.factory import LiveSettings, build_orchestrator
 from recipe_lab.rsi.live.renderer import render_router_config
@@ -100,7 +101,7 @@ def test_intent_from_preset_english_and_chinese_aliases():
             max_error_rate=0.02,
         )
         assert intent.profile == expected
-        assert intent.long_loop.proposers == ["d3_stage_bo"]
+        assert intent.long_loop.proposers == ["stage_bo"]
         assert intent.constraints["quality"]["min_quality"] == 0.72
         assert abs(intent.constraints["cost"]["max_cost"] - 0.005) < 1e-12
         assert intent.constraints["latency"]["max_p95_ms"] == 1400.0
@@ -117,7 +118,7 @@ def test_cli_init_preset_and_proposer(tmp_path: Path):
             "--preset",
             "latency_first",
             "--proposer",
-            "d3_stage_bo",
+            "stage_bo",
             "--min-quality",
             "0.75",
             "--max-cost-per-1k",
@@ -129,7 +130,7 @@ def test_cli_init_preset_and_proposer(tmp_path: Path):
     assert rc == 0
     doc = yaml.safe_load(out.read_text(encoding="utf-8"))
     assert doc["spec"]["profile"] == "latency_first"
-    assert doc["spec"]["long_loop"]["proposers"] == ["d3_stage_bo"]
+    assert doc["spec"]["long_loop"]["proposers"] == ["stage_bo"]
     assert doc["spec"]["constraints"]["quality"]["min_quality"] == 0.75
     assert doc["spec"]["constraints"]["latency"]["max_p95_ms"] == 1200.0
 
@@ -178,7 +179,7 @@ def test_render_router_config_sanitizes_escalate_and_selection():
     assert "escalate" not in d1["algorithm"]
 
 
-def test_live_factory_wires_d3_stage_bo(tmp_path: Path):
+def test_live_factory_wires_stage_bo(tmp_path: Path):
     replay = tmp_path / "replay.jsonl"
     replay.write_text(
         '{"id":"1","selected_model":"fast_cheap","domain":"math","quality":0.6,"cost":0.001,"latency_ms":200}\n',
@@ -191,7 +192,7 @@ def test_live_factory_wires_d3_stage_bo(tmp_path: Path):
             {"name": "fast_cheap", "cost_class": "low"},
             {"name": "slow_strong", "cost_class": "high"},
         ],
-        proposers=["d3_stage_bo"],
+        proposers=["stage_bo"],
         runtime_bindings={
             "replay_path": str(replay),
             "config_path": str(cfg),
@@ -202,10 +203,10 @@ def test_live_factory_wires_d3_stage_bo(tmp_path: Path):
     orch = build_orchestrator(
         intent, tmp_path / "work", settings=LiveSettings.from_intent(intent)
     )
-    assert "d3_stage_bo" in orch.registry
+    assert "stage_bo" in orch.registry
 
 
-def test_d3_stage_bo_proposer_runs_all_presets_offline(monkeypatch):
+def test_stage_bo_proposer_runs_all_presets_offline(monkeypatch):
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
     monkeypatch.delenv("VLLM_SR_API_KEY_FILE", raising=False)
     uni = _synthetic_universe()
@@ -237,17 +238,17 @@ def test_d3_stage_bo_proposer_runs_all_presets_offline(monkeypatch):
             min_quality=0.65,
             max_cost_per_1k=6.0,
             max_p95_ms=1500.0,
-            proposers=["d3_stage_bo"],
+            proposers=["stage_bo"],
         )
         goal = resolve_goal(intent, inv)
-        proposer = D3StageBOProposer(
+        proposer = StageBOProposer(
             backend,
             space,
             evidence,
             domain_labels=list(uni.domains),
             rng=random.Random(1),
             max_evaluations=32,
-            d3_every=999,
+            decision_every=999,
         )
         cands = proposer.propose([], active, goal, inv, intent)
         assert cands, f"preset={preset} returned no candidates"
@@ -333,9 +334,24 @@ def test_build_decision_client_dispatches_all_backends():
     assert isinstance(c_oai, LLMDecisionClient)
     assert c_oai.llm.url == "https://api.example.com/v1/chat/completions"
     assert isinstance(build_decision_client("none"), NullClient)
+    local = build_decision_client(
+        "local_systemone",
+        model="vllm-sr/vela3-flash",
+        router_url="http://127.0.0.1:8899",
+    )
+    assert isinstance(local, LocalSystemOneClient)
+    assert local.model == "vllm-sr/vela3-flash"
+    assert local.url == "http://127.0.0.1:8899/v1/systemone"
+    auto_router = build_decision_client(
+        "auto",
+        model="vllm-sr/mobius-1-flash",
+        router_url="http://127.0.0.1:8899",
+    )
+    assert isinstance(auto_router, LocalSystemOneClient)
+    assert auto_router.model == "vllm-sr/mobius-1-flash"
 
 
-def test_d3_stage_bo_accepts_swapped_llm_decision_client(tmp_path: Path):
+def test_stage_bo_accepts_swapped_llm_decision_client(tmp_path: Path):
     def fake_transport(_body: dict):
         reply = (
             '{"action": {"choice": "keep_static", "confidence": 0.9}, '
@@ -373,7 +389,7 @@ def test_d3_stage_bo_accepts_swapped_llm_decision_client(tmp_path: Path):
         resolved_goal_digest="g0",
         document=base_doc,
     )
-    proposer = D3StageBOProposer(
+    proposer = StageBOProposer(
         backend,
         space,
         evidence,
@@ -381,7 +397,7 @@ def test_d3_stage_bo_accepts_swapped_llm_decision_client(tmp_path: Path):
         domain_labels=list(uni.domains),
         rng=random.Random(2),
         max_evaluations=32,
-        d3_every=1,
+        decision_every=1,
     )
     cands = proposer.propose([], active, goal, inv, intent)
     assert llm_client.calls >= 1
@@ -401,7 +417,7 @@ def test_live_factory_configures_router_llm_decision_backend(tmp_path: Path):
             {"name": "fast_cheap", "cost_class": "low"},
             {"name": "slow_strong", "cost_class": "high"},
         ],
-        proposers=["d3_stage_bo"],
+        proposers=["stage_bo"],
         runtime_bindings={
             "replay_path": str(replay),
             "config_path": str(cfg),
@@ -414,6 +430,39 @@ def test_live_factory_configures_router_llm_decision_backend(tmp_path: Path):
     orch = build_orchestrator(
         intent, tmp_path / "work", settings=LiveSettings.from_intent(intent)
     )
-    prop = orch.registry["d3_stage_bo"]
+    prop = orch.registry["stage_bo"]
     assert isinstance(prop.client, LLMDecisionClient)
     assert prop.client.model == "qwen-2.5-72b"
+
+
+def test_live_factory_auto_uses_router_systemone_decision_model(tmp_path: Path):
+    replay = tmp_path / "replay.jsonl"
+    replay.write_text(
+        '{"id":"1","selected_model":"fast_cheap","domain":"math","quality":0.6,"cost":0.001,"latency_ms":200}\n',
+        encoding="utf-8",
+    )
+    cfg = tmp_path / "active.yaml"
+    intent = IntentSpec.from_preset(
+        "balanced",
+        models=[
+            {"name": "fast_cheap", "cost_class": "low"},
+            {"name": "slow_strong", "cost_class": "high"},
+        ],
+        proposers=["stage_bo"],
+        runtime_bindings={
+            "replay_path": str(replay),
+            "config_path": str(cfg),
+            "internal_llm": False,
+            "agent_plugins": 0,
+            "decision_backend": "auto",
+            "decision_model": "vllm-sr/vela3-flash",
+            "router_url": "http://127.0.0.1:8899",
+        },
+    )
+    orch = build_orchestrator(
+        intent, tmp_path / "work", settings=LiveSettings.from_intent(intent)
+    )
+    prop = orch.registry["stage_bo"]
+    assert isinstance(prop.client, LocalSystemOneClient)
+    assert prop.client.model == "vllm-sr/vela3-flash"
+    assert prop.client.url == "http://127.0.0.1:8899/v1/systemone"

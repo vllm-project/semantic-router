@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from cli.rsi.digest import SKIP_NAMES
-from cli.rsi.model.load import BINDING_NAME
-from cli.rsi.model.overlay import OVERLAY_DIR
 
 META_NAME = "snapshot.json"
 
@@ -19,6 +17,9 @@ def snapshot_incumbent(
     workdir: Path,
     name: str,
     intent: dict[str, Any],
+    *,
+    extra_files: tuple[str, ...] = (),
+    extra_dirs: tuple[str, ...] = (),
 ) -> str:
     campaign = workdir.expanduser().resolve()
     destination = campaign / "snapshots" / name
@@ -31,17 +32,21 @@ def snapshot_incumbent(
     _copy_file(config, destination / "config.yaml")
     if source.is_dir():
         _copy_tree(source, destination / "source", skip=campaign)
-    binding = workdir / BINDING_NAME
-    if binding.is_file():
-        _copy_file(binding, destination / BINDING_NAME)
-    overlay = workdir / OVERLAY_DIR
-    if overlay.is_dir():
-        _copy_tree(overlay, destination / OVERLAY_DIR, follow_symlinks=True)
+    for relative in extra_files:
+        current = workdir / relative
+        if current.is_file():
+            _copy_file(current, destination / relative)
+    for relative in extra_dirs:
+        current = workdir / relative
+        if current.is_dir():
+            _copy_tree(current, destination / relative, follow_symlinks=True)
     (destination / META_NAME).write_text(
         json.dumps(
             {
                 "config": str(config.resolve()),
                 "source_root": str(source.resolve()),
+                "extra_files": list(extra_files),
+                "extra_dirs": list(extra_dirs),
             },
             indent=2,
             sort_keys=True,
@@ -69,18 +74,20 @@ def restore_incumbent(workdir: Path, snapshot: str | Path) -> None:
         _restore_tree(saved_source, source, skip=campaign)
         if saved_config.is_file():
             _copy_file(saved_config, config)
-    binding = workdir / BINDING_NAME
-    saved_binding = root / BINDING_NAME
-    if saved_binding.is_file():
-        _copy_file(saved_binding, binding)
-    elif binding.exists():
-        binding.unlink()
-    overlay = workdir / OVERLAY_DIR
-    saved_overlay = root / OVERLAY_DIR
-    if overlay.exists():
-        shutil.rmtree(overlay)
-    if saved_overlay.is_dir():
-        _copy_tree(saved_overlay, overlay, follow_symlinks=True)
+    for relative in meta.get("extra_files") or []:
+        current = workdir / str(relative)
+        saved = root / str(relative)
+        if saved.is_file():
+            _copy_file(saved, current)
+        elif current.exists():
+            current.unlink()
+    for relative in meta.get("extra_dirs") or []:
+        current = workdir / str(relative)
+        saved = root / str(relative)
+        if current.exists():
+            shutil.rmtree(current)
+        if saved.is_dir():
+            _copy_tree(saved, current, follow_symlinks=True)
 
 
 def _copy_file(source: Path, destination: Path) -> None:

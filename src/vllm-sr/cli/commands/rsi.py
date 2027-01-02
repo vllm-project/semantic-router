@@ -7,7 +7,9 @@ from pathlib import Path
 
 import click
 
-from cli.rsi.contract import dump, exit_code
+from cli.rsi.agent_entry import prepare_agent_config
+from cli.rsi.contract import candidate_failure, dump, exit_code, receipt
+from cli.rsi.model.service import ModelService
 from cli.rsi.session import RsiSession
 
 
@@ -20,6 +22,10 @@ def _emit(payload: dict) -> None:
 
 def _session(workdir: Path) -> RsiSession:
     return RsiSession(workdir)
+
+
+def _model(workdir: Path) -> ModelService:
+    return ModelService(workdir)
 
 
 @click.group()
@@ -268,7 +274,7 @@ def rsi_data_export(
     workdir: Path,
 ) -> None:
     """Export a development snapshot. Holdout data is rejected."""
-    _emit(_session(workdir).export_data(source, input_path, output_dir))
+    _emit(_model(workdir).export_data(source, input_path, output_dir))
 
 
 @rsi.group("adapter")
@@ -301,7 +307,7 @@ def rsi_adapter_train(
     if not isinstance(parsed, dict):
         raise click.ClickException("params must be a JSON object")
     _emit(
-        _session(workdir).train_adapter(
+        _model(workdir).train_adapter(
             adapter_name=adapter_name,
             snapshot=snapshot,
             destination=destination,
@@ -319,7 +325,7 @@ def rsi_adapter_train(
 )
 def rsi_adapter_load(artifact: Path, model_root: Path | None, workdir: Path) -> None:
     """Bind a candidate signal-model adapter without rewriting config."""
-    _emit(_session(workdir).load_adapter(artifact, model_root))
+    _emit(_model(workdir).load_adapter(artifact, model_root))
 
 
 @rsi_adapter.command("qualify")
@@ -330,7 +336,7 @@ def rsi_adapter_load(artifact: Path, model_root: Path | None, workdir: Path) -> 
 )
 def rsi_adapter_qualify(snapshot: Path, artifact: Path | None, workdir: Path) -> None:
     """Score the candidate adapter on a frozen labeled snapshot."""
-    _emit(_session(workdir).qualify(snapshot, artifact))
+    _emit(_model(workdir).qualify(snapshot, artifact))
 
 
 @rsi.command("agent-config")
@@ -346,4 +352,9 @@ def rsi_adapter_qualify(snapshot: Path, artifact: Path | None, workdir: Path) ->
 )
 def rsi_agent_config(config_path: Path, output: Path, workdir: Path) -> None:
     """Publish the optimizer gateway entrypoint used by an RSI agent."""
-    _emit(_session(workdir).publish_agent_config(config_path, output))
+    try:
+        payload = prepare_agent_config(config_path, output)
+    except (OSError, ValueError) as exc:
+        _emit(candidate_failure("agent-config", str(exc)))
+        return
+    _emit(receipt("agent-config", **payload))

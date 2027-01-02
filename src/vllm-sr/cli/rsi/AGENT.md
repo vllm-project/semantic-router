@@ -72,7 +72,7 @@ Layers:
 
 - `recipe` may change `config.yaml`
 - `system` may change router source
-- `model` may change the signal-model adapter
+- `model` may change the signal-model adapter and freezes the base model
 
 Everything else, including the frozen sr-bench plan, stays fixed.
 Keep campaign files under `.rsi/`. Config, adapter, data, and the workdir are
@@ -100,6 +100,10 @@ rejected source, config, or adapter files.
 
 ## 4. Model layer
 
+Model commands live on `cli/rsi/model/service.py`. The campaign kernel only
+measures the bound adapter. `qualify` checks package coverage on the training
+snapshot. `round` still accepts or rejects on the official sr-bench metrics.
+
 ```bash
 vllm-sr benchmark export RUN_ID --output .rsi/official-dev-export.json
 vllm-sr rsi data export --source bench --input .rsi/official-dev-export.json --out .rsi/snapshot/
@@ -113,8 +117,8 @@ vllm-sr rsi adapter qualify --artifact .rsi/adapter/ --snapshot .rsi/snapshot/
 vllm-sr rsi round --workdir .rsi
 ```
 
-`vllm-sr benchmark export` is the official development-matrix export. Holdout
-data is rejected.
+A Model round is rejected unless the adapter digest changed. `vllm-sr benchmark
+export` is the official development-matrix export. Holdout data is rejected.
 
 ## 5. Finish
 

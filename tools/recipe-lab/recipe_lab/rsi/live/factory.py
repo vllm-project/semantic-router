@@ -31,7 +31,7 @@ from recipe_lab.rsi.d3 import CountingBackend
 from recipe_lab.rsi.d3.client import build_decision_client
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.live.actuator import FileActuator
 from recipe_lab.rsi.live.backend import LiveReplayBackend
 from recipe_lab.rsi.live.outcomes import join_outcomes
@@ -43,22 +43,9 @@ from recipe_lab.rsi.replay_evidence import ReplayEvidence
 from recipe_lab.rsi.validate import CandidateValidator, real_schema_errors
 
 _COST_RANK = {"low": 0, "mid_low": 1, "mid": 2, "mid_high": 3, "high": 4}
-PROPOSER_ALIASES = {
-    "d3": "d3_stage_bo",
-    "d3_items": "d3_stage_bo",
-    "bo": "d3_stage_bo",
-    "stage_bo": "d3_stage_bo",
-    "evolve": "d3_stage_bo",
-    "space_bo": "d3_stage_bo",
-    "space_evolve": "d3_stage_bo",
-    "bayes_ladder": "d3_stage_bo",
-    "prune": "d3_stage_bo",
-    "sae": "d3_stage_bo",
-    "space_sae": "d3_stage_bo",
-}
 # Strict live RSI uses a single search algorithm: pluggable decision model + STAGE-BO.
-LIVE_PROPOSERS = ("d3_stage_bo",)
-ALLOWED_LIVE_PROPOSERS = ("d3_stage_bo",)
+LIVE_PROPOSERS = ("stage_bo",)
+ALLOWED_LIVE_PROPOSERS = ("stage_bo",)
 
 
 @dataclass
@@ -78,9 +65,7 @@ class LiveSettings:
     )
     evidence: str = "replay_file"
     actuator: str = ""  # default: "management" when router_mgmt_url is set, else "file"
-    decision_backend: str = (
-        "auto"  # auto | hosted_d3 | local_d3 | router_llm | openai_chat | none
-    )
+    decision_backend: str = "auto"  # auto | local_systemone | hosted_d3 | local_d3 | router_llm | openai_chat | none
     decision_model: str | None = None
     decision_url: str | None = None
     d3_model: str = "vllm-sr/d3-flash"
@@ -108,9 +93,7 @@ class LiveSettings:
     canary_timeout_s: float = 1800.0
     canary_poll_s: float = 15.0
     mgmt_token_env: str = "VSR_MGMT_TOKEN"  # bearer for management / replay_api
-    agent_plugins: int = (
-        1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
-    )
+    agent_plugins: int = 1  # agent writes proposers via rsi-internal; admission still applies (0 disables)
     agent_strict_isolation: bool = (
         False  # True refuses agent code without bwrap/unshare
     )
@@ -173,13 +156,15 @@ def _file_actuator(s: LiveSettings) -> FileActuator:
 
     render = (
         (
-            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
-                base,
-                doc,
-                internal_order if s.internal_llm else None,
-                explore=s.explore_rate,
-                canary_document=canary_document,
-                canary_percent=canary_percent,
+            lambda doc, *, canary_document=None, canary_percent=0.0: (
+                render_router_config(
+                    base,
+                    doc,
+                    internal_order if s.internal_llm else None,
+                    explore=s.explore_rate,
+                    canary_document=canary_document,
+                    canary_percent=canary_percent,
+                )
             )
         )
         if base is not None
@@ -205,13 +190,15 @@ def _mgmt_actuator(s: LiveSettings):
 
     render = (
         (
-            lambda doc, *, canary_document=None, canary_percent=0.0: render_router_config(
-                base,
-                doc,
-                internal_order if s.internal_llm else None,
-                explore=s.explore_rate,
-                canary_document=canary_document,
-                canary_percent=canary_percent,
+            lambda doc, *, canary_document=None, canary_percent=0.0: (
+                render_router_config(
+                    base,
+                    doc,
+                    internal_order if s.internal_llm else None,
+                    explore=s.explore_rate,
+                    canary_document=canary_document,
+                    canary_percent=canary_percent,
+                )
             )
         )
         if base is not None
@@ -352,13 +339,12 @@ def _proposer_names(intent: IntentSpec) -> list[str]:
     given = (spec.get("long_loop") or {}).get("proposers") or list(
         intent.long_loop.proposers or ()
     )
-    names = [PROPOSER_ALIASES.get(n, n) for n in (given or list(LIVE_PROPOSERS))]
+    names = list(given or list(LIVE_PROPOSERS))
     collapsed: list[str] = []
     for n in names:
-        n = PROPOSER_ALIASES.get(n, n)
         if n in ALLOWED_LIVE_PROPOSERS and n not in collapsed:
             collapsed.append(n)
-    return collapsed or ["d3_stage_bo"]
+    return collapsed or ["stage_bo"]
 
 
 def build_orchestrator(
@@ -450,18 +436,14 @@ def build_orchestrator(
         else build_decision_client(
             s.decision_backend,
             model=s.decision_model
-            or (
-                s.d3_model
-                if s.decision_backend in ("auto", "hosted_d3", "d3")
-                else None
-            ),
+            or (s.d3_model if s.decision_backend in ("hosted_d3", "d3") else None),
             url=s.decision_url or s.d3_url,
             local_url=s.d3_local_url,
             router_url=s.router_url,
         )
     )
     extra: dict[str, Any] = {
-        "d3_stage_bo": D3StageBOProposer(
+        "stage_bo": StageBOProposer(
             counted,
             space,
             evidence,
@@ -488,9 +470,9 @@ def build_orchestrator(
     )
     orch.telemetry = {
         "backend": counted,
-        "d3": extra["d3_stage_bo"],
-        "d3_enabled": bool(dec_client.available()),
-        "search": "d3_stage_bo",
+        "proposer": extra["stage_bo"],
+        "decision_enabled": bool(dec_client.available()),
+        "search": "stage_bo",
     }  # type: ignore[attr-defined]
     _adopt_existing_config(orch, s.domains, s)
     _attach_plugins(orch, extra, counted, space, workdir, s)

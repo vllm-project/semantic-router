@@ -89,6 +89,32 @@ def test_quality_floor_rejects_a_faster_but_weaker_candidate():
     assert "min_accuracy" in reason
 
 
+def test_min_improvement_and_pareto_reject_noise_level_gains():
+    intent = {
+        "objective": {
+            "metric": "latency_p50_s",
+            "direction": "minimize",
+            "min_improvement_pct": 5,
+            "pareto": True,
+            "accuracy_slack_pp": 1,
+        },
+        "constraints": {"quality": {"min_accuracy": 0.1}},
+    }
+    accepted, reason = accepts(
+        intent,
+        {"latency_p50_s": 1.0, "accuracy": 0.50},
+        {"latency_p50_s": 0.98, "accuracy": 0.50},
+    )
+    assert accepted is False
+    assert "below min" in reason
+    accepted, reason = accepts(
+        intent,
+        {"latency_p50_s": 1.0, "accuracy": 0.50},
+        {"latency_p50_s": 0.90, "accuracy": 0.51},
+    )
+    assert accepted is True
+
+
 def test_error_rate_cap_is_checked_before_the_primary_metric():
     intent = {
         "objective": {"metric": "accuracy", "direction": "maximize"},
@@ -318,3 +344,35 @@ def test_kernel_modules_do_not_import_recipe_lab():
         text = path.read_text(encoding="utf-8")
         assert "from recipe_lab" not in text
         assert "import recipe_lab" not in text
+
+
+def test_campaign_kernel_does_not_import_model_overlay_or_service():
+    root = Path(__file__).resolve().parents[1] / "cli" / "rsi"
+    for name in ("session.py", "engine.py", "snapshot.py", "evaluate.py"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "from cli.rsi.model" not in text
+        assert "import cli.rsi.model" not in text
+
+
+def test_model_scope_freezes_the_base_model(tmp_path):
+    _config, intent, workdir = _project(tmp_path)
+    payload = yaml.safe_load(intent.read_text(encoding="utf-8"))
+    payload["layer"] = "model"
+    intent.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    started = RsiSession(workdir).start(intent)
+    assert started["scope"]["mutable"] == ["adapter"]
+    assert "model" in started["scope"]["frozen"]
+    assert "source" in started["scope"]["frozen"]
+
+
+def test_model_round_requires_an_adapter_change(tmp_path):
+    _, intent, workdir = _project(tmp_path)
+    payload = yaml.safe_load(intent.read_text(encoding="utf-8"))
+    payload["layer"] = "model"
+    intent.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    session = RsiSession(workdir)
+    assert session.start(intent)["status"] == "completed"
+    assert session.baseline()["status"] == "completed"
+    rejected = session.round()
+    assert rejected["accepted"] is False
+    assert rejected["reason"] == "model candidate did not change the adapter"

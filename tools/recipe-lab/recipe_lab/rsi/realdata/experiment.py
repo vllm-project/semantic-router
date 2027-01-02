@@ -30,8 +30,8 @@ from recipe_lab.rsi.d3 import (
 )
 from recipe_lab.rsi.diagnoser_stat import OutcomeStatsDiagnoser
 from recipe_lab.rsi.evaluator_stat import StatisticalReplayEvaluator
-from recipe_lab.rsi.evolve.d3_stage_bo import D3StageBOProposer
 from recipe_lab.rsi.evolve.objective import summarize
+from recipe_lab.rsi.evolve.stage_bo import StageBOProposer
 from recipe_lab.rsi.meta.policy import ImproverPolicy
 from recipe_lab.rsi.models import IntentSpec, Version, _stable_digest
 from recipe_lab.rsi.orchestrator import RSIOrchestrator
@@ -101,25 +101,30 @@ ARMS: tuple[Arm, ...] = (
         "passthrough",
         note="PR defaults",
     ),
-    Arm("R1_stage_bo", "rsi", ("d3_stage_bo",), note="d3 + STAGE-BO + stat gate"),
+    Arm(
+        "R1_stage_bo",
+        "rsi",
+        ("stage_bo",),
+        note="decision model + STAGE-BO + stat gate",
+    ),
     Arm(
         "D1_modelsets",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         domains=("modelsets",),
         note="config domain: model sets",
     ),
     Arm(
         "D2_+algorithm",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         domains=("modelsets", "algorithm"),
         note="+ selection algorithm",
     ),
     Arm(
         "D3_+rules",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         topology=True,
         domains=("modelsets", "algorithm", "rules"),
         note="+ decision rules (topology)",
@@ -127,7 +132,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4_all",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         topology=True,
         domains=ALL_DOMAIN_NAMES,
         note="+ thresholds, model_scores",
@@ -135,7 +140,7 @@ ARMS: tuple[Arm, ...] = (
     Arm(
         "D4x_no_gate",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         gate="point",
         topology=True,
         domains=ALL_DOMAIN_NAMES,
@@ -152,9 +157,9 @@ ARMS: tuple[Arm, ...] = (
         note="random ConfigSpace edits",
     ),
     Arm(
-        "X1_d3_stage_bo",
+        "X1_stage_bo",
         "rsi",
-        ("d3_stage_bo",),
+        ("stage_bo",),
         topology=True,
         domains=ALL_DOMAIN_NAMES,
         budget=BUDGET,
@@ -372,7 +377,7 @@ def _build(
     budget = (opts.get("budget") or arm.budget) if arm.budget else 0
     evolve_cap = budget or 1200
     extra: dict[str, Any] = {
-        "d3_stage_bo": D3StageBOProposer(
+        "stage_bo": StageBOProposer(
             cb,
             space,
             evidence,
@@ -383,8 +388,8 @@ def _build(
             min_bank=int(opts.get("min_bank", 512)),
             d3_model=str(opts.get("d3_model", "vllm-sr/d3-flash")),
             d3_url=opts.get("d3_url"),
-            d3_every=int(opts.get("d3_every", 5)),
-            max_d3_domains=int(opts.get("max_d3_domains", 10)),
+            decision_every=int(opts.get("decision_every", 5)),
+            max_decision_domains=int(opts.get("max_decision_domains", 10)),
             nsga_gen=int(opts.get("nsga_gen", 12)),
             max_hist=int(opts.get("max_hist", 40)),
             refit_every=int(opts.get("refit_every", 4)),
@@ -419,7 +424,9 @@ def _build(
             else (
                 RandomClient(seed + 5)
                 if arm.d3 == "random"
-                else NullClient() if arm.d3 == "null" else _d3_client(opts)
+                else NullClient()
+                if arm.d3 == "null"
+                else _d3_client(opts)
             )
         )
         extra["d3_items"] = D3ItemProposer(
@@ -1098,7 +1105,9 @@ def run_experiments(
     opts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     names = arms or tuple(
-        a.name for a in ARMS if not a.name.startswith("X")  # X* need d3 / budgets
+        a.name
+        for a in ARMS
+        if not a.name.startswith("X")  # X* need d3 / budgets
     )
     for s in range(seeds):  # fit signal models once, in the parent
         universe(s, dataset)
@@ -1142,7 +1151,7 @@ def format_table(summary: dict[str, Any]) -> str:
             a = r["saving_vs_strongest"]
             lines.append(
                 f"{name:18s} {r['quality'][0]:.3f}+-{r['quality'][1]:.3f} {r['cost_per_1k'][0]:7.3f}+-{r['cost_per_1k'][1]:.3f} "
-                f"{(a[0]*100 if a else 0):+6.1f}+-{(a[1]*100 if a else 0):4.1f}% "
+                f"{(a[0] * 100 if a else 0):+6.1f}+-{(a[1] * 100 if a else 0):4.1f}% "
                 f"{r['slo_rate']:4.2f} {r['promotions']:5.1f} {r['harmful_per_run']:5.2f} {r['decisions']:4.1f} {r.get('evals', 0):6.0f}"
             )
     return "\n".join(lines)
