@@ -11,6 +11,11 @@ func (r *OpenAIRouter) takeNeutralResponseUsage(ctx *RequestContext) responseUsa
 	}
 	usage := responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage)
 	if ctx.LooperStreamingActive && !usage.invalid {
+		// As on the buffered path, an aggregate missing a call's usage is
+		// not the request's usage.
+		if intermediate := looperResponseUsageMetrics(ctx.LooperIntermediateUsage); intermediate.invalid {
+			return invalidResponseTerminalUsage(intermediate.invalidReason)
+		}
 		usage.promptTokens += int(ctx.LooperIntermediateUsage.PromptTokens)
 		usage.completionTokens += int(ctx.LooperIntermediateUsage.CompletionTokens)
 		usage.totalTokens += int(ctx.LooperIntermediateUsage.TotalTokens)

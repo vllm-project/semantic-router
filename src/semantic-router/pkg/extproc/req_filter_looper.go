@@ -33,11 +33,11 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/headers"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/looper"
-	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/masking"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay/store"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routing/budget"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/selection"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/sessiontelemetry"
 )
@@ -177,7 +177,13 @@ func (r *OpenAIRouter) shouldStreamLooperFinalStage(
 	if reqCtx.SourceFormat != llmprotocol.OpenAIChatV1 {
 		return false
 	}
-	return ownership.Eligibility == looper.StreamingEligible
+	if ownership.Eligibility == looper.StreamingEligible {
+		return true
+	}
+	// A Workflows plan names its final producer; every other buffering
+	// reason was already settled before planning.
+	return decision.Algorithm.Type == config.DecisionAlgorithmWorkflows &&
+		ownership.BufferingReason == looper.BufferingReasonSelectionPending
 }
 
 func (r *OpenAIRouter) logLooperStreamingFallbackIfRequested(
@@ -232,7 +238,7 @@ func supportsNativeLooperStreaming(decision *config.Decision) bool {
 		return false
 	}
 	switch decision.Algorithm.Type {
-	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM:
+	case config.DecisionAlgorithmFusion, config.DecisionAlgorithmReMoM, config.DecisionAlgorithmWorkflows:
 		return true
 	default:
 		return false
@@ -269,7 +275,10 @@ func (r *OpenAIRouter) handleLooperStreamingDispatch(
 		), nil
 	}
 
-	ctx = masking.WithRequestScope(ctx, requestMaskingScope(reqCtx))
+	ctx = r.withLooperHopContext(ctx, reqCtx)
+	// The prepared stages keep the per-request call cap the buffered graph
+	// enforces, leaving one call for the final stage Envoy dispatches.
+	ctx, _ = budget.WithLimit(ctx, config.MaxUpstreamCallsPerRequest-1)
 	plan, err := streamingLooper.PrepareStreamingSynthesis(ctx, looperReq)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "looper_streaming_prepare_failed", map[string]interface{}{
@@ -462,9 +471,11 @@ func (r *OpenAIRouter) buildLooperStreamingDispatchResponse(
 	if reqCtx != nil {
 		clientSemanticReq := reqCtx.SemanticRequest
 		clientEnvelope := reqCtx.ProtocolEnvelope
+		reqCtx.looperFinalDispatch = true
 		defer func() {
 			reqCtx.SemanticRequest = clientSemanticReq
 			reqCtx.ProtocolEnvelope = clientEnvelope
+			reqCtx.looperFinalDispatch = false
 		}()
 	}
 

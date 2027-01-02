@@ -3,6 +3,7 @@ package looper
 import (
 	"testing"
 
+	"github.com/openai/openai-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -499,7 +500,7 @@ func TestWorkflowsFinalStageOwnership(t *testing.T) {
 			},
 		}
 
-		ownership := resolveWorkflowPlanFinalStage(req, plan, nil)
+		ownership := resolveWorkflowPlanFinalStage(req, resolveWorkflowsExecutionConfig(req), plan, nil)
 		assert.Equal(t, config.DecisionAlgorithmWorkflows, ownership.AlgorithmType)
 		assert.Equal(t, "synthesis", ownership.StageName)
 		assert.Equal(t, "worker-b", ownership.TargetModel)
@@ -507,6 +508,120 @@ func TestWorkflowsFinalStageOwnership(t *testing.T) {
 		assert.True(t, ownership.IsFinalUserVisible)
 		assert.Equal(t, StreamingEligible, ownership.Eligibility)
 		assert.Equal(t, BufferingReasonNone, ownership.BufferingReason)
+	})
+
+	t.Run("dynamic workflow with an output contract buffers before the producer is known", func(t *testing.T) {
+		req := &Request{
+			IsStreaming:        true,
+			OutputContractSpec: &config.OutputContractSpec{Type: config.OutputContractTypeChoice},
+			Algorithm: &config.AlgorithmConfig{
+				Type: config.DecisionAlgorithmWorkflows,
+				Workflows: &config.WorkflowsAlgorithmConfig{
+					Mode:    config.WorkflowModeDynamic,
+					Planner: config.WorkflowPlannerConfig{Model: "planner-a"},
+				},
+			},
+			ModelRefs: []config.ModelRef{{Model: "worker-a"}, {Model: "worker-b"}},
+		}
+
+		ownership := ResolveFinalStageOwnership(req)
+		assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility)
+		assert.Equal(t, BufferingReasonOutputContractTransformation, ownership.BufferingReason)
+	})
+
+	t.Run("dynamic workflow for a non-streaming request reports the request", func(t *testing.T) {
+		req := &Request{
+			Algorithm: &config.AlgorithmConfig{
+				Type: config.DecisionAlgorithmWorkflows,
+				Workflows: &config.WorkflowsAlgorithmConfig{
+					Mode:    config.WorkflowModeDynamic,
+					Planner: config.WorkflowPlannerConfig{Model: "planner-a"},
+				},
+			},
+			ModelRefs: []config.ModelRef{{Model: "worker-a"}, {Model: "worker-b"}},
+		}
+
+		ownership := ResolveFinalStageOwnership(req)
+		assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility)
+		assert.Equal(t, BufferingReasonNonStreamingRequest, ownership.BufferingReason)
+	})
+
+	t.Run("workflow request with tools buffers for pause and resume state", func(t *testing.T) {
+		req := workflowToolLooperRequest(workflowToolTestRequest())
+		req.IsStreaming = true
+
+		ownership := ResolveFinalStageOwnership(req)
+		assert.Equal(t, "verifier-model", ownership.TargetModel)
+		assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility)
+		assert.Equal(t, BufferingReasonStatefulToolUse, ownership.BufferingReason)
+	})
+
+	t.Run("workflow tool resume turn buffers even when the tools were narrowed away", func(t *testing.T) {
+		assistant := map[string]interface{}{
+			"role": "assistant",
+			"tool_calls": []interface{}{map[string]interface{}{
+				"id":       "flowtool_state1__call_1",
+				"type":     "function",
+				"function": map[string]interface{}{"name": "lookup", "arguments": `{"query":"x"}`},
+			}},
+		}
+		original := workflowToolResumeRequest(t, assistant, "flowtool_state1__call_1")
+		original.Tools = nil
+		original.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{}
+		req := workflowToolLooperRequest(original)
+		req.IsStreaming = true
+
+		ownership := ResolveFinalStageOwnership(req)
+		assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility)
+		assert.Equal(t, BufferingReasonStatefulToolUse, ownership.BufferingReason)
+	})
+
+	t.Run("workflow with on_error skip buffers to keep the worker fallback", func(t *testing.T) {
+		for _, mode := range []string{config.WorkflowModeStatic, config.WorkflowModeDynamic} {
+			req := &Request{
+				IsStreaming:     true,
+				OriginalRequest: workflowTestRequest(),
+				Algorithm: &config.AlgorithmConfig{
+					Type:    config.DecisionAlgorithmWorkflows,
+					OnError: config.WorkflowOnErrorSkip,
+					Workflows: &config.WorkflowsAlgorithmConfig{
+						Mode:    mode,
+						Planner: config.WorkflowPlannerConfig{Model: "planner-a"},
+						Final:   config.WorkflowFinalConfig{Model: "worker-b"},
+					},
+				},
+				ModelRefs: []config.ModelRef{{Model: "worker-a"}, {Model: "worker-b"}},
+			}
+
+			ownership := ResolveFinalStageOwnership(req)
+			assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility, mode)
+			assert.Equal(t, BufferingReasonFinalFallbackPolicy, ownership.BufferingReason, mode)
+		}
+	})
+
+	t.Run("workflow with an algorithm budget buffers to keep the budget on every call", func(t *testing.T) {
+		for name, workflows := range map[string]*config.WorkflowsAlgorithmConfig{
+			"explicit final model": {Final: config.WorkflowFinalConfig{Model: "worker-b"}},
+			"dynamic plan names the final producer": {
+				Mode:    config.WorkflowModeDynamic,
+				Planner: config.WorkflowPlannerConfig{Model: "planner-a"},
+			},
+		} {
+			req := &Request{
+				IsStreaming:     true,
+				OriginalRequest: workflowTestRequest(),
+				Algorithm: &config.AlgorithmConfig{
+					Type:      config.DecisionAlgorithmWorkflows,
+					Budget:    &config.AlgorithmBudget{MaxCalls: 4},
+					Workflows: workflows,
+				},
+				ModelRefs: []config.ModelRef{{Model: "worker-a"}, {Model: "worker-b"}},
+			}
+
+			ownership := ResolveFinalStageOwnership(req)
+			assert.Equal(t, StreamingIneligibleBufferingRequired, ownership.Eligibility, name)
+			assert.Equal(t, BufferingReasonCallBudget, ownership.BufferingReason, name)
+		}
 	})
 
 	t.Run("intermediate planning and execution stages are isolated", func(t *testing.T) {

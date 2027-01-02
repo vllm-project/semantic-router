@@ -995,9 +995,17 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		r.recordReplayUpstream(ctx, semanticResponse)
 	}
 	r.reportSemanticStreamingUsage(ctx, completionLatency, usage)
+	// A Looper stream ends by its own final call: an incomplete aggregate
+	// leaves the usage unrecorded, not the stream failed.
+	looperStreamIncomplete := responseErr != nil || ctx.SemanticResponse == nil ||
+		responseUsageFromSemanticUsage(ctx.SemanticResponse.Usage).invalid
 	if ctx.LooperStreamingActive {
-		if !usage.invalid {
+		if !looperStreamIncomplete {
 			ctx.LooperUsageSettled = true
+			if usage.invalid {
+				// As on the buffered path, continuity follows the served turn.
+				recordSessionLastModel(ctx)
+			}
 			logging.ComponentEvent("extproc", "looper_streaming_completed", map[string]interface{}{
 				"request_id":        ctx.RequestID,
 				"decision":          ctx.VSRSelectedDecisionName,
@@ -1025,7 +1033,7 @@ func (r *OpenAIRouter) completeSemanticStreamWith(
 		r.calibrateTokenEstimator(ctx, responseUsageFromSemanticUsage(state.usage).promptTokens)
 	}
 
-	if ctx.LooperStreamingActive && (responseErr != nil || usage.invalid) {
+	if ctx.LooperStreamingActive && looperStreamIncomplete {
 		ctx.StreamingAborted = true
 		r.finalizeRouterReplay(ctx, routerreplay.LifecycleFailed, "upstream_stream_incomplete")
 	}

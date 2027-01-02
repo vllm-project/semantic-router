@@ -79,6 +79,7 @@ func (p *Profile) GetTestCases() []string {
 		"looper-fusion-streaming-cancellation",
 		"looper-remom-streaming-native-final",
 		"looper-remom-streaming-cancellation",
+		"looper-workflows-streaming",
 	}
 }
 

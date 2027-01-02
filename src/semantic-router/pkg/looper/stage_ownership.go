@@ -66,6 +66,15 @@ const (
 	BufferingReasonUnsupportedAlgorithm BufferingReason = "unsupported_algorithm"
 	// BufferingReasonNoModels indicates request had no model candidates configured.
 	BufferingReasonNoModels BufferingReason = "no_models_configured"
+	// BufferingReasonStatefulToolUse indicates the request carries tools or
+	// resumes a paused tool call, whose pause and resume state the Router writes.
+	BufferingReasonStatefulToolUse BufferingReason = "stateful_tool_use"
+	// BufferingReasonFinalFallbackPolicy indicates a final-stage failure falls
+	// back to an earlier answer, which cannot replace sent response headers.
+	BufferingReasonFinalFallbackPolicy BufferingReason = "final_fallback_policy"
+	// BufferingReasonCallBudget indicates the algorithm budget must bound every
+	// model call, which only the buffered Looper graph enforces.
+	BufferingReasonCallBudget BufferingReason = "call_budget"
 )
 
 // StageOwnership defines the ownership, role, and streaming eligibility of a Looper stage.
@@ -252,6 +261,43 @@ func resolveReMoMFinalStage(req *Request) StageOwnership {
 
 func resolveWorkflowsFinalStage(req *Request) StageOwnership {
 	cfg := resolveWorkflowsExecutionConfig(req)
+	ownership := resolveWorkflowsFinalProducer(req, cfg)
+	if ownership.Eligibility != StreamingEligible && ownership.BufferingReason != BufferingReasonSelectionPending {
+		return ownership
+	}
+	if reason := workflowsFinalStageBufferingReason(req, cfg); reason != BufferingReasonNone {
+		ownership.Eligibility = StreamingIneligibleBufferingRequired
+		ownership.BufferingReason = reason
+	}
+	return ownership
+}
+
+// workflowsFinalStageBufferingReason reports what keeps a Workflows final
+// stage buffered whatever the plan turns out to be. After these checks pass,
+// a pending selection only waits for the plan to name the final producer.
+func workflowsFinalStageBufferingReason(req *Request, cfg workflowsExecutionConfig) BufferingReason {
+	if !req.IsStreaming {
+		return BufferingReasonNonStreamingRequest
+	}
+	if RequiresOutputContractTransformation(req.OutputContractSpec) {
+		return BufferingReasonOutputContractTransformation
+	}
+	if requestHasTools(req.OriginalRequest) {
+		return BufferingReasonStatefulToolUse
+	}
+	if _, ok := findWorkflowToolStateID(req.OriginalRequest); ok {
+		return BufferingReasonStatefulToolUse
+	}
+	if cfg.OnError == config.WorkflowOnErrorSkip {
+		return BufferingReasonFinalFallbackPolicy
+	}
+	if req.Algorithm != nil && req.Algorithm.Budget != nil {
+		return BufferingReasonCallBudget
+	}
+	return BufferingReasonNone
+}
+
+func resolveWorkflowsFinalProducer(req *Request, cfg workflowsExecutionConfig) StageOwnership {
 	targetModel := strings.TrimSpace(cfg.Final.Model)
 	if targetModel != "" {
 		return ClassifyStage(req, "synthesis", StageRoleSynthesis, targetModel)
@@ -314,7 +360,9 @@ func resolveWorkflowsFinalStage(req *Request) StageOwnership {
 
 // resolveWorkflowPlanFinalStage determines final stage ownership when the actual workflowPlan
 // or stepResults are available (e.g. after dynamic planning or step execution).
-func resolveWorkflowPlanFinalStage(req *Request, plan *workflowPlan, stepResults []workflowStepResult) StageOwnership {
+// cfg must be the execution config the run used, including a dynamic
+// coordinator resolved from the worker pool.
+func resolveWorkflowPlanFinalStage(req *Request, cfg workflowsExecutionConfig, plan *workflowPlan, stepResults []workflowStepResult) StageOwnership {
 	if req == nil {
 		return StageOwnership{
 			AlgorithmType:      config.DecisionAlgorithmWorkflows,
@@ -325,7 +373,6 @@ func resolveWorkflowPlanFinalStage(req *Request, plan *workflowPlan, stepResults
 			BufferingReason:    BufferingReasonNoModels,
 		}
 	}
-	cfg := resolveWorkflowsExecutionConfig(req)
 	modelName, err := resolveWorkflowFinalModel(cfg, plan, stepResults)
 	if err != nil || strings.TrimSpace(modelName) == "" {
 		return StageOwnership{
