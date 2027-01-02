@@ -22,10 +22,16 @@ type ProtocolError struct {
 	Code      string
 	Message   string
 	Parameter string
-	// ProviderFramed reports that Code, Message or Parameter was copied from a
-	// provider's error payload rather than authored by the Router. Those fields
-	// can echo request content, so diagnostic logs name only Category for such
-	// an error; the client still reads the fields it always read.
+	// DetailsErrorCode is a structured error code an error envelope carries
+	// beside its standard type and message. Anthropic Messages renders it as
+	// error.details.error_code, which its SDKs dispatch on; other wire formats
+	// ignore it.
+	DetailsErrorCode string
+	// ProviderFramed reports that Code, Message, Parameter or DetailsErrorCode
+	// was copied from a provider's error payload rather than authored by the
+	// Router. Those fields can echo request content, so diagnostic logs name
+	// only Category for such an error; the client still reads the fields it
+	// always read.
 	ProviderFramed bool
 	RetryAfter     int64
 	Cause          error

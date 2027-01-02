@@ -64,6 +64,7 @@ func validateErrorResponse(response Response, limits Limits) error {
 		return err
 	}
 	if exceeds(response.Error.Code, limits.IdentifierBytes) || exceeds(response.Error.Parameter, limits.IdentifierBytes) ||
+		exceeds(response.Error.DetailsErrorCode, limits.IdentifierBytes) ||
 		exceeds(response.Error.Message, limits.TextBytes) {
 		return NewError(ErrorUpstreamUnavailable, "response_error_limit", "upstream response error exceeds the configured limit", nil)
 	}
@@ -246,6 +247,7 @@ func ValidateTransportError(transportError TransportError, limits Limits) error 
 	if exceeds(transportError.ProviderRequestID, limits.IdentifierBytes) ||
 		exceeds(transportError.Error.Code, limits.IdentifierBytes) ||
 		exceeds(transportError.Error.Parameter, limits.IdentifierBytes) ||
+		exceeds(transportError.Error.DetailsErrorCode, limits.IdentifierBytes) ||
 		exceeds(transportError.Error.Message, limits.TextBytes) {
 		return NewError(ErrorUpstreamUnavailable, "transport_error_limit", "upstream transport error exceeds the configured limit", nil)
 	}

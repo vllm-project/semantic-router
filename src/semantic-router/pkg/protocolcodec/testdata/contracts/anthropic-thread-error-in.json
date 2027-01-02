@@ -1,0 +1,10 @@
+{
+  "type": "error",
+  "error": {
+    "type": "invalid_request_error",
+    "message": "Anthropic message threads are not supported; send the full conversation without thread",
+    "details": {
+      "error_code": "thread_unsupported_request"
+    }
+  }
+}

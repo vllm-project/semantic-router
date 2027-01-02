@@ -338,6 +338,16 @@
       }
     },
     {
+      "name": "thread",
+      "outcome": {
+        "status": "error",
+        "error": {
+          "category": "invalid_request",
+          "code": "thread_unsupported_request"
+        }
+      }
+    },
+    {
       "name": "tool_choice",
       "outcome": {
         "status": "ok",

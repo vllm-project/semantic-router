@@ -334,6 +334,7 @@ func decodeAnthropicStreamError(wire anthropicEventWire) llmprotocol.Event {
 	if wire.Error != nil {
 		protocolError.Category = decodeProviderErrorCategory(wire.Error.Type)
 		protocolError.Code, protocolError.Message = wire.Error.Type, wire.Error.Message
+		protocolError.DetailsErrorCode = anthropicErrorDetailsCode(wire.Error.Details)
 		protocolError.ProviderFramed = true
 	}
 	return llmprotocol.Event{
@@ -944,7 +945,7 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicFailure(event llmprotocol.
 	encoder.terminal = true
 	return anthropicEventWire{
 		Type:  "error",
-		Error: &anthropicErrorWire{Type: canonicalAnthropicErrorType(event.Error), Message: event.Error.Message},
+		Error: anthropicErrorWireFromProtocol(event.Error),
 	}, nil
 }
 
@@ -1001,9 +1002,7 @@ func (encoder *anthropicStreamEncoder) Finalize(reason error) ([][]byte, llmprot
 	}
 	encoder.terminal = true
 	protocolError := streamFinalizationError(reason)
-	wire := anthropicEventWire{Type: "error", Error: &anthropicErrorWire{
-		Type: canonicalAnthropicErrorType(protocolError), Message: protocolError.Message,
-	}}
+	wire := anthropicEventWire{Type: "error", Error: anthropicErrorWireFromProtocol(protocolError)}
 	frame, err := encodeSSE(wire.Type, wire)
 	return [][]byte{frame}, nil, err
 }
