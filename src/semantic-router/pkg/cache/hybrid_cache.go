@@ -288,18 +288,6 @@ func (h *HybridCache) RebuildFromMilvus(ctx context.Context) error {
 		return fmt.Errorf("failed to get entries from Milvus: %w", err)
 	}
 
-	if len(requestIDs) == 0 {
-		logging.ComponentEvent("cache", "hybrid_cache_rebuild_completed", map[string]interface{}{
-			"entries_loaded":     0,
-			"entries_available":  0,
-			"duration_seconds":   time.Since(start).Seconds(),
-			"entries_per_second": 0.0,
-			"empty":              true,
-			"truncated":          false,
-		})
-		return nil
-	}
-
 	// Lock for the entire rebuild process
 	h.mu.Lock()
 	defer h.mu.Unlock()

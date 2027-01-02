@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/milvus-io/milvus-sdk-go/v2/client"
 )
 
 func TestReclaimIntervalForTTL(t *testing.T) {
@@ -201,5 +203,52 @@ func TestStopBackgroundReclaimWaitsForInFlightReclaim(t *testing.T) {
 	}
 	if !finished.Load() {
 		t.Fatal("expected the in-flight reclaim pass to complete before stop returned")
+	}
+}
+
+type fakeEmptyMilvusQueryClient struct {
+	client.Client
+}
+
+func (f *fakeEmptyMilvusQueryClient) Query(
+	_ context.Context,
+	_ string,
+	_ []string,
+	_ string,
+	_ []string,
+	_ ...client.SearchQueryOptionFunc,
+) (client.ResultSet, error) {
+	return client.ResultSet{}, nil
+}
+
+func TestRebuildFromMilvusClearsMemoryIndexWhenMilvusEmpty(t *testing.T) {
+	h := newTestHybridCache(8)
+	h.milvusCache = &MilvusCache{
+		enabled: true,
+		config:  milvusCacheTestConfig("Strong"),
+		client:  &fakeEmptyMilvusQueryClient{},
+	}
+	addToMemoryIndexForTest(h, "req-1", oneHot(0, 8))
+	addToMemoryIndexForTest(h, "req-2", oneHot(1, 8))
+
+	if got := h.GetStats().TotalEntries; got != 2 {
+		t.Fatalf("precondition: TotalEntries = %d, want 2", got)
+	}
+
+	if err := h.RebuildFromMilvus(context.Background()); err != nil {
+		t.Fatalf("RebuildFromMilvus returned unexpected error: %v", err)
+	}
+
+	if got := h.GetStats().TotalEntries; got != 0 {
+		t.Fatalf("TotalEntries after empty rebuild = %d, want 0", got)
+	}
+	if got := len(h.idMap); got != 0 {
+		t.Fatalf("len(idMap) after empty rebuild = %d, want 0", got)
+	}
+	if got := h.hnswIndex.entryPoint; got != -1 {
+		t.Fatalf("hnswIndex.entryPoint after empty rebuild = %d, want -1", got)
+	}
+	if results := h.searchKNNHybridWithThreshold(oneHot(0, 8), 5, 200, 0.5); len(results) != 0 {
+		t.Fatalf("expected no HNSW hits after empty rebuild, got %+v", results)
 	}
 }
