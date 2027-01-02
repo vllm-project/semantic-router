@@ -149,3 +149,16 @@ func TestParseResultsDecodesHrefWithAttributeSemantics(t *testing.T) {
 		})
 	}
 }
+
+// Issue #11067: the fallback parser must read snippets the same way the
+// primary one does, keeping text between the bold runs DuckDuckGo adds.
+func TestParseSimpleResultsKeepsSnippetTextBetweenBoldRuns(t *testing.T) {
+	page := `<div class="result__body"><h2 class="result__title">` +
+		`<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F&amp;rut=1" rel="nofollow" class="result__a">A</a></h2>` +
+		`<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2F&amp;rut=1" class="result__snippet">Use <b>semantic</b> <b>router</b> to pick a model.</a></div>`
+	got := parseResults(page, 10, t.Logf)
+	want := Result{Title: "A", URL: "https://a.example/", Snippet: "Use semantic router to pick a model.", Domain: "a.example"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("results = %+v, want [%+v]", got, want)
+	}
+}
