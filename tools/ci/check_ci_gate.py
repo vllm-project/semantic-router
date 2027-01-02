@@ -12,6 +12,7 @@ from typing import Any
 
 from ci_plan import component_batches, digest
 from ci_results import collection_errors, execution_errors
+from ci_reuse import FRESH_WORKERS
 from classify_pr_changes import classify
 from domain_registry import load_domain_registry
 from execution_batches import (
@@ -130,12 +131,13 @@ def evaluate_gate(
         errors.append("model-runtime must run its fresh-install check on this attempt")
     if not valid_inventory(reused) or any(
         name not in planned
+        or name in FRESH_WORKERS
         or planned[name].get("execution") != "automatic"
         or planned[name].get("images")
         for name in reused
     ):
         errors.append(
-            "reused inventory must contain only planned image-free automatic contracts"
+            "reused inventory must contain only planned image-free automatic contracts without fresh checks"
         )
     for name, record in planned.items():
         errors.extend(f"{name}: {error}" for error in target_errors(record))
@@ -243,6 +245,12 @@ def evaluate_gate(
             f"{name}: {error}"
             for error in collection_errors(evidence, record["activity"], waiver=waiver)
         )
+        if name in FRESH_WORKERS and "test_origin" in evidence:
+            origin = evidence["test_origin"]
+            if not isinstance(origin, dict) or origin.get("inventory") != digest(
+                evidence.get("expected_cases")
+            ):
+                errors.append(f"{name}: test inventory differs from its origin")
         if receipt.get("evidence_sha256") != digest(evidence):
             errors.append(f"{name}: evidence digest differs")
         for key in ("runtime", "device", "platform"):

@@ -3,6 +3,9 @@ name: Component Contracts
 on:
   workflow_call:
     inputs:
+      worker_receipts:
+        type: string
+        default: ''
       batch:
         type: string
         required: true
@@ -48,6 +51,14 @@ jobs:
           cache-scope: tools-${{ fromJSON(inputs.batch).id }}
       - name: Prepare Shared Python Environment
         run: make harness-venv-install
+      - name: Download optional test inputs
+        id: worker_inputs
+        if: ${{ inputs.worker_receipts != '' && (contains(fromJSON(inputs.batch).verifications.*.id, 'learning-tools') || contains(fromJSON(inputs.batch).verifications.*.id, 'harness-tools')) }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-worker-inputs-${{ github.run_attempt }}
+          path: .agent-harness/ci/worker-inputs
       - name: Test workload projects against Postgres
         if: fromJSON(inputs.batch).id == 'cli-unit'
         env:
@@ -65,6 +76,7 @@ jobs:
           path: ${{ runner.temp }}/model-runtime-reuse
       - name: Execute Selected Component Contracts
         env:
+          CI_WORKER_RECEIPTS: ${{ steps.worker_inputs.outcome == 'success' && inputs.worker_receipts || '' }}
           BATCH: ${{ inputs.batch }}
           BATCH_ID: ${{ fromJSON(inputs.batch).id }}
           CI_MODEL_RUNTIME_RECEIPT_SHA256: ${{ steps.model_runtime.outcome == 'success' && inputs.model_runtime_receipt_sha256 || '' }}

@@ -317,6 +317,7 @@ jobs:
         label: ${{ fromJSON(needs.plan.outputs.worker_labels)['tools'] }}
     uses: ./.github/workflows/test-tools.yml
     with:
+      worker_receipts: ${{ needs.plan.outputs.worker_receipts }}
       batch: ${{ toJSON(fromJSON(needs.plan.outputs.dispatch)['tools'][matrix.label]) }}
       model_runtime_receipt_sha256: ${{ needs.plan.outputs.model_runtime_receipt_sha256 }}
     secrets: inherit
@@ -394,12 +395,15 @@ jobs:
             tools/ci/ci_plan.py
             tools/ci/ci_policy.py
             tools/ci/ci_results.py
+            tools/ci/ci_reuse.py
             tools/ci/classify_pr_changes.py
             tools/ci/domain_registry.py
             tools/ci/execution_batches.py
             tools/ci/execution_targets.py
             tools/ci/execution_targets.yaml
             tools/ci/executor_contract.py
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
             tools/ci/provider_mocker_image.py
             tools/ci/release_guard_waiver.py
             tools/ci/verification_catalog.py

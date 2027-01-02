@@ -254,7 +254,7 @@ class ReuseTests(unittest.TestCase):
 
     def test_failed_component_is_scheduled_without_repeating_successes(self):
         plan, receipts, env, _, client = transport(self.root, ["tools/ci/ci_plan.py"])
-        failed = next(r for r in receipts if r["id"] == "harness-tools")
+        failed = next(r for r in receipts if r["id"] == "mock-provider")
         read = client.raw.side_effect
 
         def damaged_archive(endpoint):
@@ -280,8 +280,15 @@ class ReuseTests(unittest.TestCase):
             for r in scheduled_verifications(plan)
             if r["execution"] == "automatic"
         ]
-        # Surviving artifacts alone cannot authorize skipping the fresh install.
-        assert set(automatic) == {failed["id"], "model-runtime"}
+        # These workers have fresh checks even when tests can transfer.
+        assert set(automatic) == {
+            failed["id"],
+            "model-runtime",
+            "harness-tools",
+            "learning-tools",
+            "bench-tools",
+            "recipes-site",
+        }
         assert any(
             failed["id"] in [r["id"] for r in b["verifications"]]
             for b in plan["component_batches"]

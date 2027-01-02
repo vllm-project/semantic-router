@@ -287,6 +287,19 @@ its job. Model contracts need the model runtime (`make model-runtime-install`).
 Storage integration requires its selected services. In required CI, missing
 dependencies fail the suite.
 
+On an authorized rerun the Routing Tools and CI Harness workers can use
+their immediately preceding offline Python results. They still run as jobs.
+Routing Tools runs both Make targets with pytest collection only, including
+their CLI setup. CI Harness runs the registry, skill, workflow and actionlint
+checks again and rediscovers all three unittest suites. Each worker requires
+the same test IDs, hosted image, tool versions and installed Python packages
+and checks the Plan's digest. The result records the original run and attempt.
+A transferred result cannot supply a third attempt.
+
+Benchmark Tools always exercises its isolated bridge installs. Recipes Site
+always rebuilds the site and Router and checks the composed configs. Their
+Python test inventories do not cover those activities.
+
 Kubernetes baseline inventory comes from `e2e/pkg/testmatrix/testcases.go`.
 Regular runs exclude the two declared stress cases; full runs include them.
 Case counts are discovered from the registry, rather than duplicated here.

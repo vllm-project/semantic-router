@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from manual_ci import (
@@ -20,7 +21,9 @@ from manual_ci import (
 )
 
 PAGE_SIZE = 100
-HANDOFF_COMPONENTS = frozenset({"cli-unit", "model-runtime"})
+WORKER_CONTRACTS = frozenset({"harness-tools", "learning-tools"})
+FRESH_WORKERS = WORKER_CONTRACTS | {"bench-tools", "recipes-site"}
+HANDOFF_COMPONENTS = frozenset({"cli-unit", "model-runtime"}) | WORKER_CONTRACTS
 HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"}
 ARTIFACT_ERRORS = (
     ManualCIError,
@@ -194,10 +197,12 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
     jobs = client.request(f"{endpoint}/attempts/{attempt}/jobs?per_page={PAGE_SIZE}")[
         "jobs"
     ]
+    names = Counter(job["name"] for job in jobs)
     passed = {
         job["name"]
         for job in jobs
-        if job.get("run_id") == run_id
+        if names[job["name"]] == 1
+        and job.get("run_id") == run_id
         and job.get("run_attempt") == attempt
         and job.get("status") == "completed"
         and job.get("conclusion") == "success"
@@ -217,12 +222,13 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
     if not sources:
         return None
     # Qualifying receipts are checked again against the current Plan by the reader.
+    candidates = previous_receipts(client, repo, run_id, previous, sources=sources)
+    counts = Counter(receipt["id"] for receipt in candidates)
     receipts = [
         receipt
-        for receipt in previous_receipts(
-            client, repo, run_id, previous, sources=sources
-        )
-        if receipt.get("result") == "success"
+        for receipt in candidates
+        if counts[receipt["id"]] == 1
+        and receipt.get("result") == "success"
         and receipt.get("source_sha") == record["source_sha"]
     ]
     current = client.request(endpoint)
@@ -345,7 +351,10 @@ def reuse_automatic_results(
                 client, repo, run_id, attempt, plan, event, authorization_sources
             )
             if receipts:
+                from worker_reuse import stage_inputs  # noqa: PLC0415
+
                 print("Loaded validated CI receipts from the trusted /ci run handoff.")
+                stage_inputs(output, receipts, WORKER_CONTRACTS, run_id, attempt)
             # Only the controller checked the producer job in the previous attempt.
             # Pass its test evidence to the worker, outside the Gate's *.json set.
             for receipt in receipts:
@@ -370,8 +379,12 @@ def reuse_automatic_results(
         # Cache availability must never weaken qualification or block execution.
         print("::notice::Prior CI receipts unavailable; executing automatic checks.")
         return None
-    # A previous receipt cannot cover the current attempt's fresh install.
-    receipts = [receipt for receipt in receipts if receipt["id"] != "model-runtime"]
+    # Prior receipts cannot replace the fresh install or other live worker checks.
+    receipts = [
+        receipt
+        for receipt in receipts
+        if receipt["id"] != "model-runtime" and receipt["id"] not in FRESH_WORKERS
+    ]
     if not receipts:
         return model_digest
     output.mkdir(parents=True, exist_ok=True)
