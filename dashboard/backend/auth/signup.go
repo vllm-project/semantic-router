@@ -382,10 +382,28 @@ func (s *Service) allowLogin(email string, addr netip.Addr, ok bool) bool {
 	defer s.signup.mu.Unlock()
 	ok = ok && s.signup.proxies.Configured()
 	since := s.signup.now().Add(-loginFailWindow)
-	if len(recentEvents(s.signup.loginFails["email:"+strings.ToLower(email)], since)) >= loginFailsPerEmail {
+
+	emailKey := "email:" + strings.ToLower(email)
+	emailFails := recentEvents(s.signup.loginFails[emailKey], since)
+	if len(emailFails) == 0 {
+		delete(s.signup.loginFails, emailKey)
+	} else {
+		s.signup.loginFails[emailKey] = emailFails
+	}
+	if len(emailFails) >= loginFailsPerEmail {
 		return false
 	}
-	return !ok || len(recentEvents(s.signup.loginFails["network:"+networkOf(addr)], since)) < loginFailsPerNetwork
+	if !ok {
+		return true
+	}
+	netKey := "network:" + networkOf(addr)
+	netFails := recentEvents(s.signup.loginFails[netKey], since)
+	if len(netFails) == 0 {
+		delete(s.signup.loginFails, netKey)
+	} else {
+		s.signup.loginFails[netKey] = netFails
+	}
+	return len(netFails) < loginFailsPerNetwork
 }
 
 func (s *Service) failLogin(email string, addr netip.Addr, ok bool) {
