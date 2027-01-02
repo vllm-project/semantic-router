@@ -25,6 +25,11 @@ CHAT_MODEL = "Qwen/Qwen3.8-Flash-Next"
 MAX_TIMEOUT_SECONDS = 3600
 
 
+def _effective_model(target: dict) -> str:
+    served = target.get("served_model_id")
+    return target["model_id"] if served is None else served
+
+
 def validate_targets(targets: list[dict]) -> None:
     names = set()
     for target in targets:
@@ -39,6 +44,11 @@ def validate_targets(targets: list[dict]) -> None:
             raise ValueError(
                 "collection matrix permits Decision 2.0 and Qwen Flash Next only"
             )
+        served_model_id = target.get("served_model_id")
+        if served_model_id is not None and (
+            not isinstance(served_model_id, str) or not served_model_id.strip()
+        ):
+            raise ValueError("served_model_id must be a non-empty string")
         if not re.fullmatch(r"[0-9a-f]{40}", target["revision"]):
             raise ValueError("each model requires an immutable artifact revision")
         address = urllib.parse.urlparse(target["endpoint"])
@@ -170,7 +180,12 @@ def collect(
     ):
         raise ValueError("selected target is absent from the immutable matrix")
     public_targets = [
-        {key: target[key] for key in ("name", "protocol", "model_id", "revision")}
+        {
+            **{
+                key: target[key] for key in ("name", "protocol", "model_id", "revision")
+            },
+            "request_model_sha256": digest(_effective_model(target)),
+        }
         for target in targets
     ]
     identity = {
@@ -243,7 +258,7 @@ def collect(
             for target in ordered:
                 if (row["id"], target["name"]) in completed:
                     continue
-                model = target.get("served_model_id", target["model_id"])
+                model = _effective_model(target)
                 native = target["protocol"] == "systemone"
                 payload = (
                     {**row["request"], "model": model}

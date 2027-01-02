@@ -180,6 +180,64 @@ def test_resume_rejects_changed_model_revision(collection_fixture):
         collect(data_path, target_path, output)
 
 
+def test_resume_rejects_changed_served_model_id(collection_fixture):
+    data_path, target_path, output, requests, _ = collection_fixture
+    targets = read_json(target_path)
+    targets[0]["served_model_id"] = "local-kai-a"
+    write_json(target_path, targets)
+    first = collect(data_path, target_path, output, limit=1)
+    assert first["observation_count"] == 2
+    manifest_text = (output / "collection.json").read_text()
+    assert "local-kai-a" not in manifest_text
+    assert first["targets"][0]["request_model_sha256"] == digest("local-kai-a")
+    before_requests = len(requests)
+    before_observations = read_jsonl(output / "observations.jsonl")
+    assert any(
+        row["target"] == "kai" and row["raw_response"]["model"] == "local-kai-a"
+        for row in before_observations
+    )
+
+    targets[0]["served_model_id"] = "local-kai-b"
+    write_json(target_path, targets)
+    with pytest.raises(ValueError, match="resume identity"):
+        collect(data_path, target_path, output)
+    assert len(requests) == before_requests
+    assert len(read_jsonl(output / "observations.jsonl")) == len(before_observations)
+
+    targets[0].pop("served_model_id")
+    write_json(target_path, targets)
+    with pytest.raises(ValueError, match="resume identity"):
+        collect(data_path, target_path, output)
+    assert len(requests) == before_requests
+    assert len(read_jsonl(output / "observations.jsonl")) == len(before_observations)
+
+
+def test_resume_allows_explicit_served_model_id_equal_to_model_id(collection_fixture):
+    data_path, target_path, output, requests, _ = collection_fixture
+    first = collect(data_path, target_path, output, limit=1)
+    assert first["observation_count"] == 2 and not first["complete"]
+
+    targets = read_json(target_path)
+    targets[0]["served_model_id"] = targets[0]["model_id"]
+    write_json(target_path, targets)
+    final = collect(data_path, target_path, output)
+    assert final["complete"] and final["observation_count"] == 16
+    assert len(requests) == 16
+    assert final["targets"][0]["request_model_sha256"] == digest(targets[0]["model_id"])
+
+
+@pytest.mark.parametrize("bad_alias", ["", "   ", 123])
+def test_validate_targets_rejects_invalid_served_model_id(
+    collection_fixture, bad_alias
+):
+    data_path, target_path, output, _, _ = collection_fixture
+    targets = read_json(target_path)
+    targets[0]["served_model_id"] = bad_alias
+    write_json(target_path, targets)
+    with pytest.raises(ValueError, match="served_model_id"):
+        collect(data_path, target_path, output, limit=1)
+
+
 def test_restricted_pool_is_a_separate_bound_experiment(collection_fixture, tmp_path):
     data_path, target_path, output, _, data = collection_fixture
     collect(data_path, target_path, output)
