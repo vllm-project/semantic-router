@@ -169,13 +169,10 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 		if err != nil {
 			return nil, filter.poison(err)
 		}
-		if len(filter.pendingTerminal) != 0 && hasData {
-			return nil, filter.poison(invalidProviderResponse(
-				"stream_event_after_terminal",
-				"Chat stream emitted data after its terminal sentinel",
-			))
-		}
 		if terminal {
+			if len(filter.pendingTerminal) != 0 {
+				continue
+			}
 			held, heldErr := filter.releaseHeld(false)
 			if heldErr != nil {
 				return nil, filter.poison(heldErr)
@@ -183,6 +180,12 @@ func (filter *ChatUsageStreamFilter) filterFrames(frames [][]byte) ([]byte, erro
 			output.Write(held)
 			filter.pendingTerminal = append(filter.pendingTerminal[:0], filtered...)
 			continue
+		}
+		if len(filter.pendingTerminal) != 0 && hasData {
+			return nil, filter.poison(invalidProviderResponse(
+				"stream_event_after_terminal",
+				"Chat stream emitted data after its terminal sentinel",
+			))
 		}
 		parts := [][]byte{filtered}
 		if keep && filter.toolIndexes.parallel {
