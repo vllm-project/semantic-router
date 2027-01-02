@@ -302,6 +302,7 @@ func (idx *NgramIndex) NgramN() int {
 // ---------------------------------------------------------------------------
 
 // tokenize splits text into lowercase tokens on non-alphanumeric boundaries.
+// Valkey vector stores keep these tokens, so a different split needs a new index field there.
 func tokenize(text string) []string {
 	var tokens []string
 	lower := strings.ToLower(text)

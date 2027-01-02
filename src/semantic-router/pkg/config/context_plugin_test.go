@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,7 +55,7 @@ func TestContextPluginValidation(t *testing.T) {
 		"unknown on_failure": {func(p *ContextPluginConfig) { p.Sources[0].OnFailure = "retry" }, "p.sources[0]: on_failure must be skip, block or warn"},
 		"bm25 over a vector store without a lexical index": {func(p *ContextPluginConfig) {
 			p.Sources[0].Match = &MatchConfig{Recall: &MatchRecall{Method: MatchRecallBM25, TopK: 5}}
-		}, "p.sources[0].match.recall.method: bm25 recall reads the chunks the in-memory vector store keeps; set global.stores.vector_store.backend_type: memory, or recall with embedding"},
+		}, "p.sources[0].match.recall.method: bm25 recall needs global.stores.vector_store.backend_type: memory or valkey; change it, or recall with embedding"},
 		"judge only over an external collection": {func(p *ContextPluginConfig) {
 			p.Sources[0] = ContextSource{Type: ContextSourceRAG, Backend: "milvus", BackendConfig: MustStructuredPayload(map[string]interface{}{"collection": "docs"}), Match: &MatchConfig{Judge: &MatchJudge{Preset: "relevance"}}}
 		}, "p.sources[0].match: a judge without recall reads a local knowledge base, a vectorstore source; a milvus source recalls with embedding"},
@@ -90,6 +91,31 @@ func TestContextPluginValidation(t *testing.T) {
 	disabled.Enabled, disabled.Sources[0].Backend = false, "mcp"
 	if err := validateContextPlugin(cfg, "p", disabled); err != nil {
 		t.Fatalf("a disabled plugin is not checked: %v", err)
+	}
+}
+
+func TestVectorStoresThatServeLexicalMatch(t *testing.T) {
+	bm25 := &MatchConfig{Recall: &MatchRecall{Method: MatchRecallBM25, TopK: 5}}
+	judgeOnly := &MatchConfig{Judge: &MatchJudge{Preset: "relevance"}}
+	for name, tc := range map[string]struct {
+		match  *MatchConfig
+		stores []string
+	}{
+		"bm25 recall":            {bm25, []string{"memory", "valkey"}},
+		"a judge without recall": {judgeOnly, []string{"memory"}},
+	} {
+		for _, backend := range []string{"memory", "valkey", "milvus", "qdrant", "llama_stack"} {
+			t.Run(name+" over "+backend, func(t *testing.T) {
+				cfg := matchConfig()
+				cfg.VectorStore = &VectorStoreConfig{Enabled: true, BackendType: backend}
+				source := vectorStoreSource()
+				source.Match = tc.match
+				err := validateContextPlugin(cfg, "p", &ContextPluginConfig{Enabled: true, Sources: []ContextSource{source}})
+				if accepted := err == nil; accepted != slices.Contains(tc.stores, backend) {
+					t.Errorf("accepted %v: %v", accepted, err)
+				}
+			})
+		}
 	}
 }
 

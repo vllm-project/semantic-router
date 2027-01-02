@@ -18,6 +18,8 @@ package vectorstore
 
 import (
 	"encoding/binary"
+	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -64,6 +66,14 @@ func escapeTagValue(val string) string {
 	return replacer.Replace(val)
 }
 
+func valkeyFileIDFilter(fileIDs []string) string {
+	tags := make([]string, len(fileIDs))
+	for i, fileID := range fileIDs {
+		tags[i] = escapeTagValue(fileID)
+	}
+	return fmt.Sprintf("@file_id:{%s}", strings.Join(tags, " | "))
+}
+
 // extractKeysFromSearchResult extracts document keys from an FT.SEARCH NOCONTENT result.
 // valkey-glide v2 returns NOCONTENT results as: [totalCount, "key1", "key2", ...]
 // but may also return map-based results: [totalCount, map[key: map[...]], ...].
@@ -90,13 +100,25 @@ func extractKeysFromSearchResult(result any) []string {
 	return keys
 }
 
-// parseSearchResults parses the FT.SEARCH result into SearchResult slice.
+// documentsByKey returns the documents of an FT.SEARCH result by key.
 // valkey-glide v2 CustomCommand returns results as:
 //
-//	[totalCount, map[docKey1: map[fields...], docKey2: map[fields...], ...]]
+//	[totalCount, map[docKey1: document1, docKey2: document2, ...]]
 //
-// All documents are returned in a single map (the second element).
+// It may return the documents as a single map or as multiple map entries.
 // This follows the same pattern as the Valkey cache backend (PR #1540).
+func documentsByKey(result any) map[string]interface{} {
+	documents := make(map[string]interface{})
+	entries, _ := result.([]interface{})
+	for _, entry := range entries {
+		if byKey, ok := entry.(map[string]interface{}); ok {
+			maps.Copy(documents, byKey)
+		}
+	}
+	return documents
+}
+
+// parseSearchResults parses the FT.SEARCH result into SearchResult slice.
 func (v *ValkeyBackend) parseSearchResults(result any, threshold float32) ([]SearchResult, error) {
 	arr, ok := result.([]interface{})
 	if !ok || len(arr) < 1 {
@@ -109,25 +131,15 @@ func (v *ValkeyBackend) parseSearchResults(result any, threshold float32) ([]Sea
 	}
 
 	var results []SearchResult
-
-	// valkey-glide may return docs as a single map or multiple map entries.
-	for i := 1; i < len(arr); i++ {
-		docMap, ok := arr[i].(map[string]interface{})
-		if !ok {
+	for _, document := range documentsByKey(result) {
+		fieldsMap, mapOk := document.(map[string]interface{})
+		if !mapOk {
 			continue
 		}
 
-		// Each key in docMap is a document key, value is the fields map.
-		for _, docValue := range docMap {
-			fieldsMap, mapOk := docValue.(map[string]interface{})
-			if !mapOk {
-				continue
-			}
-
-			result, ok := v.parseSearchResultFields(fieldsMap, threshold)
-			if ok {
-				results = append(results, result)
-			}
+		result, ok := v.parseSearchResultFields(fieldsMap, threshold)
+		if ok {
+			results = append(results, result)
 		}
 	}
 
@@ -149,7 +161,12 @@ func (v *ValkeyBackend) parseSearchResultFields(
 	if !ok || score < float64(threshold) {
 		return SearchResult{}, false
 	}
+	chunk, ok := parseChunkFields(fields)
+	chunk.Score = score
+	return chunk, ok
+}
 
+func parseChunkFields(fields map[string]interface{}) (SearchResult, bool) {
 	chunkIndex, ok := parseValkeyInt(fields["chunk_index"])
 	if !ok {
 		return SearchResult{}, false
@@ -171,7 +188,6 @@ func (v *ValkeyBackend) parseSearchResultFields(
 		FileID:     fileID,
 		Filename:   filename,
 		Content:    content,
-		Score:      score,
 		ChunkIndex: chunkIndex,
 	}, true
 }

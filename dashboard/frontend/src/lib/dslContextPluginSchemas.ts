@@ -46,7 +46,7 @@ const sourceFields: FieldSchema[] = [
   {
     ...matchField(['embedding', 'bm25'], 'relevance'),
     description:
-      'rag: recalls 20 at 0.3 and keeps the 6 the relevance judge scores 0.5 or more; bm25 and a judge alone read a local knowledge base; memory: recalls with the store defaults',
+      'rag: recalls 20 at 0.3 and keeps the 6 the relevance judge scores 0.5 or more; bm25 reads an in-memory or Valkey vector store, and a judge alone only an in-memory one; memory: recalls with the store defaults',
   },
   {
     key: 'backend',

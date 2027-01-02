@@ -25,8 +25,11 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Verify ValkeyBackend satisfies the interface at compile time.
-var _ VectorStoreBackend = (*ValkeyBackend)(nil)
+// Verify ValkeyBackend satisfies the interfaces at compile time.
+var (
+	_ VectorStoreBackend = (*ValkeyBackend)(nil)
+	_ LexicalSearcher    = (*ValkeyBackend)(nil)
+)
 
 var _ = Describe("ValkeyBackend helpers", func() {
 	Context("float32SliceToBytes", func() {

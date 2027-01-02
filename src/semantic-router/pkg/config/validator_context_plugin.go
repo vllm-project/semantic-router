@@ -118,24 +118,24 @@ func searchesVectorStore(source *ContextSource) bool {
 }
 
 // validateRAGLexicalMatch checks a rag source that recalls by BM25 or judges
-// without recall. Both read the chunks of a local knowledge base, a
-// vectorstore source over the in-memory vector store, which keeps their
-// lexical index and lists them; every other backend recalls through its own
-// search.
+// without recall. BM25 needs a vectorstore source over the in-memory or
+// Valkey vector store, which index the chunks' words; a judge without recall
+// needs the in-memory one, which lists its chunks. Every other backend
+// recalls through its own search.
 func validateRAGLexicalMatch(cfg *RouterConfig, path string, source *ContextSource) error {
 	block := source.Match
 	if block == nil || (block.Recall != nil && block.Recall.EffectiveMethod() != MatchRecallBM25) {
 		return nil
 	}
-	at, what := path+".match.recall.method", "bm25 recall"
+	at, what, stores := path+".match.recall.method", "bm25 recall", []string{"memory", "valkey"}
 	if block.Recall == nil {
-		at, what = path+".match", "a judge without recall"
+		at, what, stores = path+".match", "a judge without recall", []string{"memory"}
 	}
 	switch {
 	case source.Backend != "vectorstore":
 		return fmt.Errorf("%s: %s reads a local knowledge base, a vectorstore source; a %s source recalls with embedding", at, what, source.Backend)
-	case cfg.VectorStore == nil || cfg.VectorStore.BackendType != "memory":
-		return fmt.Errorf("%s: %s reads the chunks the in-memory vector store keeps; set global.stores.vector_store.backend_type: memory, or recall with embedding", at, what)
+	case cfg.VectorStore == nil || !slices.Contains(stores, cfg.VectorStore.BackendType):
+		return fmt.Errorf("%s: %s needs global.stores.vector_store.backend_type: %s; change it, or recall with embedding", at, what, strings.Join(stores, " or "))
 	}
 	return nil
 }
