@@ -147,3 +147,59 @@ func TestFusionRoundTimeoutStillServesFallbackForLiveCaller(t *testing.T) {
 	assert.EqualValues(t, 1, fallbackCalls.Load(), "a live caller must still receive the fallback")
 	assert.Zero(t, judgeCalls.Load(), "judge must not run on a below-quorum panel")
 }
+
+// Streaming preparation shares the same caller-budget vs round-timeout
+// boundary: an internal round timeout with a live caller still returns a
+// fallback plan without dispatching the fallback model upstream.
+func TestPrepareStreamingSynthesis_RoundTimeoutStillPlansFallbackForLiveCaller(t *testing.T) {
+	var judgeCalls, fallbackCalls atomic.Int64
+	server := newFusionStubServer(t, func(model string, _ string) (string, int) {
+		switch model {
+		case "panel-slow":
+			time.Sleep(3 * time.Second)
+			return "too late", http.StatusOK
+		case "panel-b":
+			return "failed", http.StatusBadGateway
+		case "judge":
+			judgeCalls.Add(1)
+			return "unexpected judge response", http.StatusOK
+		case "backup-model":
+			fallbackCalls.Add(1)
+			return "unexpected fallback call", http.StatusOK
+		default:
+			return "unexpected model", http.StatusInternalServerError
+		}
+	})
+	defer server.Close()
+
+	req := newFusionTestRequest()
+	req.IsStreaming = true
+	req.Algorithm = &config.AlgorithmConfig{
+		Type:    "fusion",
+		OnError: config.FusionOnErrorSkip,
+		Fusion: &config.FusionAlgorithmConfig{
+			Model:                  "judge",
+			AnalysisModels:         []string{"panel-slow", "panel-b"},
+			MaxConcurrent:          2,
+			MinSuccessfulResponses: 2,
+			RoundTimeoutSeconds:    1,
+			QuorumFailurePolicy:    config.FusionQuorumFailurePolicyFallback,
+			QuorumFallbackTarget:   "backup-model",
+		},
+	}
+
+	plan, err := NewFusionLooper(&config.LooperConfig{Endpoint: server.URL}).
+		PrepareStreamingSynthesis(context.Background(), req)
+
+	require.NoError(t, err)
+	require.NotNil(t, plan)
+	assert.Equal(t, "backup-model", plan.TargetModel)
+	assert.Equal(t, "backup-model", plan.SynthesisParams.Model)
+	assert.Equal(t, "vllm-sr/fusion", req.OriginalRequest.Model)
+	assert.NotContains(t, plan.ModelsUsed, "backup-model")
+	require.NotNil(t, plan.QuorumOutcome)
+	assert.Equal(t, FusionQuorumFallbackReady, plan.QuorumOutcome.Disposition)
+	assert.Equal(t, "backup-model", plan.QuorumOutcome.FallbackTarget)
+	assert.Zero(t, fallbackCalls.Load(), "streaming preparation must not dispatch the fallback upstream")
+	assert.Zero(t, judgeCalls.Load(), "judge must not run on a below-quorum panel")
+}

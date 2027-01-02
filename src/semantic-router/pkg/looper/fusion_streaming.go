@@ -3,7 +3,6 @@ package looper
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/openai/openai-go"
@@ -133,29 +132,14 @@ func (l *FusionLooper) applyStreamingQuorumFailurePolicy(
 	panel fusionPanelOutcome,
 	panelErr error,
 ) (*StreamingSynthesisPlan, error) {
-	var quorumErr *FusionQuorumError
-	if !errors.As(panelErr, &quorumErr) {
-		return nil, panelErr
-	}
-	evidence := quorumErr.Evidence()
-	policy := string(resolvedQuorumFailurePolicy(cfg))
-
-	if ctxErr := fusionCallerBudgetErr(ctx); ctxErr != nil {
-		l.logQuorumDecision(req, cfg, evidence, FusionQuorumCancelled, "")
-		return nil, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumCancelled, evidence.Usage)
+	decision, decisionErr := l.resolveQuorumFailureDecision(ctx, req, cfg, panelErr)
+	if decisionErr != nil {
+		return nil, decisionErr
 	}
 
-	if cfg.QuorumFailurePolicy != config.FusionQuorumFailurePolicyFallback {
-		l.logQuorumDecision(req, cfg, evidence, FusionQuorumFailed, "")
-		return nil, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumFailed, evidence.Usage)
-	}
-
-	target := cfg.QuorumFallbackTarget
-	if target == "" {
-		l.logQuorumDecision(req, cfg, evidence, FusionQuorumFailed, "")
-		return nil, fmt.Errorf("fusion quorum fallback requested without a target: %w",
-			quorumErr.WithPolicyOutcome(policy, "", FusionQuorumFailed, evidence.Usage))
-	}
+	evidence := decision.evidence
+	policy := decision.policy
+	target := decision.target
 
 	fallbackReq := req.OriginalRequest
 	if outputContract := requestOutputContract(req.OriginalRequest, req.OutputContract); outputContract != "" {

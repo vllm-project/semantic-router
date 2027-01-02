@@ -27,20 +27,32 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 )
 
-// applyQuorumFailurePolicy decides what a Fusion panel does when it ends below
-// the configured usable-response quorum. It only interprets *FusionQuorumError:
-// any other error is a genuine execution failure and is returned untouched, so
-// this policy never converts an unrelated failure into a served response.
-func (l *FusionLooper) applyQuorumFailurePolicy(
+// fusionQuorumFailureDecision captures the resolved post-panel policy outcome
+// when a below-quorum panel is eligible for fallback recovery.
+type fusionQuorumFailureDecision struct {
+	quorumErr *FusionQuorumError
+	evidence  FusionQuorumEvidence
+	policy    string
+	target    string
+}
+
+// resolveQuorumFailureDecision evaluates the shared post-panel quorum failure
+// policy for both buffered execution and native streaming preparation.
+//
+// It only interprets *FusionQuorumError: any other error is a genuine execution
+// failure and is returned untouched, so this policy never converts an unrelated
+// failure into a served response or streaming plan. When the caller's budget is
+// spent, the policy does not allow fallback, or no fallback target is
+// configured, it logs the decision and returns the policy-annotated error.
+func (l *FusionLooper) resolveQuorumFailureDecision(
 	ctx context.Context,
 	req *Request,
 	cfg fusionExecutionConfig,
-	panel fusionPanelOutcome,
 	panelErr error,
-) (*Response, error) {
+) (fusionQuorumFailureDecision, error) {
 	var quorumErr *FusionQuorumError
 	if !errors.As(panelErr, &quorumErr) {
-		return nil, panelErr
+		return fusionQuorumFailureDecision{}, panelErr
 	}
 	evidence := quorumErr.Evidence()
 	policy := string(resolvedQuorumFailurePolicy(cfg))
@@ -49,39 +61,62 @@ func (l *FusionLooper) applyQuorumFailurePolicy(
 	// a fallback would spend more budget after the caller already gave up.
 	if ctxErr := fusionCallerBudgetErr(ctx); ctxErr != nil {
 		l.logQuorumDecision(req, cfg, evidence, FusionQuorumCancelled, "")
-		return nil, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumCancelled, evidence.Usage)
+		return fusionQuorumFailureDecision{}, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumCancelled, evidence.Usage)
 	}
 
 	if cfg.QuorumFailurePolicy != config.FusionQuorumFailurePolicyFallback {
 		l.logQuorumDecision(req, cfg, evidence, FusionQuorumFailed, "")
-		return nil, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumFailed, evidence.Usage)
+		return fusionQuorumFailureDecision{}, quorumErr.WithPolicyOutcome(policy, "", FusionQuorumFailed, evidence.Usage)
 	}
 
 	target := cfg.QuorumFallbackTarget
-
 	if target == "" {
 		// Validation rejects this at config load; treat it as a hard failure
 		// rather than silently degrading to the conservative default.
 		l.logQuorumDecision(req, cfg, evidence, FusionQuorumFailed, "")
-		return nil, fmt.Errorf("fusion quorum fallback requested without a target: %w",
+		return fusionQuorumFailureDecision{}, fmt.Errorf("fusion quorum fallback requested without a target: %w",
 			quorumErr.WithPolicyOutcome(policy, "", FusionQuorumFailed, evidence.Usage))
 	}
 
-	fallbackResp, err := l.callFusionFallback(ctx, req, cfg, target, len(panel.dispatchedModels))
+	return fusionQuorumFailureDecision{
+		quorumErr: quorumErr,
+		evidence:  evidence,
+		policy:    policy,
+		target:    target,
+	}, nil
+}
+
+// applyQuorumFailurePolicy decides what a Fusion panel does when it ends below
+// the configured usable-response quorum and executes the buffered fallback call
+// when the shared policy decision allows recovery.
+func (l *FusionLooper) applyQuorumFailurePolicy(
+	ctx context.Context,
+	req *Request,
+	cfg fusionExecutionConfig,
+	panel fusionPanelOutcome,
+	panelErr error,
+) (*Response, error) {
+	decision, err := l.resolveQuorumFailureDecision(ctx, req, cfg, panelErr)
+	if err != nil {
+		return nil, err
+	}
+
+	fallbackResp, err := l.callFusionFallback(ctx, req, cfg, decision.target, len(panel.dispatchedModels))
 	if err != nil {
 		// The fallback may have produced billable tokens before failing, so the
 		// evidence must carry panel plus fallback usage even on this path.
+		evidence := decision.evidence
 		evidence.Usage = evidence.Usage.Add(fallbackResp)
 		disposition := fusionQuorumFallbackDisposition(ctx, err)
-		l.logQuorumDecision(req, cfg, evidence, disposition, target)
+		l.logQuorumDecision(req, cfg, evidence, disposition, decision.target)
 		// The panel failure is the root cause; the fallback failure explains why
 		// recovery did not happen. Keep both so callers can classify either.
 		return nil, fmt.Errorf("fusion quorum fallback to %q failed: %w: %w",
-			target, err, quorumErr.WithPolicyOutcome(policy, target, disposition, evidence.Usage))
+			decision.target, err, decision.quorumErr.WithPolicyOutcome(decision.policy, decision.target, disposition, evidence.Usage))
 	}
 
 	return l.serveFusionFallbackResponse(
-		req, cfg, panel, evidence, quorumErr, policy, target, fallbackResp)
+		req, cfg, panel, decision.evidence, decision.quorumErr, decision.policy, decision.target, fallbackResp)
 }
 
 // serveFusionFallbackResponse formats the recovered answer and attaches the
