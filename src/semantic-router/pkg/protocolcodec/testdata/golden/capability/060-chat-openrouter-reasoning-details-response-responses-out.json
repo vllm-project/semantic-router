@@ -118,6 +118,65 @@
           }
         ]
       }
+    },
+    {
+      "name": "openrouter_claude_synthetic_tool_turn",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "created_at": 100,
+          "error": null,
+          "id": "gen-fixture",
+          "incomplete_details": null,
+          "instructions": null,
+          "metadata": {},
+          "model": "routed-model",
+          "object": "response",
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "Lookup.",
+                  "type": "reasoning_text"
+                }
+              ],
+              "id": "rs_42751beb06287ada04013e44",
+              "summary": [],
+              "type": "reasoning"
+            },
+            {
+              "arguments": "{}",
+              "call_id": "call_1",
+              "id": "fc_d2408778baf98c2cca64b40d",
+              "name": "lookup",
+              "type": "function_call"
+            }
+          ],
+          "parallel_tool_calls": true,
+          "status": "completed",
+          "temperature": null,
+          "tool_choice": "auto",
+          "tools": [],
+          "top_p": null,
+          "usage": {
+            "input_tokens": 20,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 30,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 50
+          }
+        },
+        "diagnostics": [
+          {
+            "field": "reasoning_details",
+            "action": "dropped"
+          }
+        ]
+      }
     }
   ]
 }

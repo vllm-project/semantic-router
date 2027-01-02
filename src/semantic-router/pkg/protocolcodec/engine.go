@@ -803,6 +803,12 @@ func (engine *StreamEngine) HasPendingContent() bool {
 	return ok && decoder.hasPendingContent()
 }
 
+// HasPendingAnswer reports buffered answer content, excluding reasoning.
+func (engine *StreamEngine) HasPendingAnswer() bool {
+	decoder, ok := engine.decoder.(interface{ hasPendingAnswer() bool })
+	return ok && decoder.hasPendingAnswer()
+}
+
 func (engine *StreamEngine) validatePushState() error {
 	if engine == nil || engine.decoder == nil || engine.encoder == nil {
 		return fmt.Errorf("stream codec engine is unavailable")

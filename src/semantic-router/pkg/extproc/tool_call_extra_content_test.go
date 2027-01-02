@@ -219,7 +219,8 @@ func TestSemanticStreamRecordsFinalSignatures(t *testing.T) {
 			router := extraContentRouter()
 			ctx := extraContentContext(t, llmprotocol.OpenAIChatV1, "gemini")
 			original := &semanticStreamItem{
-				role: llmprotocol.RoleAssistant, completed: true, reasoningSig: "original-reasoning",
+				role: llmprotocol.RoleAssistant, completed: true,
+				reasoningParts: []*llmprotocol.Content{{Kind: llmprotocol.ContentReasoning, Signature: "original-reasoning"}},
 			}
 			ctx.SemanticStreamState = &semanticResponseStreamState{
 				terminal: true, stop: llmprotocol.StopContentFilter,

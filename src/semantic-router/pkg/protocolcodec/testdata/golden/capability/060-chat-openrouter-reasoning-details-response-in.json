@@ -139,6 +139,56 @@
           "total_tokens": 50
         }
       }
+    },
+    {
+      "name": "openrouter_claude_synthetic_tool_turn",
+      "body": {
+        "id": "gen-fixture",
+        "object": "chat.completion",
+        "created": 100,
+        "model": "anthropic/claude-fixture",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": null,
+              "reasoning": "Lookup.",
+              "reasoning_details": [
+                {
+                  "type": "reasoning.text",
+                  "format": "anthropic-claude-v1",
+                  "text": "Lookup.",
+                  "signature": "fixture-signature",
+                  "index": 0
+                },
+                {
+                  "type": "reasoning.encrypted",
+                  "format": "anthropic-claude-v1",
+                  "data": "fixture-data",
+                  "index": 1
+                }
+              ],
+              "tool_calls": [
+                {
+                  "id": "call_1",
+                  "type": "function",
+                  "function": {
+                    "name": "lookup",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "tool_calls"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 20,
+          "completion_tokens": 30,
+          "total_tokens": 50
+        }
+      }
     }
   ]
 }

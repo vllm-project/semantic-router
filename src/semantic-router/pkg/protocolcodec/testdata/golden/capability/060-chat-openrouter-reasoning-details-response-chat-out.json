@@ -122,6 +122,58 @@
           }
         }
       }
+    },
+    {
+      "name": "openrouter_claude_synthetic_tool_turn",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "choices": [
+            {
+              "finish_reason": "tool_calls",
+              "index": 0,
+              "message": {
+                "reasoning_content": "Lookup.",
+                "reasoning_details": [
+                  {
+                    "format": "anthropic-claude-v1",
+                    "index": 0,
+                    "signature": "fixture-signature",
+                    "text": "Lookup.",
+                    "type": "reasoning.text"
+                  },
+                  {
+                    "data": "fixture-data",
+                    "format": "anthropic-claude-v1",
+                    "index": 1,
+                    "type": "reasoning.encrypted"
+                  }
+                ],
+                "role": "assistant",
+                "tool_calls": [
+                  {
+                    "function": {
+                      "arguments": "{}",
+                      "name": "lookup"
+                    },
+                    "id": "call_1",
+                    "type": "function"
+                  }
+                ]
+              }
+            }
+          ],
+          "created": 100,
+          "id": "gen-fixture",
+          "model": "routed-model",
+          "object": "chat.completion",
+          "usage": {
+            "completion_tokens": 30,
+            "prompt_tokens": 20,
+            "total_tokens": 50
+          }
+        }
+      }
     }
   ]
 }

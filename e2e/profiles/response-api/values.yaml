@@ -17,6 +17,13 @@ config:
             endpoint: provider-mocker.default.svc.cluster.local:8000
             weight: 1
         capabilities: [chat]
+      - name: mock/openrouter-claude
+        backend_refs:
+          - name: openrouter-fixture
+            provider: openrouter
+            endpoint: http://provider-mocker.default.svc.cluster.local:8000/v1
+            auth:
+              api_key_env: VSR_E2E_OPENAI_API_KEY
       - name: mock/native-responses
         api_format: responses
         backend_refs:

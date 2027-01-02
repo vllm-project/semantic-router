@@ -3,6 +3,7 @@ package protocolcodec
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/wirejson"
@@ -130,6 +131,8 @@ func chatChoicesHaveReasoningDetails(choices []chatChoiceWire) bool {
 }
 
 type chatReasoningDetailBlock struct {
+	pending      *llmprotocol.Event
+	released     bool
 	contentIndex int
 	detail       llmprotocol.ReasoningDetail
 }
@@ -150,6 +153,12 @@ type chatReasoningDetailIDKey struct {
 // Each provider block owns a distinct neutral content index. Block identity is
 // independent from text/summary scope and cannot share Chat's single text slot.
 type chatReasoningDetailState struct {
+	// Messages needs the entire encrypted block at content_block_start and
+	// the exact signed text before signature_delta. Hold just this run of
+	// details and its display mirror until answer text, refusal or finish.
+	pending []*chatReasoningDetailBlock
+	display *llmprotocol.Event
+	text    strings.Builder
 	blocks  []*chatReasoningDetailBlock
 	byIndex map[chatReasoningDetailIndexKey]*chatReasoningDetailBlock
 	byID    map[chatReasoningDetailIDKey]*chatReasoningDetailBlock
@@ -182,9 +191,26 @@ func (decoder *chatStreamDecoder) decodeReasoningDetails(choice chatChunkChoiceW
 		if err != nil {
 			return nil, err
 		}
+		if decoder.context.Target == llmprotocol.AnthropicMessagesV1 && block.mayCarryThinking() {
+			if block.pending == nil {
+				block.pending = &event
+				state.pending = append(state.pending, block)
+			}
+			continue
+		}
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+// The format or signature may first arrive in a later fragment.
+func (block *chatReasoningDetailBlock) mayCarryThinking() bool {
+	if block.pending != nil {
+		return true
+	}
+	detail := block.detail
+	return (detail.Type == llmprotocol.ReasoningDetailText || detail.Type == llmprotocol.ReasoningDetailEncrypted) &&
+		(!detail.Format.Set() || detail.Format.Value == llmprotocol.ReasoningFormatAnthropicClaude)
 }
 
 func (state *chatReasoningDetailState) observe(detail llmprotocol.ReasoningDetail, itemIndex int, decoder *chatStreamDecoder) (*chatReasoningDetailBlock, error) {
@@ -211,6 +237,11 @@ func (state *chatReasoningDetailState) observe(detail llmprotocol.ReasoningDetai
 		decoder.nextContentIndexes[itemIndex]++
 		state.blocks = append(state.blocks, block)
 	} else {
+		// A Messages block already emitted before answer text is immutable.
+		// Reopening it would replay its signed prefix or change redacted data.
+		if block.released {
+			return nil, invalidProviderResponse("reasoning_detail_after_release", "Upstream reasoning detail continued after its block was emitted")
+		}
 		merged, err := llmprotocol.MergeReasoningDetail(block.detail, detail)
 		if err != nil {
 			return nil, invalidProviderResponse("reasoning_detail_identity_mismatch", "Upstream reasoning detail changed identity or type")
@@ -227,4 +258,40 @@ func (state *chatReasoningDetailState) observe(detail llmprotocol.ReasoningDetai
 		state.byID[chatReasoningDetailIDKey{detail.Type, detail.ID.Value}] = block
 	}
 	return block, nil
+}
+
+// releaseThinking uses the decoder's already validated, merged blocks in
+// first-seen order. Unrepresentable details still go through the normal
+// projection so the client gets the usual single loss diagnostic.
+func (state *chatReasoningDetailState) releaseThinking(events []llmprotocol.Event) []llmprotocol.Event {
+	start := len(events)
+	var signed strings.Builder
+	for _, block := range state.pending {
+		event := *block.pending
+		block.pending = nil
+		if thinking, ok := claudeThinking(&block.detail); ok {
+			block.released = true
+			event.Content, event.Delta = &thinking, thinking.Text
+			signed.WriteString(thinking.Text)
+		} else {
+			detail := block.detail
+			event.Content.ReasoningDetail = &detail
+		}
+		events = append(events, event)
+	}
+	state.pending = nil
+	if state.display != nil {
+		display := state.display
+		if text, before := thinkingDisplay(state.text.String(), signed.String()); text != "" {
+			display.Delta, display.Content.Text = text, text
+			if before {
+				events = slices.Insert(events, start, *display)
+			} else {
+				events = append(events, *display)
+			}
+		}
+		state.display = nil
+		state.text.Reset()
+	}
+	return events
 }
