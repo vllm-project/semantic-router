@@ -212,6 +212,164 @@ def test_no_agent_marker_with_identities_is_unverifiable():
     assert result["status"] == "unverifiable"
 
 
+@pytest.mark.parametrize(
+    ("specs", "expected"),
+    [
+        ([(None, "mk-shared"), ("sub-1", "mk-shared")], "not_separate"),
+        ([(None, "mk-main"), ("sub-1", "mk-sub")], "separate"),
+        ([("child", "mk-child"), ("grandchild", "mk-grandchild")], "separate"),
+        ([("child", "mk-same"), ("grandchild", "mk-same")], "not_separate"),
+        ([(None, "mk-main"), ("sub-1", None)], "not_separate"),
+        ([(None, None), ("sub-1", None)], "unverifiable"),
+    ],
+)
+def test_go_agent_separation_uses_memory_key_hash_for_main_and_subagents(
+    specs, expected
+):
+    records = [
+        {
+            "request_id": f"r{i}",
+            "conversation_id": "run-1",
+            "session_id": "run-1",
+            "turn_index": 0,
+            "agent": {
+                "harness": "claude_code",
+                **({"id": agent_id} if agent_id else {}),
+            },
+            "session_policy": {
+                "identity": {
+                    "conversation": {"status": "present"},
+                    **({"memory_key_hash": mk} if mk else {}),
+                }
+            },
+        }
+        for i, (agent_id, mk) in enumerate(specs)
+    ]
+    assert agent_separation(records_to_rows(records))["status"] == expected
+
+
+@pytest.mark.parametrize(
+    ("conv_specs", "expected"),
+    [
+        # Unhashed unverifiable conv + unrelated hashed separate conv stays unverifiable.
+        (
+            [
+                ("conv-legacy", None, None),
+                ("conv-legacy", "sub-1", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-2", "mk-sub"),
+            ],
+            "unverifiable",
+        ),
+        # Unhashed separate conv + unrelated hashed separate conv stays separate.
+        (
+            [
+                ("conv-legacy", "agent-1", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-2", "mk-sub"),
+            ],
+            "separate",
+        ),
+        # Proven hash sharing in another conv still dominates unverifiable.
+        (
+            [
+                ("conv-legacy", None, None),
+                ("conv-legacy", "sub-1", None),
+                ("conv-hashed", None, "mk-shared"),
+                ("conv-hashed", "sub-2", "mk-shared"),
+            ],
+            "not_separate",
+        ),
+        # Proven legacy marker collision still dominates hashed separate conv.
+        (
+            [
+                ("conv-legacy", "sub-1", None),
+                ("conv-legacy", "sub-2", None),
+                ("conv-hashed", None, "mk-main"),
+                ("conv-hashed", "sub-3", "mk-sub"),
+            ],
+            "not_separate",
+        ),
+    ],
+)
+def test_agent_separation_evaluates_hash_evidence_per_conversation(
+    conv_specs, expected
+):
+    records = [
+        {
+            "request_id": f"r{i}",
+            "conversation_id": conv,
+            "session_id": conv,
+            "turn_index": i,
+            "agent": {
+                "harness": "claude_code",
+                **({"id": agent_id} if agent_id else {}),
+            },
+            "session_policy": {
+                "identity": {
+                    "conversation": {"status": "present"},
+                    **({"memory_key_hash": mk} if mk else {}),
+                }
+            },
+        }
+        for i, (conv, agent_id, mk) in enumerate(conv_specs)
+    ]
+    assert agent_separation(records_to_rows(records))["status"] == expected
+
+
+@pytest.mark.parametrize(
+    ("agent", "session_status", "expected", "missing_key", "missing_count"),
+    [
+        # Go scope=session with missing session header and agent marker must not pass as separate.
+        (
+            {"harness": "claude_code", "id": "sub-1"},
+            "missing",
+            "not_separate",
+            "agent_requests_missing_identity",
+            1,
+        ),
+        # Same shape with present session identity resolves cleanly.
+        (
+            {"harness": "claude_code", "id": "sub-1"},
+            "present",
+            "separate",
+            None,
+            None,
+        ),
+        # Unmarked scope=session record with missing session identity is also not_separate.
+        (
+            None,
+            "missing",
+            "not_separate",
+            "requests_missing_identity",
+            1,
+        ),
+    ],
+)
+def test_agent_separation_checks_required_session_identity_for_session_scope(
+    agent, session_status, expected, missing_key, missing_count
+):
+    record = {
+        "request_id": "r-session-scope",
+        "conversation_id": "conv-sess",
+        "session_id": "conv-sess",
+        "turn_index": 0,
+        "session_policy": {
+            "identity": {
+                "scope": "session",
+                "session": {"required": True, "status": session_status},
+                "conversation": {"required": False, "status": "not_required"},
+            }
+        },
+    }
+    if agent is not None:
+        record["agent"] = agent
+    result = agent_separation(records_to_rows([record]))
+    assert result["status"] == expected
+    if missing_key is not None:
+        assert result[missing_key] == missing_count
+
+
 # ---- the client manifest join (Z9) ----
 
 

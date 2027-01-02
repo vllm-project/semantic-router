@@ -24,7 +24,8 @@ from functools import partial
 from typing import Any
 
 from ..config import DEFAULT_MAX_NUM_BATCHED_TOKENS, DEFAULT_MAX_NUM_SEQS, EngineArgs
-from ..plugins.base import DeviceInfo, LoadedModel
+from ..plugins.base import DeviceInfo, ItemT, LoadedModel
+from ..plugins.execution import BatchPolicy
 
 log = logging.getLogger("vllm_srun")
 
@@ -137,17 +138,40 @@ def calibrate(
     budget: int,
     memory: Callable[[], tuple[int, Callable[[], int | None]]] | None = None,
     clock: Callable[[], float] = time.perf_counter,
+    integrated: bool = False,
 ) -> Calibration | None:
     """The token budget at most ``budget`` that ``model``'s merged forwards do best at, or None.
 
     ``execute`` runs work on the model's device. ``memory``, when the device
     reports it, returns the bytes a forward may still allocate and a probe
-    that returns the peak bytes allocated since it was taken. None when the
-    model has no calibration rows.
+    that returns the peak bytes allocated since it was taken. ``integrated``:
+    the device is a GPU that shares the host's memory. None when the model has
+    no calibration rows.
+    """
+
+    def run(items: list[Any]) -> None:
+        execute(partial(model.run_approximate, items))
+
+    return calibrate_bound(model, run, budget, memory, clock, integrated)
+
+
+def calibrate_bound(
+    policy: BatchPolicy[ItemT],
+    run: Callable[[list[ItemT]], None],
+    budget: int,
+    memory: Callable[[], tuple[int, Callable[[], int | None]]] | None = None,
+    clock: Callable[[], float] = time.perf_counter,
+    integrated: bool = False,
+) -> Calibration | None:
+    """Sample rows from the policy and measure direct execution outside the queue.
+
+    ``integrated``: the device is a GPU that shares the host's memory.
     """
     started = clock()
     sizes = []
-    size = max(MIN_CALIBRATED_TOKENS, budget // 8)
+    # The class of an integrated GPU follows from the host's memory and says nothing about its
+    # speed, so its cheapest forward can be smaller than an eighth of the class's budget.
+    size = max(MIN_CALIBRATED_TOKENS, 0 if integrated else budget // 8)
     while size < budget:
         sizes.append(size)
         size *= 2
@@ -156,16 +180,16 @@ def calibrate(
     memory_cap: int | None = None
     for size in sizes:
         rows = max(1, size // ROW_TOKENS)
-        items = model.calibration_items(rows, size // rows)
+        items = policy.calibration_items(rows, size // rows)
         if items is None:
             return None
-        execute(partial(model.run_approximate, items))
+        run(items)
         available, probe = memory() if memory is not None else (None, None)
         seconds = float("inf")
         peak: int | None = None
         for _ in range(TIMED_FORWARDS):
             begun = clock()
-            execute(partial(model.run_approximate, items))
+            run(items)
             seconds = min(seconds, clock() - begun)
             if probe is not None:
                 measured = probe()

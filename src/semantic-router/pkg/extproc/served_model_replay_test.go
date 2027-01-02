@@ -222,6 +222,11 @@ type servedModelBackend struct {
 	// failedOnce holds the models that already answered a request bearing
 	// failingOnceMarker(model) with their one empty 500.
 	failedOnce map[string]bool
+	// thought is closed when think-long-model may stop thinking and answer.
+	thought chan struct{}
+	// answer, when set, answers a request in place of the models below and
+	// reports whether it did.
+	answer func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
 }
 
 // failingOnceMarker in the last message makes model answer its first such
@@ -238,6 +243,9 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	b.calls = append(b.calls, body)
 	b.mu.Unlock()
+	if b.answer != nil && b.answer(w, r, body) {
+		return
+	}
 	model, _ := body["model"].(string)
 	switch model {
 	case "invalid-model":
@@ -249,6 +257,9 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "refuse-model", "refuse-late-model":
 		writeAnthropicRefusal(w, body["stream"] == true, model == "refuse-late-model")
+		return
+	case "think-long-model":
+		writeAnthropicLongThinking(w, r, b.thought)
 		return
 	case "wrapped-error-model":
 		writeGatewayWrappedRefusal(w)
@@ -291,6 +302,12 @@ func (b *servedModelBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeFilteredChatStream(w, model, filteredOpenings[model])
 			return
 		}
+	case "refuse-text-chat-model":
+		writeChatRefusalText(w, r, model, raw)
+		return
+	case "refuse-text-responses-model":
+		writeResponsesRefusalText(w, model)
+		return
 	case "flaky-model", "astra-model":
 		if messages, _ := body["messages"].([]any); len(messages) > 0 {
 			last, _ := json.Marshal(messages[len(messages)-1])
@@ -362,10 +379,11 @@ func (b *servedModelBackend) takeCalls() []map[string]any {
 }
 
 type servedModelHarness struct {
-	router  *OpenAIRouter
-	engine  routing.Engine
-	set     *upstream.Set
-	backend *servedModelBackend
+	router   *OpenAIRouter
+	engine   routing.Engine
+	set      *upstream.Set
+	backend  *servedModelBackend
+	document string
 }
 
 // newServedModelHarness serves servedModelConfig, after any edits, against a
@@ -377,16 +395,26 @@ func newServedModelHarness(t *testing.T, edits ...func(string) string) *servedMo
 	backend := &servedModelBackend{}
 	server := httptest.NewServer(backend)
 	t.Cleanup(server.Close)
-	document := strings.ReplaceAll(servedModelConfig, "BACKEND", strings.TrimPrefix(server.URL, "http://"))
+	h := &servedModelHarness{backend: backend, document: strings.ReplaceAll(servedModelConfig, "BACKEND", strings.TrimPrefix(server.URL, "http://"))}
+	h.load(t, edits...)
+	return h
+}
+
+// load serves the harness's config after edits from now on. On a harness that
+// has served requests it is a hot reload: what the Router remembers of its
+// sessions stays.
+func (h *servedModelHarness) load(t *testing.T, edits ...func(string) string) {
+	t.Helper()
 	for _, edit := range edits {
-		document = edit(document)
+		h.document = edit(h.document)
 	}
-	cfg, err := config.ParseYAMLBytes([]byte(document))
+	cfg, err := config.ParseYAMLBytes([]byte(h.document))
 	require.NoError(t, err)
 	router := newLooperRouter(t, cfg)
+	inheritRouterLearningState(h.router, router)
 	opts := routing.DefaultOptions
 	opts.ExecutesFallback = true
-	return &servedModelHarness{router: router, engine: routing.NewEngine(router, opts), set: router.upstreamSet(), backend: backend}
+	h.router, h.engine, h.set = router, routing.NewEngine(router, opts), router.upstreamSet()
 }
 
 // servedCall is one request sent through the standalone gateway's path, with
@@ -400,9 +428,21 @@ type servedCall struct {
 	bodies []map[string]any
 }
 
-// send serves one request the way the standalone gateway does: plan it, send
-// the planned call with its fallback, run the response phases, and end it.
+// send serves one request (exchange) and reads the Replay record it left.
 func (h *servedModelHarness) send(t *testing.T, path, body string, header ...routing.HeaderField) servedCall {
+	t.Helper()
+	call := h.exchange(t, path, body, header...)
+	id := call.header.Get("x-vsr-replay-id")
+	require.NotEmpty(t, id, "the request left no Replay record")
+	record, found := h.router.findRouterReplayRecord(id)
+	require.True(t, found, "record %s", id)
+	call.record = record
+	return call
+}
+
+// exchange serves one request the way the standalone gateway does: plan it,
+// send the planned call with its fallback, run the response phases, and end it.
+func (h *servedModelHarness) exchange(t *testing.T, path, body string, header ...routing.HeaderField) servedCall {
 	t.Helper()
 	request := append(routing.Header{
 		{Name: ":method", Value: "POST"},
@@ -444,11 +484,6 @@ func (h *servedModelHarness) send(t *testing.T, path, body string, header ...rou
 		model, _ := upstreamBody["model"].(string)
 		call.called = append(call.called, model)
 	}
-	id := answer.Header.Get("x-vsr-replay-id")
-	require.NotEmpty(t, id, "the request left no Replay record")
-	record, found := h.router.findRouterReplayRecord(id)
-	require.True(t, found, "record %s", id)
-	call.record = record
 	return call
 }
 

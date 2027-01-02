@@ -85,6 +85,7 @@ func TestAuthenticateRequestUsesCurrentDatabaseState(t *testing.T) {
 
 		svc := newTestAuthService(t)
 		user := newTestUser(t, svc, "inactive@example.com", "admin", "active")
+		req := newAuthenticatedRequest(t, svc, user, http.MethodGet, "/api/router/config", "")
 		if _, err := svc.store.UpdateUserRoleOrStatus(context.Background(), user.ID, "", "inactive"); err != nil {
 			t.Fatalf("UpdateUserRoleOrStatus() error = %v", err)
 		}
@@ -94,7 +95,7 @@ func TestAuthenticateRequestUsesCurrentDatabaseState(t *testing.T) {
 		}))
 
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, newAuthenticatedRequest(t, svc, user, http.MethodGet, "/api/router/config", ""))
+		handler.ServeHTTP(recorder, req)
 
 		if recorder.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
@@ -344,5 +345,89 @@ func TestMeHandlerReturnsEffectivePermissions(t *testing.T) {
 	}
 	if !slices.Contains(payload.User.Permissions, PermUsersView) {
 		t.Fatalf("me response permissions missing %q: %v", PermUsersView, payload.User.Permissions)
+	}
+}
+
+func TestDisableUserRevokesSessionsAcrossReenable(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestAuthService(t)
+	admin := newTestUser(t, svc, "admin-disable@example.com", RoleAdmin, "active")
+	target := newTestUser(t, svc, "target-disable@example.com", RoleRead, "active")
+	bystander := newTestUser(t, svc, "bystander-disable@example.com", RoleRead, "active")
+
+	mux := http.NewServeMux()
+	RegisterAdminRoutes(mux, svc)
+	mux.HandleFunc("/api/auth/me", meHandler(svc))
+	handler := AuthenticateRequest(svc)(mux)
+
+	adminToken, err := svc.issueToken(admin)
+	if err != nil {
+		t.Fatalf("issueToken(admin) error = %v", err)
+	}
+	targetToken1, err := svc.issueToken(target)
+	if err != nil {
+		t.Fatalf("issueToken(target 1) error = %v", err)
+	}
+	targetToken2, err := svc.issueToken(target)
+	if err != nil {
+		t.Fatalf("issueToken(target 2) error = %v", err)
+	}
+	bystanderToken, err := svc.issueToken(bystander)
+	if err != nil {
+		t.Fatalf("issueToken(bystander) error = %v", err)
+	}
+
+	callWithToken := func(token, method, path, body string) int {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Both target sessions and the bystander session work before disable.
+	for i, token := range []string{targetToken1, targetToken2, bystanderToken} {
+		if code := callWithToken(token, http.MethodGet, "/api/auth/me", ""); code != http.StatusOK {
+			t.Fatalf("pre-disable /api/auth/me token %d status = %d, want %d", i, code, http.StatusOK)
+		}
+	}
+
+	// Disable the target user through PATCH /api/admin/users/{id}.
+	if code := callWithToken(adminToken, http.MethodPatch, "/api/admin/users/"+target.ID, `{"status":"inactive"}`); code != http.StatusOK {
+		t.Fatalf("disable PATCH status = %d, want %d", code, http.StatusOK)
+	}
+
+	for i, token := range []string{targetToken1, targetToken2} {
+		if code := callWithToken(token, http.MethodGet, "/api/auth/me", ""); code != http.StatusUnauthorized {
+			t.Fatalf("disabled /api/auth/me token %d status = %d, want %d", i, code, http.StatusUnauthorized)
+		}
+	}
+	if code := callWithToken(bystanderToken, http.MethodGet, "/api/auth/me", ""); code != http.StatusOK {
+		t.Fatalf("bystander /api/auth/me status = %d, want %d", code, http.StatusOK)
+	}
+
+	// Re-enable the target user; pre-disable tokens must stay rejected.
+	if code := callWithToken(adminToken, http.MethodPatch, "/api/admin/users/"+target.ID, `{"status":"active"}`); code != http.StatusOK {
+		t.Fatalf("re-enable PATCH status = %d, want %d", code, http.StatusOK)
+	}
+
+	for i, token := range []string{targetToken1, targetToken2} {
+		if code := callWithToken(token, http.MethodGet, "/api/auth/me", ""); code != http.StatusUnauthorized {
+			t.Fatalf("post-reenable /api/auth/me old token %d status = %d, want %d", i, code, http.StatusUnauthorized)
+		}
+	}
+
+	// A fresh login after re-enable succeeds with a new session token.
+	freshToken, _, err := svc.Login(context.Background(), target.Email, "secret-password")
+	if err != nil {
+		t.Fatalf("post-reenable Login() error = %v", err)
+	}
+	if code := callWithToken(freshToken, http.MethodGet, "/api/auth/me", ""); code != http.StatusOK {
+		t.Fatalf("post-reenable /api/auth/me fresh token status = %d, want %d", code, http.StatusOK)
 	}
 }
