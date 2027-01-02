@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/vllm-project/semantic-router/dashboard/backend/middleware"
 )
 
 // NewReverseProxy creates a reverse proxy to targetBase and strips the given prefix from the incoming path
@@ -176,7 +178,7 @@ func NewReverseProxy(targetBase, stripPrefix string, forwardAuth bool) (*httputi
 			// If we have an origin, echo it back and allow credentials
 			resp.Header.Set("Access-Control-Allow-Origin", origin)
 			resp.Header.Set("Access-Control-Allow-Credentials", "true")
-			resp.Header.Set("Vary", "Origin")
+			middleware.AddVaryHeader(resp.Header, "Origin")
 		} else {
 			// If no origin, use wildcard (but can't use credentials with wildcard)
 			resp.Header.Set("Access-Control-Allow-Origin", "*")
