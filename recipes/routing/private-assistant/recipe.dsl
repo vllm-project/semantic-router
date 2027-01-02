@@ -40,6 +40,13 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
     method: "regex"
   }
 
+  SIGNAL keyword cue-another-approach {
+    description: "The message opens by asking for another approach, such as \"Try another approach\", \"Let's try a different way\" or \"换个方法\"."
+    operator: "OR"
+    keywords: ["(?i)\\A[\\s\"“*]*(?:please\\s+|let.?s\\s+)?try\\s+(?:another|a different)\\s+(?:approach|way|method|solution)\\b", "\\A[\\s\"“*]*(?:换个|换一种|换种)(?:方法|办法|思路|方式)"]
+    method: "regex"
+  }
+
   SIGNAL keyword cue-side {
     description: "The message says it is a side question on another topic, such as \"Unrelated quick question\", \"Different topic\" or \"顺便问一下\"."
     operator: "OR"
@@ -71,19 +78,19 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
   SIGNAL user_feedback feedback-wrong-answer {
     labels: ["WRONG_ANSWER"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL user_feedback feedback-want-different {
     labels: ["WANT_DIFFERENT"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL user_feedback feedback-need-clarification {
     labels: ["NEED_CLARIFICATION"]
     predicate: { gte: 0.5 }
-    input: { history_turns: 1, max_state_bytes: 8000, render: "text" }
+    input: { max_state_bytes: 8000, render: "text" }
   }
 
   SIGNAL turn_relation relation-continue-reask-shift-return {
@@ -241,7 +248,7 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
 
   ROUTE escalate (description = "The last answer was wrong: one step up, the effort first", on_unknown = "no_match") {
     PRIORITY 290
-    WHEN user_feedback("feedback-wrong-answer") AND turn_relation("relation-continue-reask-shift-return")
+    WHEN user_feedback("feedback-wrong-answer") AND (systemone("feedback", label: "negative-explicit") OR systemone("feedback", label: "negative-implicit")) AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
           "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),
@@ -285,7 +292,7 @@ RECIPE private-assistant (description = "Sovereign by default: simple, everyday 
 
   ROUTE another-approach (description = "Another approach: the next model", on_unknown = "no_match") {
     PRIORITY 270
-    WHEN user_feedback("feedback-want-different") AND turn_relation("relation-continue-reask-shift-return")
+    WHEN (user_feedback("feedback-want-different") OR keyword("cue-another-approach")) AND turn_relation("relation-continue-reask-shift-return")
     MODEL "google/gemma-4-e4b-it" (reasoning = true),
           "qwen/qwen3.6-35b-a3b" (reasoning = true, rung = 1),
           "google/gemma-4-26b-a4b-it" (reasoning = true, rung = 1),

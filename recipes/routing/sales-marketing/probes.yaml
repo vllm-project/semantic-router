@@ -144,6 +144,7 @@ decisions:
   expected_signals:
     keywords:
     - cue-wrong
+    - cue-another-approach
     user_feedback:
     - feedback-want-different
   objective: Asking for a different approach moves to the next model on the same step.

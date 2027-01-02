@@ -12,7 +12,7 @@ instruction, or one that follows a private one, never leaves the lower levels.
 ## Model details
 
 - **Entrypoint:** `vllm-sr/private-assistant`, also served as `vllm-sr/auto` when it is the configuration's only recipe.
-- **Version:** 1.0.1.
+- **Version:** 1.0.2.
 - **Levels:** free, fast and general take everyday and private work; strong and max take hard work. The Open Weights
   recommendation style, the default, suggests open models for every level; the Hybrid AI style keeps the lower levels
   local and puts strong and max in the cloud. Any model can take a level's place.
