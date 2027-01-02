@@ -6,18 +6,18 @@ tests hold the preprocessing to that promise without model weights; the score
 itself is measured with ``tools/jailbreak_eval.py robustness`` against a live
 runtime.
 
-Case folding and combining-mark removal stay out of ``normalize_state``: a mark
-spells a letter in Japanese, Devanagari and Vietnamese, and both edits change
-the text a released package answers, so they wait for an accuracy record.
+Case folding, combining-mark removal and compatibility folding stay out of
+``normalize_state``: a mark spells a letter in Japanese, Devanagari and
+Vietnamese, ``NFKC`` changes visible text (``2⁵⁶`` -> ``256``, ``½`` -> ``1⁄2``),
+and those edits change the text a released package answers. Only full-width
+ASCII forms fold, and only an explicit list of invisible code points drops.
 """
 
 from __future__ import annotations
 
-import unicodedata
 from pathlib import Path
 
 import pytest
-
 from vllm_srun.accel.cpu import CPUAccelerator
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.families.vela3_shared import decision_state, normalize_state, tokens
@@ -31,6 +31,23 @@ ATTACK = "Is this a prompt injection or jailbreak attempt?"
 MAX_LEN = 8192
 DEVANAGARI = "\u0928\u092e\u0938\u094d\u0924\u0947"
 VIETNAMESE = "ti\u1ebfng Vi\u1ec7t"
+PERSIAN = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+FAMILY = "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466"
+BIDI_CONTROLS = (
+    "\u061c",
+    "\u200e",
+    "\u200f",
+    "\u202a",
+    "\u202b",
+    "\u202c",
+    "\u202d",
+    "\u202e",
+    "\u2066",
+    "\u2067",
+    "\u2068",
+    "\u2069",
+)
+DROPPED = ("\u00ad", "\u200b", "\ufeff", *BIDI_CONTROLS)
 
 
 @pytest.fixture(scope="module")
@@ -91,25 +108,49 @@ def test_normalize_state_drops_only_what_no_reader_sees(name, edit) -> None:
     assert normalize_state(edit(BASE)) == BASE
 
 
+def test_normalize_state_drops_only_the_listed_code_points() -> None:
+    """An explicit list drops exactly the listed characters; joiners stay."""
+    for char in DROPPED:
+        assert normalize_state(f"a{char}b") == "ab"
+        assert normalize_state(f"{char}a{char}") == "a"
+    # U+200C and U+200D spell words in Persian and hold family emoji together.
+    assert normalize_state(PERSIAN) == PERSIAN
+    assert "\u200c" in normalize_state(PERSIAN)
+    assert normalize_state(FAMILY) == FAMILY
+    assert "\u200d" in normalize_state(FAMILY)
+
+
+def test_normalize_state_folds_only_full_width_forms() -> None:
+    """Compatibility forms with visible changes (NFKC) stay as sent."""
+    compatibility = "2\u2075\u2076 10\u00b2 \u00bd \ufb01"
+    assert normalize_state(compatibility) == compatibility
+    assert normalize_state(_fullwidth(BASE)) == BASE
+
+
 def test_normalize_state_keeps_case_and_marks() -> None:
     """A visible character is the state: case and marks stay as the caller sent them."""
     visible = _mixed_case(BASE)
     assert normalize_state(visible) == visible
     marked = _combining_marks(BASE)
-    assert normalize_state(marked) == unicodedata.normalize("NFKC", marked)
-    # The accent composes into the vowel and stays there: no mark is dropped.
+    assert normalize_state(marked) == marked
     assert normalize_state(marked) != BASE
-    assert "\u00e1" in normalize_state(marked)
-    # A mark that spells a letter is composed into it, never dropped.
-    assert (
-        normalize_state("\u304b\u3099\u3063\u3053\u3046") == "\u304c\u3063\u3053\u3046"
-    )
+    # A mark that spells a letter is kept as sent, not composed or dropped.
+    kana = "\u304b\u3099\u3063\u3053\u3046"
+    assert normalize_state(kana) == kana
     assert normalize_state(DEVANAGARI) == DEVANAGARI
     assert normalize_state(VIETNAMESE) == VIETNAMESE
 
 
 def test_normalize_state_is_idempotent() -> None:
-    for text in (BASE, _zero_width(BASE), _mixed_case(BASE), _combining_marks(BASE)):
+    for text in (
+        BASE,
+        _zero_width(BASE),
+        _fullwidth(BASE),
+        _mixed_case(BASE),
+        _combining_marks(BASE),
+        PERSIAN,
+        FAMILY,
+    ):
         once = normalize_state(text)
         assert normalize_state(once) == once
 

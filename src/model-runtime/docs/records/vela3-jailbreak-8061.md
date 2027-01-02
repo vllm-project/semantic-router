@@ -273,13 +273,23 @@ scores are in the JSON artifact.
 ### What the state normalisation covers
 
 `vela3_shared.normalize_state` reads a decision's state and a router question's
-state in one form: `NFKC`, then every character the reader cannot see (the
-`Cf` format characters and the combining grapheme joiner, the Mongolian free
-variation selectors and the variation selectors) is dropped. Two rows of the
-table above are this change: `zero_width` moved scores by up to 0.997 and
-flipped both benign originals to false positives, and `unicode_nfkc` was the
-no-op control. Every visible character stays as the caller sent it, so a state
-the references were measured on reads as before.
+state in one form: it folds only the full-width ASCII forms (U+FF01–U+FF5E)
+to ASCII and drops an explicit list of code points: U+200B, U+FEFF, U+00AD,
+the bidi controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), the
+combining grapheme joiner, the Mongolian free variation selectors and the
+variation selectors. It does not use `NFKC` or the whole `Cf` category: `NFKC`
+changes visible text (`2⁵⁶` → `256`, `10²` → `102`, `½` → `1⁄2`), and `Cf`
+holds U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER, which spell
+words in Persian and hold family emoji together.
+
+Two rows of the table above are this change: `zero_width` moved scores by up to
+0.997 and flipped both benign originals to false positives, and `unicode_nfkc`
+moved no score on this sample (`score_max_abs_diff` 0.0; it was a no-op control
+because the sample had no normalizable characters). The full-width fold covers
+the printable ASCII forms that the `unicode_nfkc` transform in
+`tools/jailbreak_eval.py` makes without changing any other visible character.
+Every visible character stays as the caller sent it, so a state the references
+were measured on reads as before.
 
 `combining_marks` (max Δ 0.984) and `mixed_case` (max Δ 0.999) also move the
 score, but both change a visible character: a mark spells a letter in Japanese,

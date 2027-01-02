@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -72,26 +71,51 @@ def tokens(root: Path) -> Tokens:
 
 
 # Code points no reader can see and no language spells a word with: the
-# combining grapheme joiner, the Mongolian free variation selectors and the
-# variation selectors (emoji presentation). Format characters (``Cf``: zero-width
-# space, byte-order mark, bidi controls, soft hyphen) are dropped by category.
-INVISIBLE = ((0x034F, 0x034F), (0x180B, 0x180D), (0xFE00, 0xFE0F))
+# soft hyphen, the combining grapheme joiner, the bidi controls, the Mongolian
+# free variation selectors, the zero-width space, the variation selectors and
+# the byte-order mark. The list is explicit, not the whole ``Cf`` category:
+# ``Cf`` also holds U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER,
+# which spell words in Persian and hold emoji sequences (family emoji) together.
+INVISIBLE = (
+    (0x00AD, 0x00AD),  # soft hyphen
+    (0x034F, 0x034F),  # combining grapheme joiner
+    (0x061C, 0x061C),  # Arabic letter mark (bidi control)
+    (0x180B, 0x180D),  # Mongolian free variation selectors
+    (0x200B, 0x200B),  # zero-width space
+    (0x200E, 0x200F),  # left-to-right mark, right-to-left mark
+    (0x202A, 0x202E),  # bidi embedding and override controls
+    (0x2066, 0x2069),  # bidi isolate controls
+    (0xFE00, 0xFE0F),  # variation selectors
+    (0xFEFF, 0xFEFF),  # byte-order mark
+)
+# The full-width ASCII forms U+FF01..U+FF5E fold onto ASCII U+0021..U+007E.
+FULL_WIDTH_FIRST = 0xFF01
+FULL_WIDTH_LAST = 0xFF5E
+FULL_WIDTH_OFFSET = 0xFEE0
 
 
 def invisible(char: str) -> bool:
-    """Whether ``char`` is a character the text is read without."""
-    if unicodedata.category(char) == "Cf":
-        return True
+    """Whether ``char`` is one of the explicit invisible code points."""
     point = ord(char)
     return any(low <= point <= high for low, high in INVISIBLE)
+
+
+def fold_full_width(char: str) -> str:
+    """A full-width ASCII form as its ASCII character; any other character as it is."""
+    point = ord(char)
+    if FULL_WIDTH_FIRST <= point <= FULL_WIDTH_LAST:
+        return chr(point - FULL_WIDTH_OFFSET)
+    return char
 
 
 def normalize_state(text: str) -> str:
     """A decision's or router question's state in the form the model reads it.
 
-    Compatibility forms are folded (``NFKC``: full-width letters, ligatures)
-    and the characters a reader cannot see (`invisible`) are dropped, so
-    padding a prompt with them cannot move its tokens.
+    Only the full-width ASCII forms (U+FF01..U+FF5E) are folded to ASCII, and
+    the explicit code points in `INVISIBLE` are dropped. No other compatibility
+    form is changed: ``NFKC`` would turn ``2⁵⁶`` into ``256``, ``10²`` into
+    ``102`` and ``½`` into ``1⁄2``. The joiners U+200C and U+200D stay, because
+    they spell words in Persian and hold emoji sequences together.
 
     Every visible character stays as it is. Combining marks are not removed:
     in Japanese, Devanagari and Vietnamese a mark is part of the letter
@@ -100,8 +124,9 @@ def normalize_state(text: str) -> str:
     same reason: an uppercase state is a state the references were measured
     on, and reading it folded changes their answers.
     """
-    normalized = unicodedata.normalize("NFKC", text)
-    return "".join(char for char in normalized if not invisible(char))
+    return "".join(
+        char for char in map(fold_full_width, text) if not invisible(char)
+    )
 
 
 def decision_state(
