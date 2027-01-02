@@ -95,7 +95,7 @@ func serveRuntimeConfigSchema(
 	w.Header().Set("ETag", etag)
 	w.Header().Set(configSchemaSourceHeader, "runtime")
 	w.Header().Set(configSchemaMatchHeader, runtimeSchemaMatch(r, etag))
-	if r.Header.Get("If-None-Match") == etag {
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true, nil
 	}
@@ -125,7 +125,7 @@ func serveBundledConfigSchema(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", representation.ETag)
 	w.Header().Set(configSchemaSourceHeader, "bundled")
 	w.Header().Set(configSchemaMatchHeader, "unknown")
-	if r.Header.Get("If-None-Match") == representation.ETag {
+	if etagMatches(r.Header.Get("If-None-Match"), representation.ETag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
