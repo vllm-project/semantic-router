@@ -138,7 +138,14 @@ def _convolve_run(
     outputs only serve that lead and are dropped.
     """
     length = run.shape[1]
-    if length <= CONV_CHUNK_ROWS or length > 2 * CONV_CHUNK_ROWS:
+    # A ``channels_last`` convolution (fla-npu's NLC op) has no slow tiling on
+    # long runs and keeps its output in the transposed view, so it skips the
+    # split and its join altogether.
+    if (
+        length <= CONV_CHUNK_ROWS
+        or length > 2 * CONV_CHUNK_ROWS
+        or getattr(conv, "channels_last", False)
+    ):
         return conv(run.transpose(1, 2)).transpose(1, 2)
     lead = window - 1
     # The chunks stay in the convolution's ``[1, C, T]`` layout and join along
@@ -1112,6 +1119,7 @@ def question_attention(
     *,
     groups: int,
     scaling: float,
+    allow_approximate: bool = False,
 ) -> torch.Tensor:
     """``branch_attention`` of a question pass: the block rows' queries over ``memory``'s state keys and their own."""
     b = branches
@@ -1132,6 +1140,7 @@ def question_attention(
         causal=not b.block_bidirectional,
         scale=scaling,
         groups=groups,
+        allow_approximate=allow_approximate,
     )[None]
 
 
@@ -1349,16 +1358,18 @@ def branch_gated_delta(
     if branches.keeper is not None:
         branches.keeper.inputs(mixed, window)
     conv = kernels("causal_conv1d")
-    mixed = branches.convolved(
-        mixed,
-        window,
-        lambda value: conv(
+
+    def run_conv(value: torch.Tensor) -> torch.Tensor:
+        out: torch.Tensor = conv(
             value,
             m.conv1d.weight.squeeze(1),
             m.conv1d.bias,
             activation=m.activation,
-        ),
-    )
+        )
+        return out
+
+    run_conv.channels_last = getattr(conv, "channels_last", False)  # type: ignore[attr-defined]
+    mixed = branches.convolved(mixed, window, run_conv)
     kernel = delta_kernel(kernels, branches)
     return _delta_output(
         m,
@@ -1440,7 +1451,9 @@ def _delta_output(
     beta = b.sigmoid()
     g = -m.A_log.float().exp() * F.softplus(a.float() + m.dt_bias)
     query, key = gated_delta_heads(kernel, query, key, value)
-    core = rule(query.contiguous(), key.contiguous(), value.contiguous(), g, beta)
+    if not getattr(kernel, "grouped_heads", False):
+        query, key, value = query.contiguous(), key.contiguous(), value.contiguous()
+    core = rule(query, key, value, g, beta)
     core = m.norm(core.reshape(-1, m.head_v_dim), z.reshape(-1, m.head_v_dim))
     out: torch.Tensor = m.out_proj(core.reshape(1, length, -1))
     return out

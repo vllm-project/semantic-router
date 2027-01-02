@@ -9,9 +9,11 @@ from vllm_srun.accel.cuda import CUDAAccelerator
 from vllm_srun.accel.kernels import INVARIANT, rms_norm_ref
 from vllm_srun.accel.rocm import ROCmAccelerator
 from vllm_srun.engines.native.models.common import (
+    GatedMLP,
     GatedRMSNorm,
     RMSNorm,
     ZeroCenteredRMSNorm,
+    fuse_swiglu,
 )
 
 EPS = 1e-6
@@ -44,6 +46,153 @@ def test_the_reference_slot_keeps_each_norms_answers(kind, dtype):
     with torch.no_grad():
         out = module(x, gate) if kind == "gated" else module(x)
     assert torch.equal(out, transformers_norm(kind, x, module.weight, gate))
+
+
+@pytest.mark.parametrize("kind", ["rms", "zero", "gated"])
+def test_the_weighted_slot_is_used_when_bound(kind):
+    """A bound weighted slot receives the module's gamma and replaces its weight multiply."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    gate = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16)
+    module = {"rms": RMSNorm, "zero": ZeroCenteredRMSNorm, "gated": GatedRMSNorm}[kind](
+        256, EPS
+    )
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    seen = []
+
+    def weighted(value, gamma, eps):
+        seen.append(gamma)
+        row = value.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return (norm * gamma.float()).to(value.dtype)
+
+    module.normalize_weighted = weighted
+    with torch.no_grad():
+        out = module(x, gate) if kind == "gated" else module(x)
+    assert len(seen) == 1
+    assert seen[0].dtype == x.dtype
+    expected_gamma = (
+        (1.0 + module.weight.float()).to(x.dtype)
+        if kind == "zero"
+        else module.weight.to(x.dtype)
+    )
+    assert torch.equal(seen[0], expected_gamma)
+    torch.testing.assert_close(
+        out,
+        transformers_norm(kind, x, module.weight, gate).to(x.dtype),
+        atol=2e-2,
+        rtol=2e-2,
+    )
+
+
+def test_the_weighted_slot_declines_to_the_reference():
+    """A weighted slot that returns None keeps the original normalize + weight path."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    module = ZeroCenteredRMSNorm(256, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    module.normalize_weighted = lambda value, gamma, eps: None
+    with torch.no_grad():
+        out = module(x)
+    assert torch.equal(out, transformers_norm("zero", x, module.weight, None))
+
+
+def test_add_fuses_residual_and_norm_when_bound():
+    """``ZeroCenteredRMSNorm.add`` returns the residual sum and its norm from one slot."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16) * 3
+    residual = torch.randn(3, 5, 256, generator=generator).to(torch.bfloat16)
+    module = ZeroCenteredRMSNorm(256, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    calls = []
+
+    def add(value, res, gamma, eps):
+        calls.append((value, res, gamma, eps))
+        summed = res + value
+        row = summed.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return summed, (norm * gamma.float()).to(value.dtype)
+
+    module.add_normalize = add
+    with torch.no_grad():
+        summed, normed = module.add(x, residual)
+    assert len(calls) == 1
+    assert torch.equal(summed, residual + x)
+    torch.testing.assert_close(normed, module(summed), atol=2e-2, rtol=2e-2)
+    module.add_normalize = lambda value, res, gamma, eps: None
+    with torch.no_grad():
+        fallback_sum, fallback_norm = module.add(x, residual)
+    assert torch.equal(fallback_sum, residual + x)
+    assert torch.equal(fallback_norm, module(fallback_sum))
+
+
+def test_swiglu_fusion_packs_the_projections_and_falls_back():
+    """``fuse_swiglu`` merges gate/up into one linear and uses the bound op when it answers."""
+    generator = torch.Generator().manual_seed(0)
+    mlp = GatedMLP(32, 64).to(torch.bfloat16)
+    x = torch.randn(4, 32, generator=generator).to(torch.bfloat16)
+    with torch.no_grad():
+        mlp.gate_proj.weight.normal_(generator=generator)
+        mlp.up_proj.weight.normal_(generator=generator)
+        mlp.down_proj.weight.normal_(generator=generator)
+    with torch.no_grad():
+        expected = mlp(x)
+
+    calls = []
+
+    def swiglu(packed):
+        calls.append(packed.shape)
+        gate, up = packed.split(packed.shape[-1] // 2, dim=-1)
+        return torch.nn.functional.silu(gate) * up
+
+    assert fuse_swiglu(mlp, swiglu) is True
+    assert fuse_swiglu(mlp, swiglu) is False
+    with torch.no_grad():
+        got = mlp(x)
+    assert calls == [(4, 128)]
+    torch.testing.assert_close(got, expected, atol=2e-2, rtol=2e-2)
+    mlp.swiglu = lambda packed: None
+    with torch.no_grad():
+        fallback = mlp(x)
+    torch.testing.assert_close(fallback, expected, atol=2e-2, rtol=2e-2)
+
+
+def test_gated_norm_uses_the_swiglu_slot_when_bound_and_falls_back():
+    """``GatedRMSNorm`` packs ``[gate, normed]`` for the SwiGLU slot and falls back when it declines."""
+    generator = torch.Generator().manual_seed(0)
+    x = torch.randn(4, 5, 128, generator=generator).to(torch.bfloat16) * 3
+    gate = torch.randn(4, 5, 128, generator=generator).to(torch.bfloat16)
+    module = GatedRMSNorm(128, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    with torch.no_grad():
+        expected = module(x, gate)
+
+    def weighted(value, gamma, eps):
+        row = value.float()
+        norm = row * torch.rsqrt(row.pow(2).mean(-1, keepdim=True) + eps)
+        return (norm * gamma.float()).to(value.dtype)
+
+    seen = []
+
+    def swiglu(packed):
+        seen.append(packed.shape)
+        a, b = packed.split(packed.shape[-1] // 2, dim=-1)
+        return torch.nn.functional.silu(a) * b
+
+    module.normalize_weighted = weighted
+    module.gate_swiglu = swiglu
+    with torch.no_grad():
+        got = module(x, gate)
+    assert seen == [(4, 5, 256)]
+    torch.testing.assert_close(got, expected, atol=2e-2, rtol=2e-2)
+    module.gate_swiglu = lambda packed: None
+    with torch.no_grad():
+        fallback = module(x, gate)
+    torch.testing.assert_close(fallback, expected, atol=2e-2, rtol=2e-2)
 
 
 @pytest.mark.gpu
@@ -79,8 +228,41 @@ def test_the_invariant_variant_answers_each_row_the_same_in_any_batch(columns, s
     assert torch.equal(padded[0, :16], alone)
 
 
+def test_bound_approximate_norm_rechecks_permission_at_dispatch():
+    """An approximate norm selected at load stops when ``allows`` turns false."""
+    from vllm_srun.accel.kernels import Kernel, reference_kernels
+    from vllm_srun.engines.native.engine import _bound_kernel
+
+    kernels = reference_kernels("npu:0")
+    calls = []
+
+    def approximate(value, gamma, eps):
+        calls.append(1)
+        return torch.zeros_like(value)
+
+    kernels.register(
+        Kernel("rms_norm_weighted", approximate, "torch-npu-fused", exact=False)
+    )
+    kernels.consent(True)
+    generator = torch.Generator().manual_seed(1)
+    x = torch.randn(3, 5, 16, generator=generator).to(torch.bfloat16)
+    module = RMSNorm(16, EPS)
+    with torch.no_grad():
+        module.weight.normal_(generator=generator)
+    module.normalize_weighted = _bound_kernel(kernels, "rms_norm_weighted")
+    with torch.no_grad():
+        got = module(x)
+    assert calls == [1]
+    assert torch.equal(got, torch.zeros_like(x))
+    kernels.allow_approximate = False
+    with torch.no_grad():
+        fallback = module(x)
+    assert calls == [1]
+    assert torch.equal(fallback, transformers_norm("rms", x, module.weight, None))
+
+
 def test_approximate_normalize_falls_back_when_permission_cleared():
-    """A bound approximate ``rms_norm`` falls back to the reference when permission is cleared."""
+    """A bound approximate ``rms_norm`` (not weighted) also falls back to the reference."""
     from vllm_srun.accel.kernels import Kernel, reference_kernels
     from vllm_srun.engines.native.engine import _bound_kernel
 
@@ -99,14 +281,10 @@ def test_approximate_normalize_falls_back_when_permission_cleared():
     with torch.no_grad():
         module.weight.normal_(generator=generator)
     module.normalize = _bound_kernel(kernels, "rms_norm")
-    with torch.no_grad():
-        got = module(x)
-    assert calls == [1]
-    assert torch.equal(got, torch.zeros_like(x))
     kernels.allow_approximate = False
     with torch.no_grad():
         fallback = module(x)
-    assert calls == [1]
+    assert calls == []
     assert torch.equal(fallback, transformers_norm("rms", x, module.weight, None))
 
 
@@ -123,14 +301,16 @@ def test_generate_clears_a_bound_approximate_norm(monkeypatch):
     kernels = reference_kernels("npu:0")
     calls = []
 
-    def approximate(x, eps):
+    def approximate(value, gamma, eps):
         calls.append(1)
-        return torch.zeros_like(x)
+        return torch.zeros_like(value)
 
-    kernels.register(Kernel("rms_norm", approximate, "torch-npu-fused", exact=False))
+    kernels.register(
+        Kernel("rms_norm_weighted", approximate, "torch-npu-fused", exact=False)
+    )
     kernels.consent(True)
     module = RMSNorm(16, EPS)
-    module.normalize = engine._bound_kernel(kernels, "rms_norm")
+    module.normalize_weighted = engine._bound_kernel(kernels, "rms_norm_weighted")
     x = torch.zeros(1, 16, dtype=torch.bfloat16)
     backbone = Qwen3_5Backbone.__new__(Qwen3_5Backbone)
     object.__setattr__(backbone, "split", None)

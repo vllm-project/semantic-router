@@ -96,6 +96,8 @@ def forest_gated_delta(
     conv_prefix = F.silu(conv_prefix).transpose(1, 2)
     conv_blocks = F.silu(conv_blocks).transpose(1, 2)
 
+    rule = kernels("chunk_gated_delta_rule")
+
     def split(
         x: torch.Tensor, n: int, length: int
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -103,6 +105,7 @@ def forest_gated_delta(
         query = query.reshape(n, length, -1, m.head_k_dim)
         key = key.reshape(n, length, -1, m.head_k_dim)
         value = value.reshape(n, length, -1, m.head_v_dim)
+
         return query, key, value
 
     def gates(h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

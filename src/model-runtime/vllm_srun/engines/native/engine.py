@@ -59,7 +59,7 @@ from .models.branch import (
     static_layout,
 )
 from .models.branch_lora import Route, attach_branch
-from .models.common import RMS_NORMS
+from .models.common import RMS_NORMS, GatedMLP, fuse_swiglu
 from .models.forest import ForestShape
 from .models.gated_lora import Gate, attach_gated
 from .models.lora import attach, fold_scaling
@@ -352,6 +352,14 @@ class NativeEngineModel(EngineModel):
         normalize = _bound_kernel(self.kernels, "rms_norm")
         if normalize is None:
             raise KeyError("no kernel registered for 'rms_norm' on this device")
+        weighted = _bound_kernel(self.kernels, "rms_norm_weighted")
+        add_normalize = _bound_kernel(self.kernels, "add_rms_norm")
+        swiglu = _bound_kernel(self.kernels, "swiglu")
+        if swiglu is not None and not self.gated:
+            for module in self.stacks().values():
+                for mlp in module.modules():
+                    if isinstance(mlp, GatedMLP):
+                        fuse_swiglu(mlp, swiglu)
         views = [] if self.adapted in (None, backbone) else [self.adapted]
         for module in (
             *self.stacks().values(),
@@ -363,6 +371,9 @@ class NativeEngineModel(EngineModel):
             for norm in module.modules():
                 if isinstance(norm, RMS_NORMS):
                     norm.normalize = normalize
+                    norm.normalize_weighted = weighted
+                    norm.add_normalize = add_normalize
+                    norm.gate_swiglu = swiglu
         # The states kept between branched forwards, made when a batch first names one.
         self.contexts: Contexts[Any] | None = None
         self.masks: fast.Masks | None = None

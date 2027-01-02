@@ -147,7 +147,8 @@ class NPUAccelerator(Accelerator):
         if soc is not None and npu_fla.measured(soc) and npu_fla.opted_in():
             problem = (
                 "no fla-npu wrapper"
-                if npu_fla.available_wrapper() is None
+                if npu_fla.available_direct() is None
+                and npu_fla.available_wrapper() is None
                 else npu_fla.self_test(device.index)
             )
             if problem is None:
@@ -159,6 +160,26 @@ class NPUAccelerator(Accelerator):
                         exact=False,
                     )
                 )
+                conv_problem = (
+                    "no fla-npu causal_conv1d"
+                    if npu_fla.available_conv() is None
+                    else npu_fla.self_test_conv(device.index)
+                )
+                if conv_problem is None:
+                    kernels.register(
+                        Kernel(
+                            "causal_conv1d",
+                            npu_fla.causal_conv1d,
+                            "fla-npu-ascendc",
+                            exact=False,
+                        )
+                    )
+                else:
+                    log.info(
+                        "fla-npu: the causal_conv1d slot stays on the reference on %s: %s",
+                        device.label,
+                        conv_problem,
+                    )
             else:
                 # A registered slot that cannot launch would fail the first
                 # request that reaches it; keep the reference and say why.
