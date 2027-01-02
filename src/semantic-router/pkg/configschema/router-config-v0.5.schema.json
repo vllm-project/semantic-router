@@ -7186,6 +7186,27 @@
       ]
     },
     "RuntimeMetricsConfig": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "dynamo"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scheduling_endpoints": {
+                "maxProperties": 0
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "scheduling_endpoints": {
           "additionalProperties": {
@@ -7202,7 +7223,8 @@
         "type": {
           "type": "string",
           "enum": [
-            "vllm_router"
+            "vllm_router",
+            "dynamo"
           ]
         },
         "endpoint": {

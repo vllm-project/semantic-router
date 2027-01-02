@@ -5,7 +5,8 @@ import (
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics"
-	// Registers the vllm_router adapter named by runtime_metrics.type.
+	// Registers the adapters named by runtime_metrics.type.
+	_ "github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/dynamo"
 	_ "github.com/vllm-project/semantic-router/src/semantic-router/pkg/runtimemetrics/vllmrouter"
 )
 

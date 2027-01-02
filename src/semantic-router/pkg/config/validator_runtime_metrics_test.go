@@ -4,8 +4,12 @@ import "testing"
 
 func TestRuntimeMetricsConfigValidation(t *testing.T) {
 	valid := RuntimeMetricsConfig{Type: "vllm_router", Endpoint: "https://router.example/prefix", BearerTokenEnv: "ROUTER_TOKEN"}
-	if err := validateDecisionMultiFactorAlgorithm("test", &MultiFactorSelectionConfig{RuntimeMetrics: &valid}); err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{"vllm_router", "dynamo"} {
+		cfg := valid
+		cfg.Type = kind
+		if err := validateDecisionMultiFactorAlgorithm("test", &MultiFactorSelectionConfig{RuntimeMetrics: &cfg}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, mutate := range map[string]func(*RuntimeMetricsConfig){
 		"type":        func(c *RuntimeMetricsConfig) { c.Type = "unknown" },
@@ -33,7 +37,8 @@ func TestSchedulingOwnersAreExplicitAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*RuntimeMetricsConfig){
-		"ttl": func(c *RuntimeMetricsConfig) { c.RefreshMillis = 100 },
+		"dynamo": func(c *RuntimeMetricsConfig) { c.Type = "dynamo" },
+		"ttl":    func(c *RuntimeMetricsConfig) { c.RefreshMillis = 100 },
 		"auth": func(c *RuntimeMetricsConfig) {
 			c.SchedulingEndpoints = map[string]string{"m": "http://secret:password@owner"}
 		},
