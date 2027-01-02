@@ -3,6 +3,7 @@ package extproc
 import (
 	"context"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -123,7 +124,11 @@ func TestACacheHitRecordsNoGatewayCharge(t *testing.T) {
 		t.Fatalf("cache hit usage = %v tokens at %v, want 13 tokens at 0", record.TotalTokens, record.ActualCost)
 	}
 	if accounting := record.CostAccounting; accounting != nil && (accounting.ReportedCharge != nil || accounting.ReportedChargeUnit != "") {
-		t.Fatalf("cache hit recorded a gateway charge of %v %s", *accounting.ReportedCharge, accounting.ReportedChargeUnit)
+		charge := "no amount"
+		if accounting.ReportedCharge != nil {
+			charge = strconv.FormatFloat(*accounting.ReportedCharge, 'g', -1, 64)
+		}
+		t.Fatalf("cache hit recorded a gateway charge of %s %q", charge, accounting.ReportedChargeUnit)
 	}
 }
 
