@@ -216,9 +216,7 @@ describe('Insights reviews', () => {
       action: { tool: 'exec_command', summary: '' },
     })
     const fields = buildReviewSection(hidden)!.fields
-    expect(fields.find((field) => field.label === 'Rationale')?.value).toBe(
-      'Content hidden',
-    )
+    expect(fields.find((field) => field.label === 'Rationale')?.value).toBe('Content hidden')
     expect(fields.find((field) => field.label === 'Action')?.value).toBe('Content hidden')
     expect(buildReviewSection({ ...denied, review: undefined })).toBeNull()
   })
@@ -342,5 +340,19 @@ describe('Insights reviews', () => {
         />,
       ),
     ).toContain('>2000</a> · 2000 allowed · 0 denied · older reviews not shown')
+  })
+
+  it('carries an abort signal through every review page', async () => {
+    const controller = new AbortController()
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ count: 0, has_more: true, data: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ count: 0, has_more: false, data: [] })))
+    vi.stubGlobal('fetch', fetch)
+
+    await fetchInsightsSessionReviews('agent-session', controller.signal)
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls.every(([, init]) => init?.signal === controller.signal)).toBe(true)
   })
 })

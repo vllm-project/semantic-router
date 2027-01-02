@@ -310,16 +310,18 @@ describe('recorded routing explanation', () => {
   })
 
   it.each(['first', ''])('requests the exact record recipe scope %j', async (recipe) => {
+    const controller = new AbortController()
     const fetch = vi
       .fn()
       .mockResolvedValue(
         new Response(JSON.stringify({ messages: [], routes: [] }), { status: 200 }),
       )
     vi.stubGlobal('fetch', fetch)
-    await fetchInsightsTrajectory('same/id', recipe)
+    await fetchInsightsTrajectory('same/id', recipe, controller.signal)
     const request = new URL(fetch.mock.calls[0][0], 'http://localhost')
     expect(request.searchParams.get('session_id')).toBe('same/id')
     expect(request.searchParams.has('recipe')).toBe(true)
     expect(request.searchParams.get('recipe')).toBe(recipe)
+    expect(fetch.mock.calls[0][1]).toEqual({ signal: controller.signal })
   })
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -43,6 +43,7 @@ import {
 import { canAccessReplayFlowDetails } from '../utils/accessControl'
 import { formatDateTime } from '../utils/dateTime'
 import { formatInsightsCost } from '../utils/insightsCost'
+import { createLatestRequest, isAbortError } from '../utils/latestRequest'
 
 import { compactIdentifier, displaySessionId } from './insightsAgentIdentity'
 import InsightsAgentContext from './InsightsAgentContext'
@@ -61,9 +62,6 @@ import {
   fetchInsightsRecord,
   fetchInsightsSessionReviews,
   fetchInsightsTrajectory,
-  InsightsRequestError,
-  insightsUnavailableReason,
-  type InsightsUnavailableReason,
 } from './insightsPageApi'
 import {
   buildInsightsRecordSections,
@@ -71,7 +69,16 @@ import {
   getInsightsRecordPath,
   sessionTurnCount,
 } from './insightsPageSupport'
-import type { InsightsRecord, InsightsTrajectory } from './insightsPageTypes'
+import type { InsightsRecord } from './insightsPageTypes'
+import {
+  beginRecordRead,
+  finishRecordRead,
+  initialRecordReads,
+  settleRecordRead,
+  settleRecordReviews,
+  settleRecordTrajectory,
+  type RecordRead,
+} from './insightsRecordReads'
 import InsightsRecordSection from './InsightsRecordSection'
 import InsightsRecordTrace from './InsightsRecordTrace'
 import InsightsRoutingTrace from './InsightsRoutingTrace'
@@ -147,64 +154,78 @@ function RecordInsight() {
   const canViewBodies = canAccessReplayFlowDetails(user)
   const modelLabels = useModelLabels()
   const { agentRules } = useInsightsConfig()
-  const [record, setRecord] = useState<InsightsRecord | null>(null)
-  const [trajectory, setTrajectory] = useState<InsightsTrajectory | null>(null)
+  const requests = useMemo(createLatestRequest, [])
+  const readNumber = useRef(0)
+  const [state, setState] = useState(() => initialRecordReads(recordId ?? ''))
+  const { record, trajectory, sessionReviews, traceError, error, notFound, unavailable, loading } =
+    state
   // The run's summary names the record's agent and the session's title; without it they stay unnamed.
   const run = useSessionRun(record?.session_id)
-  const [sessionReviews, setSessionReviews] =
-    useState<Awaited<ReturnType<typeof fetchInsightsSessionReviews>>>()
-  const [traceError, setTraceError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [notFound, setNotFound] = useState(false)
-  const [unavailable, setUnavailable] = useState<InsightsUnavailableReason>()
 
   const loadRecord = useCallback(async () => {
     if (!recordId) {
-      setRecord(null)
-      setNotFound(true)
-      setLoading(false)
+      requests.abort()
+      setState({
+        ...initialRecordReads(''),
+        loading: false,
+        notFound: true,
+      })
       return
     }
 
-    setLoading(true)
-    setTraceError(null)
+    const request = requests.start()
+    const read: RecordRead = { recordId, number: (readNumber.current += 1) }
+    setState((current) => beginRecordRead(current, read))
 
     try {
-      const nextRecord = await fetchInsightsRecord(recordId)
-      setRecord(nextRecord)
-      setError(null)
-      setNotFound(false)
-      setUnavailable(undefined)
-      setTrajectory(null)
-      setSessionReviews(undefined)
+      const nextRecord = await fetchInsightsRecord(recordId, request.signal)
+      if (!request.isCurrent()) return
+      setState((current) => settleRecordRead(current, read, { record: nextRecord }))
       if (nextRecord.session_id) {
         const session = nextRecord.session_id
         // Reviews only mark the session's history; a failed lookup leaves it unmarked.
-        void fetchInsightsSessionReviews(session)
-          .then(setSessionReviews)
-          .catch(() => setSessionReviews(undefined))
+        void fetchInsightsSessionReviews(session, request.signal)
+          .then((reviews) => {
+            if (request.isCurrent()) {
+              setState((current) => settleRecordReviews(current, read, reviews))
+            }
+          })
+          .catch(() => {
+            if (request.isCurrent()) {
+              setState((current) => settleRecordReviews(current, read, undefined))
+            }
+          })
         try {
-          setTrajectory(await fetchInsightsTrajectory(session, nextRecord.recipe || ''))
+          const nextTrajectory = await fetchInsightsTrajectory(
+            session,
+            nextRecord.recipe || '',
+            request.signal,
+          )
+          if (request.isCurrent()) {
+            setState((current) =>
+              settleRecordTrajectory(current, read, { trajectory: nextTrajectory }),
+            )
+          }
         } catch (traceCause) {
-          setTraceError(traceCause instanceof Error ? traceCause.message : 'Unknown error')
+          if (request.isCurrent() && !isAbortError(traceCause)) {
+            setState((current) => settleRecordTrajectory(current, read, { error: traceCause }))
+          }
         }
       }
     } catch (err) {
-      setRecord(null)
-      const reason = insightsUnavailableReason(err)
-      const missing = err instanceof InsightsRequestError && err.status === 404
-      setNotFound(missing)
-      setUnavailable(missing ? undefined : reason)
-      setError(missing || reason ? null : err instanceof Error ? err.message : 'Unknown error')
+      if (!request.isCurrent() || isAbortError(err)) return
+      setState((current) => settleRecordRead(current, read, { error: err }))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) {
+        setState((current) => finishRecordRead(current, read))
+      }
     }
-  }, [recordId])
+  }, [recordId, requests])
 
   useEffect(() => {
     void loadRecord()
-  }, [loadRecord])
+    return () => requests.abort()
+  }, [loadRecord, requests])
 
   const sections = useMemo(
     () =>
@@ -238,7 +259,7 @@ function RecordInsight() {
     )
   }
 
-  if (unavailable) {
+  if (!record && unavailable) {
     return (
       <PageContainer>
         <BackLink />

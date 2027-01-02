@@ -11,26 +11,32 @@ export class InsightsRequestError extends Error {
   }
 }
 
-export async function fetchInsightsJSON<T>(url: string, label: string): Promise<T> {
-  const response = await fetch(url)
+export async function fetchInsightsJSON<T>(
+  url: string,
+  label: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(url, signal ? { signal } : undefined)
   if (!response.ok) {
     throw new InsightsRequestError(label, response.status, response.statusText)
   }
   return (await response.json()) as T
 }
 
-export function fetchInsightsRecord(recordId: string) {
+export function fetchInsightsRecord(recordId: string, signal?: AbortSignal) {
   return fetchInsightsJSON<InsightsRecord>(
     `/api/router/api/v1/observability/replays/${recordId}`,
     'insight record',
+    signal,
   )
 }
 
-export function fetchInsightsTrajectory(sessionId: string, recipe: string) {
+export function fetchInsightsTrajectory(sessionId: string, recipe: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ session_id: sessionId, recipe })
   return fetchInsightsJSON<InsightsTrajectory>(
     `/api/router/api/v1/observability/replays/trajectory?${query.toString()}`,
     'record trace',
+    signal,
   )
 }
 
@@ -40,7 +46,7 @@ const SESSION_REVIEW_PAGES = 20
 
 // The approval reviews of a session in every recipe: a review entrypoint
 // usually routes through a recipe of its own.
-export async function fetchInsightsSessionReviews(sessionId: string) {
+export async function fetchInsightsSessionReviews(sessionId: string, signal?: AbortSignal) {
   const reviews = new Map<string, InsightsRecord>()
   let offset = 0
   for (let page = 0; page < SESSION_REVIEW_PAGES; page += 1) {
@@ -53,6 +59,7 @@ export async function fetchInsightsSessionReviews(sessionId: string) {
     const list = await fetchInsightsJSON<InsightsListResponse>(
       `/api/router/api/v1/observability/replays?${query.toString()}`,
       'session reviews',
+      signal,
     )
     const data = list.data || []
     // A review recorded while paging shifts the newest-first pages; the id keeps each once.
