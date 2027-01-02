@@ -59,6 +59,17 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("e2e.response-api-redis", selected)
                 self.assertNotIn("e2e.response-api-redis-cluster", selected)
 
+    def test_the_gateway_manifest_looper_shares_selects_looper_too(self):
+        manifest = (
+            "deploy/kubernetes/routing-strategies/aigw-resources/gwapi-resources.yaml"
+        )
+        profile = (ROOT / "e2e/profiles/looper/profile.go").read_text()
+        self.assertIn(manifest, profile)
+        self.assertLessEqual(
+            {"e2e.looper", "e2e.routing-strategies"},
+            set(classify([manifest]).selected_jobs),
+        )
+
     def test_dashboard_frontend_changes_run_the_dashboard_lane_without_approval(self):
         # CI static checks skip the Dashboard lint hook because this lane lints
         # the whole frontend; it must stay selected and automatic for them.
