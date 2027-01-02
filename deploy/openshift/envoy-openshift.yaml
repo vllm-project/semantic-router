@@ -79,7 +79,7 @@ static_resources:
                 response_trailer_mode: "SKIP"
               response_attributes:
               - "upstream.address"
-              failure_mode_allow: true
+              failure_mode_allow: false
               message_timeout: 300s
           - name: envoy.filters.http.router
             typed_config:

@@ -63,6 +63,15 @@ func TestReadRoleCannotObtainListenerAPIKeys(t *testing.T) {
 	reader := session("reader@example.test", auth.RoleRead)
 	writer := session("writer@example.test", auth.RoleWrite)
 	for _, path := range []string{"/api/router/config/all", "/api/router/config/yaml"} {
+		if path == "/api/router/config/all" {
+			for _, token := range []string{reader, writer} {
+				response := get(token, path)
+				if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), listenerKey) {
+					t.Fatalf("legacy configuration returned %d", response.Code)
+				}
+			}
+			continue
+		}
 		response := get(reader, path)
 		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), listenerKey) || !strings.Contains(response.Body.String(), "8899") {
 			t.Fatalf("read role %s: status=%d body=%s", path, response.Code, response.Body.String())

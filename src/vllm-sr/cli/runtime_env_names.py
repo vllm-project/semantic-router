@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable
 
@@ -12,6 +13,72 @@ _ENTRYPOINT_KEY_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 def valid_entrypoint_key_env_name(name: str) -> bool:
     """An entrypoint key reference is a bare, case-sensitive variable name."""
     return _ENTRYPOINT_KEY_ENV_NAME.fullmatch(name) is not None
+
+
+def reject_listener_keys(listener: object, path: str = "listeners[]") -> None:
+    if not isinstance(listener, dict):
+        return
+    for field in ("api_keys", "api_key_files"):
+        if field in listener:
+            raise ValueError(
+                f"{path}.{field} is removed. Use entrypoints[].client_auth "
+                "or enforce access at the deployment gateway."
+            )
+
+
+def local_model_names(names: Iterable[str] | None) -> list[str]:
+    """Resolve aliases in a local configuration once, including escaped dollars."""
+    return configured_model_names(
+        expand_router_references(value, os.environ.get)
+        for value in names or []
+        if isinstance(value, str)
+    )
+
+
+def with_local_entrypoints(document: dict | None) -> dict:
+    """Expand local entrypoint names once, leaving the source document unchanged."""
+    if not document or not document.get("entrypoints"):
+        return document or {}
+    entries = []
+    for entry in document["entrypoints"]:
+        if not isinstance(entry, dict):
+            continue
+        resolved = dict(entry)
+        if "model_names" in entry:
+            resolved["model_names"] = local_model_names(entry["model_names"])
+        for field in ("api", "review_model", "memory_model"):
+            if isinstance(value := entry.get(field), str):
+                resolved[field] = expand_router_references(value, os.environ.get)
+        entries.append(resolved)
+    return {**document, "entrypoints": entries}
+
+
+def configured_model_names(names: Iterable[str] | None) -> list[str]:
+    """Read literal aliases from a resolved document without another expansion."""
+    return [name for v in names or [] if isinstance(v, str) and (name := v.strip())]
+
+
+def entrypoint_api(entry: dict) -> str:
+    return entry.get("api") or "chat"
+
+
+def matches_entrypoint(entry: object, model: str | None, api: str = "chat") -> bool:
+    """Match the request against the Router's expanded, trimmed aliases."""
+    return (
+        isinstance(entry, dict)
+        and entrypoint_api(entry) == api
+        and (model or "").strip() in configured_model_names(entry.get("model_names"))
+    )
+
+
+def requires_client_key(
+    document: dict | None, model: str | None, api: str = "chat"
+) -> bool:
+    """Whether a request-facing alias in this API requires a Bearer key."""
+    return any(
+        matches_entrypoint(entry, model, api) and entry.get("client_auth") is not None
+        for entry in (document or {}).get("entrypoints") or []
+    )
 
 
 def entrypoint_key_env_names(document: object) -> set[str]:

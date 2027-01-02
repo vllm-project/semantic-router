@@ -6,8 +6,10 @@ from cli.commands.runtime_support import (
     append_passthrough_env_vars,
     sensitive_env_names,
 )
+from cli.main import main
 from cli.models import Entrypoint, UserConfig
-from cli.parser import ConfigParseError, parse_user_config
+from cli.parser import parse_user_config
+from click.testing import CliRunner
 from pydantic import ValidationError
 
 
@@ -40,6 +42,30 @@ def test_client_auth_requires_a_list_of_env_names(names):
         UserConfig.model_validate(source, extra="allow")
 
 
+@pytest.mark.parametrize(
+    "auth",
+    [
+        "pasted-key-fixture",
+        ["pasted-key-fixture"],
+        {"type": "bearer_api_key", "api_key_envs": "pasted-key-fixture"},
+        {"type": "bearer_api_key", "api_key_envs": ["FAST", ["pasted-key-fixture"]]},
+        {"type": "bearer_api_key", "api_key_envs": ["pasted-key-fixture"] * 2},
+        {"type": "pasted-key-fixture", "api_key_envs": ["FAST"]},
+    ],
+)
+def test_config_validate_hides_malformed_client_auth(tmp_path, caplog, auth):
+    entry = {**_entrypoint(["FAST"]), "client_auth": auth}
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yaml.safe_dump({"version": "v0.5", "entrypoints": [entry]}), encoding="utf-8"
+    )
+    result = CliRunner().invoke(main, ["config", "validate", "--config", str(path)])
+    assert result.exit_code == 1
+    assert "pasted-key-fixture" not in result.output
+    assert "pasted-key-fixture" not in caplog.text
+    assert "entrypoints[0].client_auth" in result.output
+
+
 def test_typed_config_preserves_entrypoint_key_names_before_activation(
     tmp_path, monkeypatch, caplog
 ):
@@ -66,6 +92,6 @@ def test_typed_config_preserves_entrypoint_key_names_before_activation(
     assert runtime_env[name] == secret
     assert secret not in caplog.text
 
-    with pytest.raises(ConfigParseError, match="client_auth") as error:
-        parse_user_config(str(path))
-    assert secret not in str(error.value)
+    parsed = parse_user_config(str(path))
+    assert parsed.model_dump(exclude_none=True)["entrypoints"] == source["entrypoints"]
+    assert secret not in caplog.text

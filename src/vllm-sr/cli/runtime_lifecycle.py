@@ -31,6 +31,12 @@ from cli.container_cli import (
 )
 from cli.container_runtime import get_container_runtime
 from cli.gateway_mode import GATEWAY_EXTPROC, runs_envoy
+from cli.runtime_env_names import (
+    entrypoint_api,
+    local_model_names,
+    requires_client_key,
+    with_local_entrypoints,
+)
 from cli.runtime_lifecycle_lock import acquire_runtime_lifecycle_lock
 from cli.runtime_stack import RuntimeStackLayout
 from cli.terminal import echo, fields, heading, progress, quiet_logs, success
@@ -509,7 +515,7 @@ def log_runtime_summary(
     """Print the local endpoints and common follow-up commands."""
     if quiet_logs() and _routing_disabled(config):
         _log_engine_ready(
-            listeners, stack_layout, dashboard_disabled, enable_observability
+            listeners, stack_layout, dashboard_disabled, enable_observability, config
         )
         return
     success(f"vLLM Semantic Router is running ({gateway} gateway)")
@@ -697,10 +703,12 @@ def _example_model(config: dict | None, listener) -> str:
         ),
         None,
     )
-    allowed = (chat or {}).get("models") or []
+    allowed = local_model_names((chat or {}).get("models"))
     preferred = "vllm-sr/auto"
     for entrypoint in (config or {}).get("entrypoints") or []:
-        names = entrypoint.get("model_names") or []
+        if entrypoint_api(entrypoint) != "chat":
+            continue
+        names = entrypoint.get("model_names")
         if names:
             preferred = names[0]
             break
@@ -713,10 +721,6 @@ def _routing_disabled(config: dict | None) -> bool:
     return ((config or {}).get("global") or {}).get("router", {}).get(
         "enabled"
     ) is False
-
-
-def _takes_keys(listener) -> bool:
-    return bool(listener.get("api_keys") or listener.get("api_key_files"))
 
 
 def _chat_listener(listeners):
@@ -735,8 +739,8 @@ def _published_native_model(listeners):
     for listener in listeners:
         entry = (listener.get("apis") or {}).get("systemone")
         if isinstance(entry, dict):
-            models = entry.get("models") or [None]
-            return listener, models[0]
+            models = local_model_names(entry.get("models"))
+            return listener, models[0] if models else None
     return None
 
 
@@ -745,8 +749,10 @@ def _log_engine_ready(
     stack_layout: RuntimeStackLayout,
     dashboard_disabled: bool,
     enable_observability: bool,
+    config: dict | None = None,
 ) -> None:
     """Engine mode's short summary: where to send System One requests, and how to stop."""
+    config = with_local_entrypoints(config)
     published = _published_native_model(listeners)
     if published is None:
         success(
@@ -756,7 +762,11 @@ def _log_engine_ready(
         listener, model = published
         port = listener.get("port", DEFAULT_LISTENER_PORT) + stack_layout.port_offset
         scheme = "https" if listener.get("tls") else "http"
-        key = "; send an API key this listener accepts" if _takes_keys(listener) else ""
+        key = (
+            "; send an entrypoint key"
+            if requires_client_key(config, model, "systemone")
+            else ""
+        )
         named = f"model {model}" if model else "every published model"
         success(f"Ready: {scheme}://localhost:{port}/v1/systemone ({named}{key})")
     extras = []
@@ -773,8 +783,9 @@ def _log_engine_ready(
 def _print_curl_example(
     listeners, stack_layout: RuntimeStackLayout, config: dict | None = None
 ) -> None:
+    config = with_local_entrypoints(config)
     if _routing_disabled(config):
-        _print_native_curl_example(listeners, stack_layout)
+        _print_native_curl_example(listeners, stack_layout, config)
         return
     listener = _chat_listener(listeners)
     if listener is None:
@@ -786,14 +797,16 @@ def _print_curl_example(
 
     echo()
     heading("Try it")
-    if _takes_keys(listener):
-        echo("  Set VLLM_SR_API_KEY to a key permitted by this listener.")
+    model = _example_model(config, listener)
+    needs_key = requires_client_key(config, model)
+    if needs_key:
+        echo("  Set VLLM_SR_API_KEY to a key permitted by this entrypoint.")
     echo(f"  curl -v {scheme}://localhost:{port}/v1/chat/completions \\")
     echo('    -H "Content-Type: application/json" \\')
-    if _takes_keys(listener):
+    if needs_key:
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '{")
-    model_json = json.dumps(_example_model(config, listener)).replace("'", "'\"'\"'")
+    model_json = json.dumps(model).replace("'", "'\"'\"'")
     echo(f'      "model": {model_json},')
     echo('      "messages": [')
     echo('        {"role": "user", "content": "What is the derivative of x^2?"}')
@@ -801,7 +814,9 @@ def _print_curl_example(
     echo("    }'")
 
 
-def _print_native_curl_example(listeners, stack_layout: RuntimeStackLayout) -> None:
+def _print_native_curl_example(
+    listeners, stack_layout: RuntimeStackLayout, config=None
+) -> None:
     """Use a listener's published native identity, never an ungranted artifact."""
     published = _published_native_model(listeners)
     echo()
@@ -813,8 +828,9 @@ def _print_native_curl_example(listeners, stack_layout: RuntimeStackLayout) -> N
     listener, model = published
     port = listener.get("port", DEFAULT_LISTENER_PORT) + stack_layout.port_offset
     scheme = "https" if listener.get("tls") else "http"
-    if _takes_keys(listener):
-        echo("  Set VLLM_SR_API_KEY to a key permitted by this listener.")
+    needs_key = requires_client_key(config, model, "systemone")
+    if needs_key:
+        echo("  Set VLLM_SR_API_KEY to a key permitted by this entrypoint.")
     payload = json.dumps(
         {
             "model": model or "<a published model>",
@@ -830,6 +846,6 @@ def _print_native_curl_example(listeners, stack_layout: RuntimeStackLayout) -> N
     ).replace("'", "'\"'\"'")
     echo(f"  curl -v {scheme}://localhost:{port}/v1/systemone \\")
     echo('    -H "Content-Type: application/json" \\')
-    if _takes_keys(listener):
+    if needs_key:
         echo('    -H "Authorization: Bearer $VLLM_SR_API_KEY" \\')
     echo("    -d '" + payload.replace("\n", "\n    ") + "'")

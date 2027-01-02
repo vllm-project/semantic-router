@@ -77,13 +77,13 @@ recipes:
 func TestSystemOneForwardAdmitsEntrypointClientKeys(t *testing.T) {
 	t.Setenv("NATIVE_CLIENT_KEY", "native-1")
 	snapshot := func(protect bool) *configsnapshot.Snapshot {
-		cfg, err := config.ParseYAMLBytes([]byte(forwardClientAuthConfig))
+		document := forwardClientAuthConfig
+		if protect {
+			document = strings.Replace(document, "    recipe: native\n", "    recipe: native\n    client_auth: {type: bearer_api_key, api_key_envs: [NATIVE_CLIENT_KEY]}\n", 1)
+		}
+		cfg, err := config.ParseYAMLBytes([]byte(document))
 		if err != nil {
 			t.Fatal(err)
-		}
-		if protect {
-			// The parser does not accept client_auth until every path enforces it.
-			cfg.Entrypoints[1].ClientAuth = &config.EntrypointClientAuth{Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"NATIVE_CLIENT_KEY"}}
 		}
 		installed, err := configsnapshot.NewManager(configsnapshot.Options{}).Install(context.Background(), configsnapshot.Update{Config: cfg})
 		if err != nil {

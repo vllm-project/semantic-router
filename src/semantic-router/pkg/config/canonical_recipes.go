@@ -21,9 +21,8 @@ type CanonicalEntrypoint struct {
 	ModelNames []string                    `yaml:"model_names"`
 	Recipe     string                      `yaml:"recipe,omitempty"`
 	Targets    []CanonicalEntrypointTarget `yaml:"targets,omitempty"`
-	// ClientAuth stays out of the published schema until the Router enforces
-	// it on every request path; until then normalization rejects it.
-	ClientAuth *EntrypointClientAuth `yaml:"client_auth,omitempty" jsonschema:"-"`
+	// ClientAuth requires a Bearer key for every alias of this entrypoint.
+	ClientAuth *EntrypointClientAuth `yaml:"client_auth,omitempty"`
 	// Default marks the chat entrypoint of the default recipe, which serves
 	// the configuration's default routing. Several recipes need exactly one.
 	Default bool `yaml:"default,omitempty"`

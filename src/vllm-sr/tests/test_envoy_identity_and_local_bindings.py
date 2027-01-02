@@ -217,7 +217,6 @@ def test_delegated_credential_is_stripped_ahead_of_extproc(
 ):
     path = _write_config(tmp_path, ["model-a"])
     document = yaml.safe_load(path.read_text())
-    document["listeners"][0]["api_keys"] = ["listener-key"]
     if configured is not None:
         document["global"] = {
             "services": {"authz": {"delegated_credential": {"header": configured}}}

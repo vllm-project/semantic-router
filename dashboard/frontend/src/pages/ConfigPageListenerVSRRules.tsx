@@ -207,7 +207,7 @@ function RuleAppChoices({
 }
 
 // Asks the listener's rules about a sample as the plugins ask them, through
-// the Dashboard, which adds the listener's key on the server.
+// the authenticated Dashboard management transport.
 function TryRules({
   listener,
   app,

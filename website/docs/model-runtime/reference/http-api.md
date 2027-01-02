@@ -16,7 +16,7 @@ yourself.
 The following table describes the **worker** API. The frontend exposes
 `POST /v1/systemone` and `/v1/decisions`, and discovers published native models
 at `GET /v1/systemone/models`; requests use each deployment's public model
-name and the listener's API key and native grants. Chat model discovery remains
+name. Listener grants and entrypoint policies apply. Chat model discovery remains
 `GET /v1/models`. Worker-only classification, embedding, rerank and bundle
 endpoints are not automatically published by the frontend.
 

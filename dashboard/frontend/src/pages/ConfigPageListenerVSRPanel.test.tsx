@@ -59,7 +59,6 @@ const agentListener: Listener = {
   address: '0.0.0.0',
   port: 8899,
   timeout: '300s',
-  api_keys: ['client-key'],
   identity: { trust_headers: true },
   apis: {
     chat_completions: { models: ['auto'] },

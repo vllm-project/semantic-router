@@ -58,7 +58,7 @@ keep it under the 15 seconds the plugin gives the guard hook.
 
 `VSR_RUNTIME_URL` and `VSR_RUNTIME_MODEL` override the file, and `VSR_RUNTIME_TOKEN` is sent as
 a bearer token; keep the token out of `vsr.json`. `runtimeTokenEnv` names another variable to
-read the token from when `VSR_RUNTIME_TOKEN` is unset, for a listener with `api_keys`. Point
+read the token from when `VSR_RUNTIME_TOKEN` is unset, for a protected System One entrypoint. Point
 `runtimeUrl` at that listener's `/v1/decisions` and `runtimeModel` at the System One model it
 publishes to have one listener serve both Copilot CLI's calls and vSR's questions.
 

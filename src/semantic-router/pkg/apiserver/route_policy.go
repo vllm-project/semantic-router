@@ -6,6 +6,7 @@ package apiserver
 type RoutePermission string
 
 const (
+	PermModelDiscovery     RoutePermission = "models.discover"
 	PermHealthRead         RoutePermission = "health.read"
 	PermReadyRead          RoutePermission = "ready.read"
 	PermDocsRead           RoutePermission = "docs.read"

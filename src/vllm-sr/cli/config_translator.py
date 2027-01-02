@@ -16,7 +16,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
 import yaml
-from pydantic import ValidationError
 
 from cli.consts import (
     PLATFORM_CUDA,
@@ -26,7 +25,11 @@ from cli.consts import (
     VLLM_SR_CONTAINER_IMAGE_ROCM,
 )
 from cli.recipe_package import literal_credential_paths
-from cli.runtime_env_names import entrypoint_key_env_names, runtime_env_name_is_allowed
+from cli.runtime_env_names import (
+    entrypoint_key_env_names,
+    reject_listener_keys,
+    runtime_env_name_is_allowed,
+)
 from cli.utils import get_logger, load_config
 
 log = get_logger(__name__)
@@ -188,9 +191,17 @@ def _translate_config_section(user_config: dict, values: dict) -> None:
 def _validate_canonical_config(user_config: object) -> None:
     """Reject invalid or plaintext-secret config before any cluster mutation."""
 
+    from cli.models import validate_entrypoint_client_auth  # noqa: PLC0415
+
     if not isinstance(user_config, dict) or not user_config:
         raise ValueError("Kubernetes Router config must be a non-empty mapping")
-    _validate_entrypoint_client_auth(user_config.get("entrypoints"))
+    listeners = user_config.get("listeners")
+    if isinstance(listeners, list):
+        for index, listener in enumerate(listeners):
+            reject_listener_keys(listener, f"config.listeners[{index}]")
+    validate_entrypoint_client_auth(
+        user_config.get("entrypoints"), "config.entrypoints"
+    )
     config_bytes = yaml.safe_dump(user_config).encode("utf-8")
     credential_paths = literal_credential_paths(
         config_bytes,
@@ -201,24 +212,6 @@ def _validate_canonical_config(user_config: object) -> None:
             f"Kubernetes Router credential config.{credential_paths[0]} must use an "
             "uppercase, non-reserved environment reference such as ${CREDENTIAL_ENV}"
         )
-
-
-def _validate_entrypoint_client_auth(entrypoints: object) -> None:
-    if not isinstance(entrypoints, list):
-        return
-    from cli.models import EntrypointClientAuth  # noqa: PLC0415
-
-    for index, entrypoint in enumerate(entrypoints):
-        auth = entrypoint.get("client_auth") if isinstance(entrypoint, dict) else None
-        if auth is None:
-            continue
-        try:
-            EntrypointClientAuth.model_validate(auth)
-        except ValidationError:
-            raise ValueError(
-                f"config.entrypoints[{index}].client_auth must declare bearer_api_key "
-                "and distinct environment variable names in api_key_envs"
-            ) from None
 
 
 def _validate_profile_configmap_credentials(profile_values: object) -> None:

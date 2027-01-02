@@ -438,7 +438,6 @@ class TestConfigTranslator:
                         {
                             "name": "public",
                             "port": 8000,
-                            "api_keys": ["${LISTENER_API_KEY}"],
                         }
                     ],
                     "providers": {
@@ -507,9 +506,7 @@ class TestConfigTranslator:
         assert f"providers.models[0].{expected_path}" in str(exc.value)
         assert "lowercase_name" not in str(exc.value)
 
-    def test_listener_api_key_collection_requires_environment_references(
-        self, tmp_path
-    ):
+    def test_deployment_rejects_removed_listener_api_keys(self, tmp_path):
         canary = "listener-secret-canary"
         config = tmp_path / "config.yaml"
         config.write_text(
@@ -529,7 +526,9 @@ class TestConfigTranslator:
             encoding="utf-8",
         )
 
-        with pytest.raises(ValueError, match=r"listeners\[0\]\.api_keys\[1\]") as exc:
+        with pytest.raises(
+            ValueError, match=r"listeners\[0\]\.api_keys is removed"
+        ) as exc:
             translate_config_to_helm_values(str(config))
 
         assert canary not in str(exc.value)

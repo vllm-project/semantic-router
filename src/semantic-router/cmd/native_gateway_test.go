@@ -292,11 +292,6 @@ func TestNativeListenerBindingChangesNeedARestart(t *testing.T) {
 			}
 		})
 	}
-	keys := backendConfig(t, backend.URL)
-	keys.Listeners[0].APIKeys = []string{"fake-client-key"}
-	if _, err = manager.Apply(ctx, configsnapshot.Update{Origin: configsnapshot.Origin{Source: configsnapshot.SourceKubernetes}, Config: keys}); err != nil {
-		t.Fatalf("client keys change without a restart: %v", err)
-	}
 }
 
 func TestListenNativeBindsTheOverrideAddress(t *testing.T) {

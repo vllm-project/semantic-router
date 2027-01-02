@@ -69,7 +69,7 @@ vllm-sr serve --config config.yaml
 
 - 启动时会设置 `global.router.enabled`：每次不带 `-e` 的 `serve` 调用都启动 Router 模式；`-e` 启动 Engine 模式，并保留已保存的路由配置，但不初始化其信号或 Chat 后端。
 - Dashboard 显示这个启动模式，并独立管理模型部署。它不会切换模式。
-- 原生 API 在两种模式下都可用。监听器密钥和原生模型授权仍然生效。
+- 原生 API 在两种模式下都可用。入口认证策略和原生模型授权仍然生效。
 - 在 docker 目标上，除非 `--dashboard`、`--observability` 或 `--no-minimal` 要求更多，Engine 模式只启动 Router 容器。
 
 ## 内置功能无需配置 {#built-in-features-need-no-configuration}
@@ -196,7 +196,7 @@ global:
 
 - 用 `GET /v1/systemone/models` 发现已发布的原生模型，然后用那个 `model` ID 发送 `POST /v1/systemone` 或 `POST /v1/decisions`。
 - 部署使用其 Hub 制品 ID，除非你设置了 `public_name`；本地制品需要显式的公共名称。
-- 当客户端必须认证时，添加监听器的 `api_keys`。
+- 当客户端必须认证时，设置 `entrypoints[].client_auth`。
 - 原生授权与 Chat API 的 `listeners[].apis.<api>.models` 允许列表相互独立，在两种启动模式下都有效。替换或扩展模型时，已有授权保持不变；当你打算发布另一个模型时再更新它。
 
 完整的原生请求见[快速开始](../get-started/quickstart.md#3-send-a-request)。发布并不保证就绪；用 `vllm-sr instance --config config.yaml models` 检查。

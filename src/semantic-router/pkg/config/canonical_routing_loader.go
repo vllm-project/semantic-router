@@ -23,7 +23,7 @@ func ParseRoutingYAMLBytes(data []byte) (*RouterConfig, error) {
 	}
 
 	// A fragment's entrypoints face the same raw-field checks as a whole
-	// config's, such as the rejection of client_auth by its presence.
+	// config's, including checks before environment expansion.
 	if err := validateAndNormalizeRawConfig(raw); err != nil {
 		return nil, err
 	}

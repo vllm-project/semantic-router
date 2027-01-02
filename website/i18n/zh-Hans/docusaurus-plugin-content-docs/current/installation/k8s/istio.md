@@ -124,7 +124,7 @@ kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/
 kubectl apply -f https://raw.githubusercontent.com/vllm-project/semantic-router/refs/heads/main/deploy/kubernetes/istio/envoyfilter.yaml
 ```
 
-示例过滤器设置 `failure_mode_allow: true`，在 ExtProc 不可用时让 Envoy 继续其 HTTP 过滤器链。这并不保证请求能到达后端：所提供的路由要求 `x-vsr-route-model`，因此当 Router 未添加该头时，路由选择仍可能失败。真正的旁路需要刻意的兜底路由，这也会改变安全边界。当语义路由是授权或数据边界控制时，优先使用 fail-close 行为，并在生产使用前测试确切的中断路径。
+示例过滤器设置 `failure_mode_allow: false`。ExtProc 不可用或超时时，Envoy 会拒绝请求，防止绕过入口鉴权。
 
 ## 步骤 7：安装网关路由
 

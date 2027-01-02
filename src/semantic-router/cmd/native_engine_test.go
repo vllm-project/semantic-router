@@ -36,7 +36,7 @@ func TestEngineFrontendNativeInferenceNeedsNeitherRouterNorUpstream(t *testing.T
 	cfg := &config.RouterConfig{RouterOptions: config.RouterOptions{RouterEnabled: &disabled}}
 	cfg.DecisionModel = "primary"
 	cfg.ModelDeployments = map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Artifact: "example/vela", Endpoint: worker.URL, Model: "served"}}
-	cfg.Listeners = []config.Listener{{Name: "native", Port: 8899, APIKeys: []string{"key"}, APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"example/vela"}}}}}
+	cfg.Listeners = []config.Listener{{Name: "native", Port: 8899, APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"example/vela"}}}}}
 	if err := manager.Reconcile(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestEngineFrontendNativeInferenceNeedsNeitherRouterNorUpstream(t *testing.T
 	}{
 		{"/v1/systemone", "key", "example/vela", http.StatusOK},
 		{"/v1/decisions", "key", "example/vela", http.StatusOK},
-		{"/v1/systemone", "", "example/vela", http.StatusUnauthorized},
+		{"/v1/systemone", "", "example/vela", http.StatusOK},
 		{"/v1/systemone", "key", "undeclared", http.StatusForbidden},
 		{"/v1/chat/completions", "key", "example/vela", http.StatusNotFound},
 	} {

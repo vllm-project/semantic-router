@@ -24,7 +24,6 @@ import (
 
 const (
 	appliedProviderKey = "sk-test-applied-provider"
-	appliedGatewayKey  = "sk-test-applied-gateway"
 )
 
 // literalKeyConfig is a document a client applies with its keys written in it.
@@ -34,7 +33,6 @@ func literalKeyConfig(t *testing.T, decision string) string {
 	if err := yaml.Unmarshal(mustMarshalCanonicalConfigYAML(t, minimalDeployTestConfig(decision)), &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["listeners"].([]any)[0].(map[string]any)["api_keys"] = []any{appliedGatewayKey}
 	model := doc["providers"].(map[string]any)["models"].([]any)[0].(map[string]any)
 	model["backend_refs"].([]any)[0].(map[string]any)["api_key"] = appliedProviderKey
 	data, err := yaml.Marshal(doc)
@@ -116,7 +114,7 @@ func TestAppliedKeysStayOutOfTheConfigAndItsHistory(t *testing.T) {
 	putKeyConfig(t, server, literalKeyConfig(t, "newer_route"))
 
 	keyDir := filepath.Join(filepath.Dir(configPath), config.RouterKeyDir)
-	for _, key := range []string{appliedProviderKey, appliedGatewayKey} {
+	for _, key := range []string{appliedProviderKey} {
 		held := filesHolding(t, filepath.Dir(configPath), key)
 		if len(held) != 1 || filepath.Dir(held[0]) != keyDir {
 			t.Fatalf("%s is in %v, want only its key file in %s", key, held, keyDir)
@@ -126,25 +124,8 @@ func TestAppliedKeysStayOutOfTheConfigAndItsHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.VLLMEndpoints[0].APIKey != appliedProviderKey || strings.Join(cfg.Listeners[0].ClientKeys(), ",") != appliedGatewayKey {
+	if cfg.VLLMEndpoints[0].APIKey != appliedProviderKey {
 		t.Fatal("the Router does not read the stored keys")
-	}
-}
-
-func TestAnEnvoyRouterKeepsAppliedListenerKeys(t *testing.T) {
-	// Envoy holds the listener's keys, so they are already in the deployed config.
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(configPath, []byte(literalKeyConfig(t, "old_route")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server := &ClassificationAPIServer{configPath: configPath, gatewayMode: config.GatewayExtProc}
-	putKeyConfig(t, server, literalKeyConfig(t, "new_route"))
-	persisted, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(persisted, []byte(appliedGatewayKey)) || bytes.Contains(persisted, []byte(appliedProviderKey)) {
-		t.Fatalf("extproc: Envoy renders listener keys, the backend key moves:\n%s", persisted)
 	}
 }
 
@@ -186,8 +167,8 @@ func TestAConfigMapWithoutAKeySecretKeepsTheKeyAndWarns(t *testing.T) {
 	if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &result) != nil {
 		t.Fatalf("PUT status = %d: %s", response.Code, response.Body.String())
 	}
-	if len(result.Warnings) != 2 || result.Warnings[0].Code != "literal_key_kept" || bytes.Contains(response.Body.Bytes(), []byte(appliedProviderKey)) {
-		t.Fatalf("warnings = %+v, want both kept keys named without their values", result.Warnings)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "literal_key_kept" || bytes.Contains(response.Body.Bytes(), []byte(appliedProviderKey)) {
+		t.Fatalf("warnings = %+v, want the retained key named without their values", result.Warnings)
 	}
 	saved, err := client.CoreV1().ConfigMaps("router").Get(t.Context(), "router-config", metav1.GetOptions{})
 	if err != nil || !strings.Contains(saved.Data["config.yaml"], appliedProviderKey) {

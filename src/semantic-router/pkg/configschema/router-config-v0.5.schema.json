@@ -617,6 +617,9 @@
           },
           "type": "array"
         },
+        "client_auth": {
+          "$ref": "#/$defs/EntrypointClientAuth"
+        },
         "default": {
           "type": "boolean"
         },
@@ -2810,6 +2813,30 @@
         "deployment"
       ]
     },
+    "EntrypointClientAuth": {
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "bearer_api_key"
+          ]
+        },
+        "api_key_envs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "type",
+        "api_key_envs"
+      ]
+    },
     "EscalateAccept": {
       "properties": {
         "confidence": {
@@ -3720,18 +3747,6 @@
         },
         "timeout": {
           "type": "string"
-        },
-        "api_keys": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "api_key_files": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "apis": {
           "$ref": "#/$defs/ListenerAPIs",

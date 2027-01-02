@@ -111,13 +111,11 @@ def test_generated_engine_bootstrap_preserves_listener_settings():
     "overrides",
     [
         {"address": "127.0.0.1", "port": 9999},
-        {"api_keys": ["private-test-key"]},
         {"apis": {"chat_completions": {"models": ["vllm-sr/auto"]}}},
         {"apis": {"systemone": {"models": [MODEL]}}},
         {
             "address": "127.0.0.1",
             "port": 9999,
-            "api_keys": ["private-test-key"],
             "apis": {"systemone": {"models": [MODEL]}},
         },
     ],

@@ -12,11 +12,7 @@ import (
 	"github.com/vllm-project/semantic-router/dashboard/backend/setupmode"
 )
 
-// The Router rejects entrypoints[].client_auth by its presence until it
-// enforces the policy. A null value vanishes once decoded into the canonical
-// types, so the Dashboard must check the raw document instead of writing a
-// config without it.
-const clientAuthNotAvailable = "entrypoints[0].client_auth: entrypoint client authentication is not available yet"
+const invalidClientAuth = "entrypoints[0].client_auth: expected a bearer_api_key policy"
 
 func nullClientAuthEntrypoints() []map[string]interface{} {
 	return []map[string]interface{}{{"model_names": []string{"company/fast"}, "recipe": "default", "client_auth": nil}}
@@ -39,7 +35,7 @@ func TestConfigEditorRejectsNullClientAuth(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	UpdateConfigHandler(configPath, false, "")(response, request)
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), clientAuthNotAvailable) {
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), invalidClientAuth) {
 		t.Fatalf("save = %d %s, want the Router's client_auth rejection", response.Code, response.Body.String())
 	}
 	if after, _ := os.ReadFile(configPath); !bytes.Equal(after, before) {
@@ -61,7 +57,7 @@ func TestSetupRejectsNullClientAuth(t *testing.T) {
 	} {
 		response := httptest.NewRecorder()
 		handler(response, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload)))
-		if response.Code == http.StatusOK || !strings.Contains(response.Body.String(), clientAuthNotAvailable) {
+		if response.Code == http.StatusOK || !strings.Contains(response.Body.String(), invalidClientAuth) {
 			t.Fatalf("%s = %d %s, want the Router's client_auth rejection", path, response.Code, response.Body.String())
 		}
 	}
@@ -100,7 +96,7 @@ entrypoints:
 		bytes.Contains(encoded, []byte(secret)) {
 		t.Fatalf("config transport lost the references or leaked a value: %s", encoded)
 	}
-	if _, err := decodeYAMLTaggedBody[canonicalConfigTransport](bytes.NewReader(encoded)); err == nil || !strings.Contains(err.Error(), clientAuthNotAvailable) {
-		t.Fatalf("the write path must still enforce the publication gate, got %v", err)
+	if _, err := decodeYAMLTaggedBody[canonicalConfigTransport](bytes.NewReader(encoded)); err != nil {
+		t.Fatal(err)
 	}
 }

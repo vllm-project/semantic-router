@@ -4,7 +4,6 @@ package systemone
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,11 +113,6 @@ func handle(config *routerconfig.RouterConfig, listener *routerconfig.Listener, 
 			return
 		}
 
-		if !systemOneAuthorized(r, listener.ClientKeys()) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="vllm-semantic-router"`)
-			publicSystemOneError(w, 401, "invalid_api_key")
-			return
-		}
 		authorization := r.Header.Get("Authorization")
 		if r.Method == http.MethodGet {
 			models := publishedModels(config, published, clients.admission(authorization))
@@ -442,31 +436,6 @@ func SelectListener(listeners []routerconfig.Listener, name string) (*routerconf
 		return nil, errors.New("SystemOne is not published")
 	}
 	return selected, nil
-}
-
-func systemOneAuthorized(r *http.Request, keys []string) bool {
-	if len(keys) == 0 {
-		return true
-	} // Same explicit open-listener semantics as Chat.
-	value := r.Header.Get("Authorization")
-	var bearer string
-	if len(value) > 6 && (value[0] == 'B' || value[0] == 'b') && value[1:6] == "earer" {
-		bearer = strings.TrimLeft(value[6:], " \t\n\v\f\r")
-		if bearer == value[6:] {
-			bearer = ""
-		}
-	}
-	apiKey := r.Header.Get("Api-Key")
-	valid := 0
-	for _, key := range keys {
-		if bearer != "" {
-			valid |= subtle.ConstantTimeCompare([]byte(key), []byte(bearer))
-		}
-		if apiKey != "" {
-			valid |= subtle.ConstantTimeCompare([]byte(key), []byte(apiKey))
-		}
-	}
-	return valid == 1
 }
 
 func publicSystemOneError(w http.ResponseWriter, status int, code string) {

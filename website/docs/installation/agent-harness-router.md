@@ -18,7 +18,7 @@ by hand.
 | Address | The public inference listener, `http://localhost:8899` on a local stack. The management API and the Dashboard have other addresses. |
 | Protocol | Chat Completions (`/v1/chat/completions`), Responses (`/v1/responses`) or Messages (`/v1/messages`), matching the harness. Responses needs `global.services.response_api` and its store. |
 | Model | `vllm-sr/auto`, or another entrypoint `GET /v1/models` lists. A concrete provider model bypasses recipe routing. |
-| Key | The listener's API key, when it has `api_keys`. Backend credentials stay with the operator. |
+| Key | The entrypoint's API key, when it has `client_auth`. Backend credentials stay with the operator. |
 
 The harness's protocol and the backend's can differ, within the
 [protocol compatibility](protocol-compatibility) matrix. A free-form custom

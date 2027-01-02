@@ -188,6 +188,7 @@ func TestStandaloneEntrypointAdmitsOnlyItsClientKey(t *testing.T) {
 entrypoints:
   - model_names: [company/fast]
     recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [FAST_CLIENT_KEY]}
   - model_names: [company/public]
     recipe: default
 global:
@@ -204,8 +205,6 @@ global:
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The parser does not accept client_auth until every path enforces it.
-	cfg.Entrypoints[0].ClientAuth = &config.EntrypointClientAuth{Type: config.ClientAuthBearerAPIKey, APIKeyEnvs: []string{"FAST_CLIENT_KEY"}}
 	server, err := extproc.NewServer(path, 0, false, "", routerruntime.NewRegistry(cfg), extproc.WithConfigParts(upstreamPart(config.GatewayStandalone)))
 	if err != nil {
 		t.Fatal(err)

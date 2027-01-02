@@ -8,13 +8,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import pytest  # noqa: E402
 import yaml  # noqa: E402
 from cli.config_yaml import (  # noqa: E402
     RetypedStringScalar,
     _collect_retyped_strings,
     safe_load_router_config,
 )
-from cli.parser import parse_user_config  # noqa: E402
+from cli.parser import ConfigParseError, parse_user_config  # noqa: E402
 
 KEYWORDS = "recipes.0.signals.keywords.0.keywords"
 
@@ -205,7 +206,7 @@ def test_plain_token_counts_are_not_reported(tmp_path, caplog):
     assert "the Router reads plain" not in caplog.text
 
 
-def test_credential_fields_warn_without_the_value(tmp_path, caplog):
+def test_removed_listener_key_is_rejected_without_the_value(tmp_path, caplog):
     text = (
         "version: v0.5\n"
         "listeners:\n"
@@ -213,6 +214,18 @@ def test_credential_fields_warn_without_the_value(tmp_path, caplog):
         "    address: 0.0.0.0\n"
         "    port: 8888\n"
         "    api_keys: [1e3]\n"
+    )
+    with pytest.raises(
+        ConfigParseError, match=r"listeners\[0\].api_keys is removed"
+    ) as exc:
+        _parse(tmp_path, text, caplog)
+    for secret in ("1e3", "1000"):
+        assert secret not in str(exc.value) and secret not in caplog.text
+
+
+def test_credential_fields_warn_without_the_value(tmp_path, caplog):
+    text = (
+        "version: v0.5\n"
         "providers:\n"
         "  models:\n"
         "    - name: m\n"
@@ -233,7 +246,6 @@ def test_credential_fields_warn_without_the_value(tmp_path, caplog):
 
     backend = "providers.models.0.backend_refs.0"
     for path in (
-        "listeners.0.api_keys.0",
         f"{backend}.api_key",
         f"{backend}.headers.X-Auth",
     ):
@@ -241,7 +253,7 @@ def test_credential_fields_warn_without_the_value(tmp_path, caplog):
             f"{path}: the Router reads this plain value as a different text; "
             "quote it to keep the text" in caplog.text
         )
-    for secret in ("12e5", "1.2e+06", "0o17", "15", "1e3", "1000"):
+    for secret in ("12e5", "1.2e+06", "0o17", "15"):
         assert secret not in caplog.text
     # A field that is not a credential still shows its value.
     assert f'{KEYWORDS}.0: the Router reads plain y as "true"' in caplog.text

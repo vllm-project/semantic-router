@@ -155,22 +155,33 @@ func TestNativeGatewayHotReloadUnderLoadNeverSplitsARequest(t *testing.T) {
 }
 
 // A key rotated through the management API reaches the running standalone
-// listener without a restart: the old key gets 401 and the new one 200.
-func TestManagementAPIRotatesAStandaloneListenersKeys(t *testing.T) {
+// entrypoint without a restart: the old key gets 401 and the new one 200.
+func TestManagementAPIRotatesStandaloneEntrypointKeys(t *testing.T) {
 	backend := namedBackend("one")
 	defer backend.Close()
 	t.Setenv(configsnapshot.HistoryDirEnv, t.TempDir())
 	previous := modelservice.DefaultManager()
 	modelservice.SetDefault(nil)
 	t.Cleanup(func() { modelservice.SetDefault(previous) })
-	withKey := func(key string) string {
-		return strings.Replace(backendDocument(backend.URL, ""), "    port: 8899\n", "    port: 8899\n    api_keys: ["+key+"]\n", 1)
+	t.Setenv("OLD_CLIENT_KEY", "old-key")
+	t.Setenv("NEXT_CLIENT_KEY", "new-key")
+	t.Setenv("EMPTY_CLIENT_KEY", "")
+	withKey := func(env string) string {
+		return backendDocument(backend.URL, `    decisions:
+      - name: answer
+        rules: {operator: AND, conditions: []}
+        modelRefs: [{model: m}]
+entrypoints:
+  - model_names: [company/fast]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [`+env+`]}
+`)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(withKey("old-key")), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(withKey("OLD_CLIENT_KEY")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.ParseYAMLBytes([]byte(withKey("old-key")))
+	cfg, err := config.ParseYAMLBytes([]byte(withKey("OLD_CLIENT_KEY")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +219,7 @@ func TestManagementAPIRotatesAStandaloneListenersKeys(t *testing.T) {
 	defer front.Close()
 	chat := func(key string) int {
 		request, _ := http.NewRequest(http.MethodPost, front.URL+"/v1/chat/completions",
-			strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hello"}]}`))
+			strings.NewReader(`{"model":"company/fast","messages":[{"role":"user","content":"hello"}]}`))
 		request.Header.Set("Authorization", "Bearer "+key)
 		response, chatErr := http.DefaultClient.Do(request)
 		if chatErr != nil {
@@ -223,26 +234,44 @@ func TestManagementAPIRotatesAStandaloneListenersKeys(t *testing.T) {
 	}
 
 	configURL := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + "/api/v1/config"
-	read, _ := http.NewRequest(http.MethodGet, configURL, nil)
-	current, err := http.DefaultClient.Do(read)
-	if err != nil {
-		t.Fatal(err)
+	apply := func(env string) (int, string) {
+		t.Helper()
+		get, err := http.NewRequest(http.MethodGet, configURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := http.DefaultClient.Do(get)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = current.Body.Close()
+		if current.StatusCode != http.StatusOK || current.Header.Get("ETag") == "" {
+			t.Fatalf("read current config for rotation: status %d, ETag %q", current.StatusCode, current.Header.Get("ETag"))
+		}
+		body, _ := json.Marshal(map[string]string{"yaml": withKey(env)})
+		request, _ := http.NewRequest(http.MethodPut, configURL, bytes.NewReader(body))
+		request.Header.Set("If-Match", current.Header.Get("ETag"))
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var update struct {
+			ActivationStatus string `json:"activation_status"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&update); err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, update.ActivationStatus
 	}
-	_ = current.Body.Close()
-	body, _ := json.Marshal(map[string]string{"yaml": withKey("new-key")})
-	request, _ := http.NewRequest(http.MethodPut, configURL, bytes.NewReader(body))
-	request.Header.Set("If-Match", current.Header.Get("ETag"))
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
+	if code, status := apply("EMPTY_CLIENT_KEY"); code == http.StatusOK && status == "active" {
+		t.Fatal("an empty client key activated")
 	}
-	var update struct {
-		ActivationStatus string `json:"activation_status"`
+	if old, other := chat("old-key"), chat("new-key"); old != http.StatusOK || other != http.StatusUnauthorized {
+		t.Fatalf("after a rejected rotation got %d and %d, want 200 and 401", old, other)
 	}
-	_ = json.NewDecoder(response.Body).Decode(&update)
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK || update.ActivationStatus != "active" {
-		t.Fatalf("the key rotation got %d, activation %q", response.StatusCode, update.ActivationStatus)
+	if code, status := apply("NEXT_CLIENT_KEY"); code != http.StatusOK || status != "active" {
+		t.Fatalf("the key rotation got %d, activation %q", code, status)
 	}
 	if old, rotated := chat("old-key"), chat("new-key"); old != http.StatusUnauthorized || rotated != http.StatusOK {
 		t.Fatalf("after the rotation the old key got %d and the new key %d, want 401 and 200", old, rotated)

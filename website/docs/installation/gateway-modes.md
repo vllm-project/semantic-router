@@ -38,6 +38,11 @@ same upstream request and the same response transformations in either. The
 [design](../proposals/standalone-mode#differences-from-envoy-mode) lists the few
 deliberate differences, such as the `x-envoy-*` headers that only Envoy adds.
 
+The maintained Envoy configurations set `failure_mode_allow: false`. If Envoy
+cannot reach the Router's ExtProc service or processing times out, affected
+requests fail, including requests to public entrypoints. Monitor ExtProc
+availability and latency when deploying this mode.
+
 :::note Upgrading
 Earlier releases always put Envoy in front of the Router. Standalone is now the
 default; `vllm-sr serve --gateway extproc` restores Envoy ingress.
@@ -62,15 +67,9 @@ See the [release note](../release-notes/standalone-mode).
   idle connection stays open; it does not bound a response the backend is
   still streaming. A request body is limited to 500 MiB and a listener to
   50,000 connections, the limits of the Envoy template.
-- **API keys:** with `api_keys` or `api_key_files` set, a client sends one of
-  them as `Authorization: Bearer <key>` or `api-key: <key>`; other requests get
-  an OpenAI-style 401. The key is removed before the request reaches a
-  provider. An `api_keys` entry written as `"${NAME}"` reads the key from the
-  environment, and each `api_key_files` file holds one key, read at every load
-  (see
-  [Keep credentials out of configuration](security-hardening#keep-credentials-out-of-configuration)).
-  `--gateway extproc` refuses `api_key_files`: the CLI writes the keys into the
-  Envoy configuration, reading each `"${NAME}"` key from its environment.
+- **Client authentication.** Configure [entrypoint Bearer keys](../tutorials/global/entrypoints#protect-an-entrypoint)
+  for protected aliases. Both gateways pass the credential to the Router.
+  Enforce listener-wide restrictions at the deployment gateway.
 - **Model allow-list:** with `models` set, the listener accepts only those
   request models (see [Model allow-list](#model-allow-list)).
 - **TLS:** `tls` serves the listener over TLS 1.2 or later, with HTTP/2 or
@@ -130,7 +129,7 @@ See the [release note](../release-notes/standalone-mode).
   same host only.
 - **Reloads:** the Router reloads its config in place. A change to a listener's
   address, port, timeout or `tls` paths, or a new or removed listener, is
-  rejected as `restart_required` until the Router restarts; API keys, `apis`
+  rejected as `restart_required` until the Router restarts; `apis`
   with their model allow-lists, and identity trust reload in place.
 - **Shutdown:** on SIGTERM, `GET /ready` answers 503, the listeners stop
   accepting connections, and every HTTP/2 connection, h2c included, gets a
@@ -140,9 +139,9 @@ See the [release note](../release-notes/standalone-mode).
 ### Model allow-list
 
 An API's `models` in a listener's `apis` lists the only request `model` values
-it accepts there. Use it
-to give a public key access to the router's auto model and nothing else, while
-an internal listener keeps every model:
+it accepts there. In this example the public listener accepts only
+`vllm-sr/auto`, while the internal listener accepts every model. Both listeners
+require a valid entrypoint key for `vllm-sr/auto`.
 
 ```yaml
 listeners:
@@ -152,16 +151,19 @@ listeners:
   - name: public
     address: 0.0.0.0
     port: 8899
-    api_keys: ["${WORKSHOP_KEY}"]
     apis:
       chat_completions: {models: [vllm-sr/auto]}
       responses: {models: [vllm-sr/auto]}
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [WORKSHOP_KEY]}
 ```
 
 - Names match exactly (case-sensitive, after trimming the request value), and
   aliases are not expanded: list every name clients may send. Empty or absent,
   the listener accepts every model.
-- The check runs after the API key check and before any signal, cache or
+- The allow-list check runs after entrypoint authentication and before any signal, cache or
   decision, on the model the Router parsed for routing. Any other model the
   Router serves, including a provider model that would otherwise pass
   through, gets `403` with `{"error": {"code": "model_not_allowed", ...}}` in

@@ -147,12 +147,12 @@ func TestEachSnapshotKeepsTheClientPolicyItWasCompiledWith(t *testing.T) {
 func TestSecretsOfDifferentOwnersNeverCollide(t *testing.T) {
 	t.Setenv("TEST_HOSTED_KEY", "hosted-secret-value")
 	t.Setenv("CODING_KEY", "coding-secret-value")
-	for _, provider := range []string{"entrypoint/chat/coding-auto", "listener/public"} {
+	for _, provider := range []string{"entrypoint/chat/coding-auto", "cluster/hosted-model"} {
 		t.Run(provider, func(t *testing.T) {
 			cfg := parseTestConfig(t, strings.ReplaceAll(testDocument, "hosted-model", provider))
 			cfg.Entrypoints[1].ClientAuth = bearerAuth("CODING_KEY")
 			resources := compileTest(t, cfg)
-			for _, name := range []string{"cluster/" + provider, "listener/public", "entrypoint/chat/coding-auto"} {
+			for _, name := range []string{"cluster/" + provider, "entrypoint/chat/coding-auto"} {
 				mustGet(t, resources, KindSecret, name)
 			}
 		})

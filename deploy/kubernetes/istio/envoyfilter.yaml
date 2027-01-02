@@ -29,7 +29,7 @@ spec:
           mutation_rules:
             allow_expression:
               regex: "^x-envoy-(upstream-rq-timeout-ms|upstream-rq-per-try-timeout-ms|max-retries|retry-on|retriable-status-codes)$"
-          failure_mode_allow: true
+          failure_mode_allow: false
           allow_mode_override: true
           message_timeout: 300s
           processing_mode:

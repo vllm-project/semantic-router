@@ -163,42 +163,6 @@ static_resources:
                 - remove: {{ header | tojson }}
                 {% endfor %}
           {% endif %}
-          {% if listener.api_keys %}
-          - name: envoy.filters.http.lua
-            typed_config:
-              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute
-          - name: envoy.filters.http.lua
-            typed_config:
-              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
-              inline_code: |
-                local VALID_KEYS = {
-                {% for key in listener.api_keys %}
-                  ["{{ key }}"] = true,
-                {% endfor %}
-                }
-                function envoy_on_request(request_handle)
-                  local auth = request_handle:headers():get("authorization") or
-                               request_handle:headers():get("Authorization") or ""
-                  local token = string.match(auth, "^[Bb]earer%s+(.+)$")
-                  if not (token and VALID_KEYS[token]) then
-                    -- Azure OpenAI clients send the key in api-key instead.
-                    token = request_handle:headers():get("api-key")
-                  end
-                  if token and VALID_KEYS[token] then
-                    -- The listener credential authenticates the Router client;
-                    -- it is never an upstream provider credential.
-                    request_handle:headers():remove("authorization")
-                    request_handle:headers():remove("api-key")
-                    return
-                  end
-                  request_handle:respond(
-                    {[":status"] = "401",
-                     ["content-type"] = "application/json",
-                     ["www-authenticate"] = "Bearer realm=\"vllm-semantic-router\""},
-                    "{\"error\":{\"message\":\"Unauthorized: missing or invalid API key\",\"type\":\"authentication_error\",\"code\":\"invalid_api_key\"}}"
-                  )
-                end
-          {% endif %}
           # Names this listener to the Router in x-vsr-listener, which replaces
           # a client's value; the Router applies the listener's apis. The
           # default listener of a config without listeners is not known to the
@@ -234,6 +198,7 @@ static_resources:
           - name: envoy.filters.http.ext_proc
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+              failure_mode_allow: false
               allow_mode_override: true
               grpc_service:
                 envoy_grpc:

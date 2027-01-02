@@ -176,7 +176,7 @@ func listenNative(cfg *config.RouterConfig, bindAddress string, base gateway.Opt
 		}
 		bound = append(bound, &nativeListener{name: spec.Name, server: gateway.NewServer(handler, serverOpts), handler: handler, listener: ln})
 		logging.ComponentEvent("router", "standalone_listener_started", map[string]interface{}{
-			"listener": spec.Name, "address": ln.Addr().String(), "api_keys": len(spec.ClientKeys()) > 0,
+			"listener": spec.Name, "address": ln.Addr().String(),
 			"apis": spec.ServedAPIs(), "tls": serverOpts.TLS != nil,
 		})
 	}
@@ -264,8 +264,7 @@ func logAccess(record gateway.AccessRecord) {
 }
 
 // nativeServing pins one router generation per request: its routing pipeline,
-// the upstream set its configuration snapshot owns, and the listener's keys
-// from the same snapshot.
+// and the upstream set owned by the same snapshot.
 type nativeServing struct {
 	pin    func() (*extproc.Lease, error)
 	engine routing.Options
@@ -291,7 +290,6 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 	serving := gateway.Serving{
 		SystemOne:       systemone.ForClients(cfg, systemone.HandlerWithRules(cfg, nativeListener, systemone.ServingInvoker(cfg, listener, nativeRouter, local, remote, models), rules, systemone.ClientAuth{Served: lease.Snapshot.ClientAuth(), Active: lease.ActiveClientAuth})),
 		RoutingDisabled: !cfg.RoutingEnabled(),
-		APIKeys:         listenerAPIKeys(cfg, listener),
 		IdentityHeaders: []string{
 			cfg.Authz.Identity.GetUserIDHeader(), cfg.Authz.Identity.GetUserGroupsHeader(),
 			cfg.Authz.DelegatedCredential.GetHeader(),
@@ -309,13 +307,6 @@ func (s nativeServing) Pin(_ context.Context, listener string) (gateway.Serving,
 		serving.Upstream = set
 	}
 	return serving, lease.Release, nil
-}
-
-func listenerAPIKeys(cfg *config.RouterConfig, name string) []string {
-	if listener, ok := cfg.ListenerByName(name); ok {
-		return listener.ClientKeys()
-	}
-	return nil
 }
 
 // applyListenerAPIs gives serving the named listener's API grant: the APIs it

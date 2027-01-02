@@ -136,7 +136,7 @@ func TestForwardedNativeActionCannotEnterAnotherRoutingChain(t *testing.T) {
 		"remote": {APIFormat: config.APIFormatSystemOne},
 		"local":  {APIFormat: config.APIFormatSystemOne, Deployment: "primary"},
 	}
-	listener := &config.Listener{APIKeys: []string{"key"}, APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"auto", "remote", "local"}}}}
+	listener := &config.Listener{APIs: config.ListenerAPIs{"systemone": {Schema: "vllm-sr/4.0", Models: []string{"auto", "remote", "local"}}}}
 	for _, tc := range []struct {
 		model, key string
 		status     int
@@ -144,7 +144,7 @@ func TestForwardedNativeActionCannotEnterAnotherRoutingChain(t *testing.T) {
 		{"auto", "key", http.StatusConflict},
 		{"remote", "key", http.StatusConflict},
 		{"local", "key", http.StatusOK},
-		{"local", "", http.StatusUnauthorized},
+		{"local", "", http.StatusOK},
 	} {
 		t.Run(tc.model+tc.key, func(t *testing.T) {
 			calls := 0
@@ -166,7 +166,7 @@ func TestForwardedNativeActionCannotEnterAnotherRoutingChain(t *testing.T) {
 
 func TestPublicNativeEntrypointNeedsItsOwnListenerGrant(t *testing.T) {
 	cfg := &config.RouterConfig{Entrypoints: []config.EntrypointMapping{{API: config.SystemOneAPI, ModelNames: []string{"vllm-sr/auto"}, Recipe: "native"}}}
-	listener := &config.Listener{APIKeys: []string{"key"}, APIs: config.ListenerAPIs{"chat_completions": {Models: []string{"vllm-sr/auto"}}, "systemone": {Schema: "vllm-sr/4.0", Models: []string{"another"}}}}
+	listener := &config.Listener{APIs: config.ListenerAPIs{"chat_completions": {Models: []string{"vllm-sr/auto"}}, "systemone": {Schema: "vllm-sr/4.0", Models: []string{"another"}}}}
 	calls := 0
 	invoke := func(_ context.Context, target string, _ json.RawMessage) (int, []byte, error) {
 		calls++

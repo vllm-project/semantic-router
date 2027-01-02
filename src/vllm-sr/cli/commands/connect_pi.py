@@ -57,7 +57,7 @@ def pi(
         # Pi runs the key command itself, or sends its own login in place of a key
         token, from_env = "", False
     else:
-        base._require_key(doc, base_url, from_env, api_key_env, False)
+        base._require_key(doc, base_url, from_env, api_key_env, False, model)
     key = base._key("pi", key_command, login, env, Path.cwd(), check or not dry_run)
     live = base._from_running_router(router_config, base_url) and bool(
         key or not key_command

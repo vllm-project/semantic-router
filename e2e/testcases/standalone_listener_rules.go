@@ -18,12 +18,11 @@ import (
 const (
 	standaloneRulesService = "semantic-router"
 	standaloneRulesPort    = "8898"
-	standaloneRulesKey     = "e2e-rules-key"
 )
 
 func init() {
 	pkgtestcases.Register("standalone-listener-rules", pkgtestcases.TestCase{
-		Description: "A listener's listing names its guard and redact rules without their patterns, POST /v1/systemone/rules matches guard rules and returns merged redact spans in code points, and a call without the key is refused",
+		Description: "A listener's listing names its guard and redact rules without their patterns, POST /v1/systemone/rules matches guard rules and returns merged redact spans in code points without model credentials",
 		Tags:        []string{"standalone", "systemone", "vsr", "rules"},
 		Fn:          testStandaloneListenerRules,
 	})
@@ -51,9 +50,8 @@ func testStandaloneListenerRules(ctx context.Context, client *kubernetes.Clients
 	}
 	defer session.Close()
 	client30 := session.HTTPClient(30 * time.Second)
-	key := map[string]string{"Authorization": "Bearer " + standaloneRulesKey}
 
-	listing, err := fixtures.DoGETRequestWithHeaders(ctx, client30, session.URL("/v1/systemone/models"), key)
+	listing, err := fixtures.DoGETRequest(ctx, client30, session.URL("/v1/systemone/models"))
 	if err != nil {
 		return err
 	}
@@ -79,7 +77,7 @@ func testStandaloneListenerRules(ctx context.Context, client *kubernetes.Clients
 		return fmt.Errorf("the listing publishes a rule's pattern or recipe: %s", truncateString(string(listing.Body), 600))
 	}
 
-	guard, err := askListenerRules(ctx, session, key, "guard", "psql --host=prod-db.internal -c 'select 1'", "ls -la")
+	guard, err := askListenerRules(ctx, session, "guard", "psql --host=prod-db.internal -c 'select 1'", "ls -la")
 	if err != nil {
 		return err
 	}
@@ -88,7 +86,7 @@ func testStandaloneListenerRules(ctx context.Context, client *kubernetes.Clients
 		return fmt.Errorf("guard answered %+v, want prod_database on the first part only under revision %s", guard, listed.VSR.Rules.Revision)
 	}
 
-	redact, err := askListenerRules(ctx, session, key, "redact", "계정 E-104233 paid 99887766")
+	redact, err := askListenerRules(ctx, session, "redact", "계정 E-104233 paid 99887766")
 	if err != nil {
 		return err
 	}
@@ -97,29 +95,20 @@ func testStandaloneListenerRules(ctx context.Context, client *kubernetes.Clients
 		return fmt.Errorf("redact spans = %s, want the employee ID and the number in code points, the overlap merged", spans)
 	}
 
-	refused, err := fixtures.DoPOSTRequest(ctx, client30, session.URL("/v1/systemone/rules"), map[string]any{
-		"app": "guard", "parts": []map[string]string{{"id": "p", "text": "ls"}},
-	})
-	if err != nil {
-		return err
-	}
-	if refused.StatusCode != 401 {
-		return fmt.Errorf("a rules call without the listener's key answered %d", refused.StatusCode)
-	}
 	if opts.SetDetails != nil {
 		opts.SetDetails(map[string]interface{}{"revision": guard.Revision, "redact_spans": string(spans)})
 	}
 	return nil
 }
 
-func askListenerRules(ctx context.Context, session *fixtures.ServiceSession, key map[string]string, app string, texts ...string) (listenerRulesAnswer, error) {
+func askListenerRules(ctx context.Context, session *fixtures.ServiceSession, app string, texts ...string) (listenerRulesAnswer, error) {
 	parts := make([]map[string]string, len(texts))
 	for i, text := range texts {
 		parts[i] = map[string]string{"id": fmt.Sprintf("p%d", i+1), "text": text}
 	}
 	var answer listenerRulesAnswer
-	response, err := fixtures.DoPOSTRequestWithHeaders(ctx, session.HTTPClient(30*time.Second), session.URL("/v1/systemone/rules"),
-		map[string]any{"app": app, "parts": parts}, key)
+	response, err := fixtures.DoPOSTRequest(ctx, session.HTTPClient(30*time.Second), session.URL("/v1/systemone/rules"),
+		map[string]any{"app": app, "parts": parts})
 	if err != nil {
 		return answer, err
 	}

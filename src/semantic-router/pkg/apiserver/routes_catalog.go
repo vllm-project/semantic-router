@@ -210,7 +210,7 @@ func apiOpenAIDataRoutes() []apiRoute {
 	return []apiRoute{
 		managedRoute(
 			EndpointMetadata{Path: "/v1/models", Method: "GET", Description: "List OpenAI-compatible models visible to the caller"},
-			routePolicy{Permission: PermConfigRead, Sensitivity: SensitivityConfig},
+			routePolicy{Permission: PermModelDiscovery, Sensitivity: SensitivityPublic},
 			(*ClassificationAPIServer).handleOpenAIModels,
 			jsonResponse[publicmodels.OpenAIModelList](http.StatusOK, "Model listing, with an empty data array if no model is visible"),
 			responseHeaders(http.StatusOK, map[string]OpenAPIHeader{

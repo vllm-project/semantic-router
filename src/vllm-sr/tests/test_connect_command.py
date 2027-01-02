@@ -546,7 +546,21 @@ def test_codex_findings_cover_only_the_models_the_entrypoint_reaches():
     assert not signature("vllm-sr/chat")
 
 
-def test_router_check_reads_the_connected_entrypoints_own_losses():
+def _serve_config(monkeypatch, doc):
+    client = importlib.import_module("cli.router_management_client")
+    monkeypatch.setattr(
+        client.RouterManagementClient,
+        "get_config",
+        lambda self: client.RouterResponse(payload=doc),
+    )
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_router_check_reads_the_connected_entrypoints_own_losses(
+    tmp_path, monkeypatch, local
+):
+    monkeypatch.setenv("CODEX_ALIAS", "vllm-sr/codex")
+    alias = "vllm-sr/codex" if local else "$CODEX_ALIAS"
     session = {
         "enabled": True,
         "adaptation": {"enabled": False},
@@ -557,11 +571,20 @@ def test_router_check_reads_the_connected_entrypoints_own_losses():
     doc["entrypoints"] = [
         {"model_names": ["vllm-sr/claude-code"], "recipe": "default", "default": True},
         {
-            "model_names": ["vllm-sr/codex"],
+            "model_names": ["$CODEX_ALIAS"],
             "recipe": "default",
             "allow_lossy_translation": [],
         },
     ]
+    config = tmp_path / "config.yaml"
+    doc["listeners"] = [{"port": 8899}]
+    if local:
+        config.write_text(yaml.safe_dump(doc))
+    else:
+        _serve_config(monkeypatch, doc)
+    command = importlib.import_module("cli.commands.connect")
+    with click.Context(click.Command("connect")):
+        _, doc = command._gateway(config, None)
 
     def needs(model):
         return rc.check_router_config(doc, "claude-code", model)
@@ -569,15 +592,15 @@ def test_router_check_reads_the_connected_entrypoints_own_losses():
     # an entrypoint without a list takes the global one
     assert needs("vllm-sr/claude-code") == []
     # its own list replaces the global one, and the advice names the entrypoint
-    (finding,) = needs("vllm-sr/codex")
+    (finding,) = needs(alias)
     assert finding.need.startswith("tools.defer_loading")
     assert finding.snippet == (
-        "entrypoints:\n  - model_names: [vllm-sr/codex]\n"
+        f"entrypoints:\n  - model_names: [{alias}]\n"
         "    allow_lossy_translation: [tools.defer_loading]"
     )
     doc["entrypoints"][1]["allow_lossy_translation"] = ["tools.defer_loading"]
     doc["global"]["router"]["allow_lossy_translation"] = []
-    assert needs("vllm-sr/codex") == []
+    assert needs(alias) == []
     (finding,) = needs("vllm-sr/claude-code")
     assert finding.snippet.startswith("global:")
 
@@ -2111,6 +2134,8 @@ class FakeCodexPlugins:
 
 
 def _codex_env(tmp_path, monkeypatch, codex):
+    for name in ("VSR_RUNTIME_MODEL", "VSR_RUNTIME_URL", "VSR_RUNTIME_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
     command = importlib.import_module("cli.commands.connect")
     monkeypatch.setattr(command, "_probe", lambda *args: None)
     monkeypatch.chdir(tmp_path)
@@ -2202,26 +2227,184 @@ def test_a_codex_plugin_that_does_not_install_is_not_reported_as_set_up(
     assert ["codex", "plugin", "add", "vsr@vllm-sr"] not in codex.ran
 
 
-def test_a_keyed_listener_names_its_key_variable_to_the_codex_plugin(
+PROTECTED_SYSTEM_ONE = """version: v0.5
+listeners:
+  - name: http
+    port: 8899
+    apis:
+      chat_completions: {}
+      responses: {}
+      messages: {}
+      systemone: {models: [native/private, native/public]}
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+  - api: systemone
+    model_names: [native/private]
+    recipe: native
+    client_auth: {type: bearer_api_key, api_key_envs: [NATIVE_KEY]}
+  - api: systemone
+    model_names: [native/public]
+    recipe: native
+"""
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "codex"])
+def test_connect_checks_only_the_system_one_model_the_plugin_will_use(
+    tmp_path, monkeypatch, harness
+):
+    if harness == "codex":
+        plugin = FakeCodexPlugins(installed=True)
+        _codex_env(tmp_path, monkeypatch, plugin)
+    else:
+        plugin = FakeClaudePlugins(installed=True)
+        _vsr_claude_env(tmp_path, monkeypatch, plugin)
+    monkeypatch.delenv("VSR_RUNTIME_TOKEN", raising=False)
+    monkeypatch.delenv("PLUGIN_KEY", raising=False)
+    config = tmp_path / "config.yaml"
+    config.write_text(PROTECTED_SYSTEM_ONE)
+    args = ["connect", harness, "--api-key-env", "PLUGIN_KEY", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "native/private" in result.output and "$PLUGIN_KEY" in result.output
+    assert "--no-vsr" in result.output
+    for name in ("settings.json", "vllm-sr.config.toml", "vsr.json", hc.MANIFEST):
+        assert not (tmp_path / name).exists()
+    assert not any(argv[-1] == "--values-stdin" for argv in plugin.ran)
+
+    result = CliRunner().invoke(main, [*args, "--no-vsr"])
+    assert result.exit_code == 0, result.output
+    config.write_text(
+        PROTECTED_SYSTEM_ONE.replace(
+            "[native/private, native/public]", "[native/public, native/private]"
+        )
+    )
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "native/public" in result.output
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["", "http://localhost:8899/v1/decisions", "http://127.0.0.1:8899/v1/decisions/"],
+)
+def test_codex_checks_the_protected_runtime_override_before_writing(
+    tmp_path, monkeypatch, url
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_MODEL", "native/private")
+    monkeypatch.setenv("VSR_RUNTIME_URL", url)
+    (tmp_path / "config.yaml").write_text(
+        PROTECTED_SYSTEM_ONE.replace(
+            "[native/private, native/public]", "[native/public, native/private]"
+        )
+    )
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 1, result.output
+    assert "native/private" in result.output and "VSR_RUNTIME_TOKEN" in result.output
+    for name in ("vllm-sr.config.toml", "vsr.json", hc.MANIFEST):
+        assert not (tmp_path / name).exists()
+
+
+def test_codex_public_runtime_override_leaves_the_saved_default_alone(
     tmp_path, monkeypatch
 ):
     _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
-    monkeypatch.setenv("VLLM_SR_API_KEY", "listener-key")
-    (tmp_path / "config.yaml").write_text(
-        "listeners:\n  - port: 8899\n    api_keys: [listener-key]\n"
-        "    apis:\n      systemone:\n        models: [vela3-lite]\n"
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_MODEL", "native/public")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "VSR_RUNTIME_MODEL" in result.output
+    assert (
+        json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"]
+        == "native/private"
     )
-    result = CliRunner().invoke(
-        main, ["connect", "codex", "--base-url", "http://localhost:8899", "--yes"]
+
+
+@pytest.mark.parametrize("with_chat_key", [False, True])
+def test_codex_external_runtime_does_not_inherit_local_policy_or_chat_key(
+    tmp_path, monkeypatch, with_chat_key
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    args = ["connect", "codex", "--yes"]
+    if with_chat_key:
+        # Reconnecting must clear a previously saved gateway key reference.
+        monkeypatch.setenv("VLLM_SR_API_KEY", "chat-only-fixture")
+        assert CliRunner().invoke(main, args).exit_code == 0
+        assert "runtimeTokenEnv" in (tmp_path / "vsr.json").read_text()
+    monkeypatch.setenv(
+        "VSR_RUNTIME_URL", "http://localhost:8790/v1/decisions?probe=fixture"
     )
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    held = (tmp_path / "vsr.json").read_text()
+    assert json.loads(held)["runtimeUrl"] == "http://localhost:8899/v1/decisions"
+    assert "runtimeTokenEnv" not in held
+    assert "VSR_RUNTIME_URL" in result.output and "VSR_RUNTIME_TOKEN" in result.output
+    assert "probe=fixture" not in result.output + held
+    assert "chat-only-fixture" not in result.output + held
+    if with_chat_key:
+        assert "VLLM_SR_API_KEY" in (tmp_path / "vllm-sr.config.toml").read_text()
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_connect_checks_the_system_one_model_before_writing(
+    tmp_path, monkeypatch, local
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("NATIVE_ALIAS", "native/private")
+    config = PROTECTED_SYSTEM_ONE.replace("native/private", "$NATIVE_ALIAS")
+    if local:
+        (tmp_path / "config.yaml").write_text(config)
+    else:
+        _serve_config(monkeypatch, yaml.safe_load(config))
+    expected = "native/private" if local else "$NATIVE_ALIAS"
+    args = ["connect", "codex", "--no-serve", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert f"needs a key for System One model {expected}" in result.output
+    assert not (tmp_path / hc.MANIFEST).exists()
+    assert not (tmp_path / "vsr.json").exists()
+
+    monkeypatch.setenv("VSR_RUNTIME_TOKEN", "plugin-only-fixture")
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads((tmp_path / "vsr.json").read_text())["runtimeModel"] == expected
+
+
+def test_codex_plugin_can_use_its_own_runtime_token(tmp_path, monkeypatch):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("VSR_RUNTIME_TOKEN", "plugin-only-fixture")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
+    assert result.exit_code == 0, result.output
+    held = (tmp_path / "vsr.json").read_text()
+    assert json.loads(held)["runtimeModel"] == "native/private"
+    assert "plugin-only-fixture" not in held + result.output
+    assert "runtimeTokenEnv" not in held
+
+
+def test_a_protected_entrypoint_names_its_key_variable_to_the_codex_plugin(
+    tmp_path, monkeypatch
+):
+    _codex_env(tmp_path, monkeypatch, FakeCodexPlugins(installed=True))
+    monkeypatch.setenv("VLLM_SR_API_KEY", "client-key-fixture")
+    (tmp_path / "config.yaml").write_text(PROTECTED_SYSTEM_ONE)
+    result = CliRunner().invoke(main, ["connect", "codex", "--yes"])
     assert result.exit_code == 0, result.output
     held = (tmp_path / "vsr.json").read_text()
     assert json.loads(held)["runtimeTokenEnv"] == "VLLM_SR_API_KEY"
-    assert "listener-key" not in held
+    assert "client-key-fixture" not in held
     assert (
         "Codex and its vSR plugin read the key from $VLLM_SR_API_KEY" in result.output
     )
-    # a listener without a key, later: the variable named for the first one goes
+    # Connecting to a public model later clears the previous key reference.
     monkeypatch.delenv("VLLM_SR_API_KEY")
     (tmp_path / "config.yaml").write_text(
         "listeners:\n  - port: 8899\n    apis:\n      systemone:\n        models: [vela3-lite]\n"
@@ -2252,7 +2435,7 @@ def test_the_codex_plugin_reads_turns_from_the_management_api_the_stack_publishe
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "codex"])
-def test_a_keyed_listener_without_its_key_is_refused_before_writing(
+def test_a_protected_entrypoint_without_its_key_is_refused_before_writing(
     tmp_path, monkeypatch, harness
 ):
     home = tmp_path / "home"
@@ -2263,7 +2446,7 @@ def test_a_keyed_listener_without_its_key_is_refused_before_writing(
     config = tmp_path / "router.yaml"
     config.write_text(
         "version: v0.5\nlisteners:\n"
-        "  - {name: http, address: 127.0.0.1, port: 8899, api_keys: [listener-key]}\n"
+        "  - {name: http, address: 127.0.0.1, port: 8899}\nentrypoints:\n  - model_names: [vllm-sr/auto]\n    recipe: default\n    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}\n"
     )
     args = ["connect", harness, "--config", str(config), "--no-vsr", "--yes"]
     result = CliRunner().invoke(main, args)
@@ -2271,6 +2454,221 @@ def test_a_keyed_listener_without_its_key_is_refused_before_writing(
     assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
     # a key written before stays: nothing is replaced with a placeholder
     assert not home.exists()
+
+
+def _assert_claude_key_preserved(tmp_path, monkeypatch, config, model, error):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: pytest.fail("unexpected probe"))
+    (tmp_path / "config.yaml").write_text(config)
+    settings = tmp_path / "settings.json"
+    before = '{"env": {"ANTHROPIC_AUTH_TOKEN": "existing"}}\n'
+    settings.write_text(before)
+
+    args = ["connect", "claude-code", "--model", model, "--no-serve", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert settings.read_text() == before
+    assert not (tmp_path / hc.MANIFEST).exists()
+    assert result.exit_code == 1, result.output
+    assert error in result.output
+
+
+@pytest.mark.parametrize("field", ["api_keys", "api_key_files"])
+def test_connect_rejects_removed_listener_keys_before_writing(
+    tmp_path, monkeypatch, field
+):
+    config = f"""listeners:
+  - port: 8899
+  - port: 8900
+    {field}: [legacy]
+"""
+    _assert_claude_key_preserved(
+        tmp_path,
+        monkeypatch,
+        config,
+        "vllm-sr/auto",
+        f"listeners[1].{field} is removed",
+    )
+
+
+@pytest.mark.parametrize(
+    "alias, model",
+    [(None, "chat/ok"), ("", " chat/ok "), (" chat/custom ", "chat/custom")],
+)
+def test_connect_checks_the_expanded_entrypoint_before_writing(
+    tmp_path, monkeypatch, alias, model
+):
+    if alias is None:
+        monkeypatch.delenv("CHAT_ALIAS", raising=False)
+    else:
+        monkeypatch.setenv("CHAT_ALIAS", alias)
+    config = """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: ["${CHAT_ALIAS:-chat/ok}"]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+"""
+    _assert_claude_key_preserved(
+        tmp_path,
+        monkeypatch,
+        config,
+        model,
+        "takes an API key and $VLLM_SR_API_KEY is not set",
+    )
+
+
+@pytest.mark.parametrize("role", ["review_model", "memory_model"])
+def test_codex_checks_the_secondary_model_of_an_expanded_alias(
+    tmp_path, monkeypatch, harness_bin, role
+):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("CHAT_ALIAS", "chat/session")
+    monkeypatch.setenv("SECONDARY_ALIAS", " chat/private ")
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: pytest.fail("unexpected probe"))
+    (tmp_path / "config.yaml").write_text(
+        f"""listeners:
+  - port: 8899
+entrypoints:
+  - model_names: ["$CHAT_ALIAS"]
+    recipe: default
+    {role}: "$SECONDARY_ALIAS"
+  - model_names: ["$SECONDARY_ALIAS"]
+    recipe: private
+    client_auth: {{type: bearer_api_key, api_key_envs: [CLIENT_KEY]}}
+"""
+    )
+    args = [
+        "connect",
+        "codex",
+        "--model",
+        "chat/session",
+        "--no-serve",
+        "--no-vsr",
+        "--yes",
+    ]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+    assert not home.exists()
+
+
+def test_codex_without_a_catalog_only_needs_the_memory_key(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
+    monkeypatch.setenv("MEMORY_ALIAS", "")
+    monkeypatch.setenv("LITERAL", "unrelated")
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    review_model: "$$LITERAL"
+    memory_model: "$MEMORY_ALIAS"
+  - model_names: ["$$LITERAL"]
+    recipe: private
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+"""
+    )
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--dry-run"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert 'extract_model = "vllm-sr/auto"' in result.output
+
+    monkeypatch.setenv("MEMORY_ALIAS", "$LITERAL")
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 1, result.output
+    assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
+
+
+def test_codex_writes_resolved_review_and_memory_models(
+    tmp_path, monkeypatch, harness_bin
+):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("VLLM_SR_API_KEY", "client-key-fixture")
+    monkeypatch.setenv("REVIEW_ALIAS", " chat/review ")
+    monkeypatch.delenv("MEMORY_ALIAS", raising=False)
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: [])
+    (tmp_path / "config.yaml").write_text(
+        """listeners:
+  - port: 8899
+entrypoints:
+  - model_names: [vllm-sr/auto]
+    recipe: default
+    review_model: "$REVIEW_ALIAS"
+    memory_model: "${MEMORY_ALIAS:-chat/memory}"
+  - model_names: ["$REVIEW_ALIAS", "${MEMORY_ALIAS:-chat/memory}"]
+    recipe: private
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
+recipes:
+  - name: private
+    decisions:
+      - name: private
+        modelRefs: [{model: local}]
+providers:
+  models:
+    - {name: local, context_window_size: 32768}
+"""
+    )
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    profile = (home / "vllm-sr.config.toml").read_text()
+    assert 'env_key = "VLLM_SR_API_KEY"' in profile
+    assert 'extract_model = "chat/memory"' in profile
+    assert 'consolidation_model = "chat/memory"' in profile
+    catalog = json.loads((home / "vllm-sr.models.json").read_text())["models"]
+    assert catalog[0]["auto_review_model_override"] == "chat/review"
+    assert [(m["slug"], m["context_window"]) for m in catalog[1:]] == [
+        ("chat/review", 32768),
+        ("chat/memory", 32768),
+    ]
+    assert "client-key-fixture" not in profile + json.dumps(catalog) + result.output
+
+
+def test_codex_keeps_model_names_from_management_api_literal(
+    tmp_path, monkeypatch, harness_bin
+):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("REVIEW_ALIAS", "host-review")
+    monkeypatch.setenv("MEMORY_ALIAS", "host-memory")
+    monkeypatch.setattr(rc, "probe_gateway", lambda *_: [])
+    doc = {
+        "listeners": [{"port": 8899}],
+        "entrypoints": [
+            {
+                "model_names": ["vllm-sr/auto"],
+                "recipe": "default",
+                "review_model": "$REVIEW_ALIAS",
+                "memory_model": "${MEMORY_ALIAS:-fallback}",
+            }
+        ],
+    }
+    _serve_config(monkeypatch, doc)
+    args = ["connect", "codex", "--no-serve", "--no-vsr", "--yes"]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    profile = (home / "vllm-sr.config.toml").read_text()
+    catalog = (home / "vllm-sr.models.json").read_text()
+    assert 'extract_model = "${MEMORY_ALIAS:-fallback}"' in profile
+    assert 'consolidation_model = "${MEMORY_ALIAS:-fallback}"' in profile
+    assert (
+        json.loads(catalog)["models"][0]["auto_review_model_override"]
+        == "$REVIEW_ALIAS"
+    )
+    for value in ("host-review", "host-memory"):
+        assert value not in profile + catalog + result.output
 
 
 def test_a_second_run_with_nothing_to_change_writes_nothing(
@@ -4407,14 +4805,16 @@ def test_pi_takes_chatgpt_for_codex_before_chatgpt_for_the_api(tmp_path):
     assert hp.login(tmp_path, "anthropic") is None
 
 
-def test_pi_refuses_a_key_of_its_own_and_a_keyed_listener_without_one(
+def test_pi_refuses_a_key_of_its_own_and_a_protected_entrypoint_without_one(
     tmp_path, gateway, pi_home, monkeypatch
 ):
     url, seen, _ = gateway
     _homes(tmp_path, monkeypatch)
     monkeypatch.delenv("VLLM_SR_API_KEY", raising=False)
     config = tmp_path / "pi.yaml"
-    config.write_text("listeners:\n  - {port: 8899, api_keys: [listener-key]}\n")
+    config.write_text(
+        "listeners:\n  - {port: 8899}\nentrypoints:\n  - model_names: [vllm-sr/auto]\n    recipe: default\n    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}\n"
+    )
     result = CliRunner().invoke(main, ["connect", "pi", "--config", str(config)])
     assert result.exit_code == 1
     assert "takes an API key and $VLLM_SR_API_KEY is not set" in result.output
@@ -5214,20 +5614,39 @@ def test_codex_memories_ask_the_gateway_for_their_models(
     assert 'memories.consolidation_model="vllm-sr/auto"' in launch
 
 
+_KEY_REFUSAL_MESSAGE = (
+    "Authentication failed. The model takes an API key, which the request "
+    "must present as Authorization: Bearer <key>."
+)
+
+
 @pytest.mark.parametrize(
-    "error, client_key",
+    "harness, error, client_key",
     [
-        # the listener, on a key it does not hold
+        # a protected entrypoint with a missing or invalid key
         (
+            "codex",
             {
-                "message": "Unauthorized: missing or invalid API key",
+                "message": _KEY_REFUSAL_MESSAGE,
                 "type": "authentication_error",
                 "code": "invalid_api_key",
             },
             True,
         ),
+        # Messages carries the error type and message, without an OpenAI code.
+        (
+            "claude-code",
+            {"type": "authentication_error", "message": _KEY_REFUSAL_MESSAGE},
+            True,
+        ),
+        (
+            "claude-code",
+            {"type": "authentication_error", "message": "authentication failed"},
+            False,
+        ),
         # the Router past it, holding no key for the backend
         (
+            "codex",
             {
                 "message": "authentication failed",
                 "type": "authentication_error",
@@ -5237,6 +5656,7 @@ def test_codex_memories_ask_the_gateway_for_their_models(
         ),
         # the backend itself, on the key the Router sent it
         (
+            "codex",
             {
                 "message": "Incorrect API key provided: sk-up***",
                 "type": "invalid_request_error",
@@ -5246,8 +5666,13 @@ def test_codex_memories_ask_the_gateway_for_their_models(
         ),
     ],
 )
-def test_a_failed_probe_says_what_failed_in_words(error, client_key):
-    body = json.dumps({"error": error}).encode()
+def test_a_failed_probe_says_what_failed_in_words(harness, error, client_key):
+    envelope = {"error": error}
+    path = "/v1/responses"
+    if harness == "claude-code":
+        envelope["type"] = "error"
+        path = "/v1/messages"
+    body = json.dumps(envelope).encode()
 
     class Refuses(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -5262,14 +5687,15 @@ def test_a_failed_probe_says_what_failed_in_words(error, client_key):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Refuses)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
-    refused = rc.basic_reply(url, "codex", "vllm-sr/auto", "sk-wrong")
+    refused = rc.basic_reply(url, harness, "vllm-sr/auto", "sk-wrong")
     server.shutdown()
     server.server_close()
+    assert f"{url}{path}" in refused.detail
     assert f"HTTP 401 {body.decode()}" in refused.detail
     assert ("the gateway did not accept the key" in refused.detail) is client_key
-    down = rc.basic_reply(url, "codex", "vllm-sr/auto", "sk-wrong")
+    down = rc.basic_reply(url, harness, "vllm-sr/auto", "sk-wrong")
     assert down.detail == (
-        f"{url}/v1/responses: no connection (Connection refused)."
+        f"{url}{path}: no connection (Connection refused)."
         " Is the gateway running there?"
     )
 

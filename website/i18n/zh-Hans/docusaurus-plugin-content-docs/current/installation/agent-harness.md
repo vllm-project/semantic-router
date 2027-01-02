@@ -14,11 +14,15 @@ translation:
 
 Agent harness 仍然负责自己的 agent 循环、工具和任务状态；Router 为它的每次调用选择模型。`vllm-sr connect <harness>` 用一条命令把 harness 指向 Router 的入口 `vllm-sr/auto`：先展示要改动的 harness 设置，经你同意后写入，还可以检查连接、撤销改动。
 
-**开始之前，** 需要一个正在运行、每个决策都已绑定模型的 Router，也就是完成[快速开始：Router 模式](quickstart.md)后的状态。如果 Router 的 listener 需要 API 密钥，先导出它：
+**开始之前，** 需要一个正在运行、每个决策都已绑定模型的 Router，也就是完成[快速开始：Router 模式](quickstart.md)后的状态。如果所选入口需要 API 密钥，先导出它：
 
 ```bash
-export VLLM_SR_API_KEY=<the listener's API key>
+export VLLM_SR_API_KEY='<your entrypoint key>'
 ```
+
+为 Claude Code 或 Codex 配置 vSR 插件时，`connect` 还会检查插件将调用的本地 System One 模型，默认是所选 listener 发布的第一个模型。即使 Chat 入口公开，该模型受保护时也需要密钥。缺少所需密钥时，`connect` 会在写入设置前停止。使用 `--no-vsr` 可跳过插件设置。插件无法运行 `--key-command`，使用该选项也会跳过插件设置。
+
+Codex 插件优先使用 `VSR_RUNTIME_TOKEN`。如果设置了 `VSR_RUNTIME_MODEL`，`connect codex` 会检查该模型，同时保留 `vsr.json` 中的默认模型。如果运行 `connect` 时 `VSR_RUNTIME_URL` 指向其他服务，`connect` 会跳过本地模型的密钥检查，并清除插件对网关密钥变量的引用。该服务需要密钥时，请为插件设置 `VSR_RUNTIME_TOKEN`。更改运行时地址或模型后，请重新运行 `connect codex`。
 
 ## 从配方开始 {#start-from-a-recipe}
 
@@ -115,7 +119,9 @@ vllm-sr connect deepseek-harness --check
 dsh web
 ```
 
-connect 把 `vllm-sr` provider 写入 `web` profile 的补丁文件 `~/.dsh/profiles/web/cordis.patch.yml`；`--profile headless` 则接入 `dsh headless`。dsh 必须有密钥，所以如果 listener 不需要密钥，把 `VLLM_SR_API_KEY` 设为任意值即可。
+connect 把 `vllm-sr` provider 写入 `web` profile 的补丁文件 `~/.dsh/profiles/web/cordis.patch.yml`。使用 `--profile headless` 可接入 `dsh headless`。
+
+即使连接公开入口，dsh 也需要密钥。如果未设置 `VLLM_SR_API_KEY`，connect 会为该入口打印带占位值的启动命令，例如 `VLLM_SR_API_KEY=vllm-sr-no-key dsh web`。如果入口需要鉴权，请在运行 connect 前将该入口的密钥导出为 `VLLM_SR_API_KEY`，并在启动 dsh 时保留该环境变量。
 
 ## Antigravity {#antigravity}
 
@@ -139,7 +145,7 @@ connect 在 `~/.gemini/config/config.json` 中打开 Antigravity 的网关模式
 
 | 你看到的情况 | 解决方法 |
 | --- | --- |
-| `401`，或 "missing or invalid API key" | 把 listener 当前的密钥导出为 `VLLM_SR_API_KEY`，再运行一次 connect。`vllm-sr connect status` 会说明网关是否接受这个密钥。 |
+| `401 invalid_api_key` | 把所选入口当前的密钥导出为 `VLLM_SR_API_KEY`，再运行一次 connect。`vllm-sr connect status` 会说明网关是否接受这个密钥。 |
 | "Connection refused"，或 Codex 一直显示 "Reconnecting" | 启动 Router（`vllm-sr serve`），或用正确的 `--config`、`--base-url` 重新接入。 |
 | `404 model_not_found` | harness 请求了 Router 没有发布的模型，常见原因是项目自己的设置。见 [harness 自行选择的模型名](agent-harness-router#model-names-the-harness-picks-itself)。 |
 | "Prompt is too long"，或 `context_length_exceeded` | 配方的模型变化后重新运行 connect，或传入 `--context-window`。 |

@@ -24,6 +24,11 @@ from cli.harness_connect import MAX_OUTPUT_TOKENS
 from cli.model_catalog import DEFAULT_CHANNEL, _load_catalog_document
 from cli.model_catalog_types import ModelCatalogError
 from cli.models import _fallback_duration_seconds
+from cli.runtime_env_names import (
+    configured_model_names,
+    entrypoint_api,
+    matches_entrypoint,
+)
 from cli.runtime_stack import resolve_runtime_stack
 
 # Each harness's identity headers, by the names this module has always given them.
@@ -328,7 +333,7 @@ def system_one_models(doc: dict | None, gateway: str | None = None) -> list[str]
             port -= resolve_runtime_stack().port_offset
         listeners = [one for one in listeners if str(one.get("port")) == str(port)]
     first = listeners[0] if listeners else None
-    return [str(m) for m in _get(first, "apis", "systemone", "models") or []]
+    return configured_model_names(_get(first, "apis", "systemone", "models"))
 
 
 def entrypoint_models(doc: dict, model: str) -> list[str] | None:
@@ -347,9 +352,7 @@ def _own_losses(doc: dict, router: dict, model: str | None) -> dict:
     allow_lossy_translation replaces the global list for its requests."""
     for entrypoint in doc.get("entrypoints") or []:
         if (
-            isinstance(entrypoint, dict)
-            and entrypoint.get("api") in (None, "", "chat")
-            and model in (entrypoint.get("model_names") or [])
+            matches_entrypoint(entrypoint, model)
             and entrypoint.get("allow_lossy_translation") is not None
         ):
             return {
@@ -378,14 +381,10 @@ def _entrypoint_recipes(doc: dict, model: str) -> list[dict] | None:
     chat = [
         e
         for e in doc.get("entrypoints") or []
-        if isinstance(e, dict) and e.get("api") in (None, "", "chat")
+        if isinstance(e, dict) and entrypoint_api(e) == "chat"
     ]
     matched_names = next(
-        (
-            _entrypoint_target_recipes(e)
-            for e in chat
-            if model in (e.get("model_names") or [])
-        ),
+        (_entrypoint_target_recipes(e) for e in chat if matches_entrypoint(e, model)),
         None,
     )
     if matched_names is None and model == "vllm-sr/auto":
@@ -1163,7 +1162,10 @@ def _post(url: str, headers: dict, body: dict, timeout: float):
         ) as response:
             if response.status_code != requests.codes.ok:
                 problem = f"HTTP {response.status_code} {response.text[:300]}"
-                if _refused_key(response.text):
+                if (
+                    response.status_code == requests.codes.unauthorized
+                    and _refused_key(response.text)
+                ):
                     problem = f"the gateway did not accept the key ({problem})"
                 return response, None, problem
             if body.get("stream"):
@@ -1183,22 +1185,31 @@ def _post(url: str, headers: dict, body: dict, timeout: float):
         return None, None, str(exc)
 
 
-# The listener's answer to a client key it does not hold, the same from the Envoy
-# template and the Router's own listener. A 401 from past it, the Router's when it
-# cannot present the backend's credential or a backend's own, says something else,
-# even with the same code.
-LISTENER_REFUSAL = {
-    "code": "invalid_api_key",
-    "message": "Unauthorized: missing or invalid API key",
-}
+# Only the Router's entrypoint denial identifies a client credential problem.
+# A provider can send the same error code or type with a different message.
+ENTRYPOINT_REFUSAL_MESSAGE = (
+    "Authentication failed. The model takes an API key, which the request "
+    "must present as Authorization: Bearer <key>."
+)
 
 
 def _refused_key(text: str) -> bool:
     try:
-        error = json.loads(text).get("error")
+        envelope = json.loads(text)
+        error = envelope.get("error")
     except (ValueError, AttributeError):
         return False
-    return isinstance(error, dict) and LISTENER_REFUSAL.items() <= error.items()
+    if (
+        not isinstance(error, dict)
+        or error.get("message") != ENTRYPOINT_REFUSAL_MESSAGE
+    ):
+        return False
+    if "code" in error:
+        return error["code"] == "invalid_api_key"
+    # Messages uses an error envelope with no OpenAI error code.
+    return (
+        envelope.get("type") == "error" and error.get("type") == "authentication_error"
+    )
 
 
 def _result(name: str, url: str, response, problem: str, detail: str) -> ProbeResult:

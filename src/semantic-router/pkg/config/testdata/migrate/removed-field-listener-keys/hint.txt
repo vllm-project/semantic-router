@@ -1,0 +1,1 @@
+listeners[public].api_keys: removed_field: listener client keys are removed; run `vllm-sr config migrate` (entrypoints[].client_auth or access control at the deployment gateway)

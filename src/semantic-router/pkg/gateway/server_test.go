@@ -372,27 +372,6 @@ func TestServerFallsBackToHTTP1ForH2CUpgrade(t *testing.T) {
 		}
 	})
 
-	t.Run("enforces listener api_keys over HTTP/1.1 fallback", func(t *testing.T) {
-		p := &fakeProcessor{}
-		u := &fakeUpstream{resp: okUpstream(`{"ok":true}`, http.Header{"Content-Type": {"application/json"}})}
-		addr, stop := serveForTest(t, newTestHandler(t, p, u, "secret-key"), ServerOptions{})
-		defer stop()
-
-		unauthReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
-			upgradeHeaders + "Content-Length: 13\r\n\r\n" + `{"model":"m"}`
-		res := sendRawRequest(t, addr, unauthReq)
-		if res.status != http.StatusUnauthorized || res.proto != "HTTP/1.1" {
-			t.Fatalf("unauthenticated upgrade = %s %d, want HTTP/1.1 401", res.proto, res.status)
-		}
-
-		authReq := "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n" +
-			upgradeHeaders + "Authorization: Bearer secret-key\r\nContent-Length: 13\r\n\r\n" + `{"model":"m"}`
-		res = sendRawRequest(t, addr, authReq)
-		if res.status != http.StatusOK || res.proto != "HTTP/1.1" || res.body != `{"ok":true}` {
-			t.Fatalf("authenticated upgrade = %s %d %q", res.proto, res.status, res.body)
-		}
-	})
-
 	t.Run("rejects oversized body early without buffering", func(t *testing.T) {
 		for _, tc := range []struct {
 			name  string

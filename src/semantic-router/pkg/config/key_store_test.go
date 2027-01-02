@@ -11,8 +11,6 @@ const storedKeysConfig = `version: v0.5
 listeners:
   - name: http
     port: 8899
-    # clients send this key
-    api_keys: [gateway-key-one, "${GATEWAY_KEY}"]
 providers:
   models:
     - name: gpt
@@ -37,61 +35,47 @@ recipes:
 
 func TestStoringKeysWritesReferencesAPlanCanCompare(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "provider-keys")
-	save, err := StoreLiteralKeys([]byte(storedKeysConfig), KeyDir{Dir: dir}, true, true)
+	save, err := StoreLiteralKeys([]byte(storedKeysConfig), KeyDir{Dir: dir}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stored := save.Data
-	for _, key := range []string{"gateway-key-one", "provider-key-one"} {
+	for _, key := range []string{"provider-key-one"} {
 		if strings.Contains(string(stored), key) {
 			t.Fatalf("the stored document holds %s:\n%s", key, stored)
 		}
 	}
-	for _, kept := range []string{"${GATEWAY_KEY}", "api_key: ${OPENAI_API_KEY}", "# clients send this key"} {
+	for _, kept := range []string{"api_key: ${OPENAI_API_KEY}"} {
 		if !strings.Contains(string(stored), kept) {
 			t.Fatalf("the stored document lost %q:\n%s", kept, stored)
 		}
 	}
-	t.Setenv("GATEWAY_KEY", "gateway-key-env")
 	cfg, err := ParseYAMLBytes(stored)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if keys := strings.Join(cfg.Listeners[0].ClientKeys(), ","); keys != "gateway-key-env,gateway-key-one" {
-		t.Fatalf("client keys = %s", keys)
 	}
 	if auth := cfg.ModelConfig["gpt"].AuthoredModel.BackendRefs[0].Auth; auth == nil || filepath.Dir(auth.APIKeyFile) != dir {
 		t.Fatalf("backend auth = %+v, want a file in %s", auth, dir)
 	}
 
 	// A plan stores nothing, and reads a key already stored as the save did.
-	plan, err := StoreLiteralKeys([]byte(storedKeysConfig), KeyDir{Dir: dir}, false, true)
+	plan, err := StoreLiteralKeys([]byte(storedKeysConfig), KeyDir{Dir: dir}, false)
 	if planned := plan.Data; err != nil || string(planned) != string(stored) {
 		t.Fatalf("plan = %s (%v), want the stored document", plan.Data, err)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 2 {
+	if err != nil || len(entries) != 1 {
 		t.Fatalf("key files = %v (%v), want one per key", entries, err)
 	}
 	fresh := strings.Replace(storedKeysConfig, "provider-key-one", "provider-key-two", 1)
-	if plan, err = StoreLiteralKeys([]byte(fresh), KeyDir{Dir: dir}, false, true); err != nil || !strings.Contains(string(plan.Data), "api_key: provider-key-two") || len(plan.Kept) != 0 {
+	if plan, err = StoreLiteralKeys([]byte(fresh), KeyDir{Dir: dir}, false); err != nil || !strings.Contains(string(plan.Data), "api_key: provider-key-two") || len(plan.Kept) != 0 {
 		t.Fatalf("a plan must keep a key it has not stored, without a warning: %s (%v)", plan.Data, err)
 	}
 }
 
-func TestListenerKeysStayForAnEnvoyListener(t *testing.T) {
-	save, err := StoreLiteralKeys([]byte(storedKeysConfig), KeyDir{Dir: t.TempDir()}, true, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(save.Data), "gateway-key-one") || strings.Contains(string(save.Data), "provider-key-one") {
-		t.Fatalf("extproc renders listener keys into Envoy; only the backend key moves:\n%s", save.Data)
-	}
-}
-
 func TestADocumentWithoutLiteralKeysComesBackAsWritten(t *testing.T) {
-	document := []byte(strings.NewReplacer("api_key: provider-key-one", "auth: {api_key_env: OPENAI_API_KEY}", "gateway-key-one, ", "").Replace(storedKeysConfig))
-	save, err := StoreLiteralKeys(document, KeyDir{Dir: t.TempDir()}, true, true)
+	document := []byte(strings.NewReplacer("api_key: provider-key-one", "auth: {api_key_env: OPENAI_API_KEY}").Replace(storedKeysConfig))
+	save, err := StoreLiteralKeys(document, KeyDir{Dir: t.TempDir()}, true)
 	if err != nil || string(save.Data) != string(document) {
 		t.Fatalf("stored = %s (%v), want the document unchanged", save.Data, err)
 	}
@@ -131,37 +115,24 @@ func TestKeyFilesAreSharedOnlyWithTheGroupServeNames(t *testing.T) {
 	}
 }
 
-// The Router expands only uppercase names, so ${gateway_key} is a literal key
-// and must move; a reference with a default stays; $$ is a literal $.
 func TestStoringKeysReadsReferencesAsTheRouterDoes(t *testing.T) {
-	document := strings.Replace(storedKeysConfig, `api_keys: [gateway-key-one, "${GATEWAY_KEY}"]`,
-		`api_keys: ["${gateway_key}", "${GATEWAY_KEY:-gateway-fallback}", "pay$$key"]`, 1)
-	dir := t.TempDir()
-	save, err := StoreLiteralKeys([]byte(document), KeyDir{Dir: dir}, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored := save.Data
-	if strings.Contains(string(stored), "${gateway_key}") || strings.Contains(string(stored), "pay$$key") || !strings.Contains(string(stored), "${GATEWAY_KEY:-gateway-fallback}") {
-		t.Fatalf("stored document:\n%s", stored)
-	}
-	cfg, err := ParseYAMLBytes(stored)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if keys := strings.Join(cfg.Listeners[0].ClientKeys(), ","); keys != "gateway-fallback,${gateway_key},pay$key" {
-		t.Fatalf("client keys = %s, want what the Router read from the original", keys)
+	for _, literal := range []string{"${provider_key}", "pay$$key"} {
+		document := strings.NewReplacer("provider-key-one", literal, "${OPENAI_API_KEY}", "${OPENAI_API_KEY:-fallback}").Replace(storedKeysConfig)
+		save, err := StoreLiteralKeys([]byte(document), KeyDir{Dir: t.TempDir()}, true)
+		if err != nil || strings.Contains(string(save.Data), literal) || !strings.Contains(string(save.Data), "${OPENAI_API_KEY:-fallback}") {
+			t.Fatalf("expected only the valid reference to remain, got %v", err)
+		}
 	}
 }
 
 func TestAKeyWithSurroundingSpaceIsStoredOnce(t *testing.T) {
 	document := []byte(strings.Replace(storedKeysConfig, "api_key: provider-key-one", `api_key: " provider-key-one "`, 1))
 	dir := t.TempDir()
-	save, err := StoreLiteralKeys(document, KeyDir{Dir: dir}, true, true)
+	save, err := StoreLiteralKeys(document, KeyDir{Dir: dir}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := StoreLiteralKeys(document, KeyDir{Dir: dir}, false, true)
+	plan, err := StoreLiteralKeys(document, KeyDir{Dir: dir}, false)
 	if err != nil || string(plan.Data) != string(save.Data) {
 		t.Fatalf("plan after the save = %s (%v), want the saved document", plan.Data, err)
 	}
@@ -170,14 +141,13 @@ func TestAKeyWithSurroundingSpaceIsStoredOnce(t *testing.T) {
 func TestAnAnchoredKeyMovesWithItsAliases(t *testing.T) {
 	document := strings.Replace(storedKeysConfig, "api_key: provider-key-one", "api_key: &openai provider-key-one", 1)
 	document = strings.Replace(document, "api_key: ${OPENAI_API_KEY}", "api_key: *openai", 1)
-	save, err := StoreLiteralKeys([]byte(document), KeyDir{Dir: filepath.Join(t.TempDir(), "keys")}, true, true)
+	save, err := StoreLiteralKeys([]byte(document), KeyDir{Dir: filepath.Join(t.TempDir(), "keys")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(save.Data), "provider-key-one") {
 		t.Fatalf("stored document holds the key:\n%s", save.Data)
 	}
-	t.Setenv("GATEWAY_KEY", "gateway-key-env")
 	if _, err = ParseYAMLBytes(save.Data); err != nil {
 		t.Fatalf("the stored document no longer loads: %v\n%s", err, save.Data)
 	}
@@ -206,17 +176,16 @@ func (s *environmentStore) Ref(key string, create bool) (KeyRef, bool, error) {
 func (s *environmentStore) Remove(KeyRef) error { return nil }
 
 func TestAKeyMovedIntoANewEnvironmentEntryWarnsThatAProcessReadsItAtStart(t *testing.T) {
-	save, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, true, true)
+	save, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	warnings := save.Warnings()
-	if len(warnings) != 2 || warnings[0].Code != "key_environment_restart_required" {
+	if len(warnings) != 1 || warnings[0].Code != "key_environment_restart_required" {
 		t.Fatalf("warnings = %+v, want one per moved environment key", warnings)
 	}
-	if warnings[0].Field != "providers.models[gpt].backend_refs[openai].api_key" ||
-		warnings[1].Field != "listeners[http].api_keys[0]" {
-		t.Fatalf("warning fields = %q, %q", warnings[0].Field, warnings[1].Field)
+	if warnings[0].Field != "providers.models[gpt].backend_refs[openai].api_key" {
+		t.Fatalf("warning field = %q", warnings[0].Field)
 	}
 	for _, warning := range warnings {
 		if strings.Contains(warning.Message, "key-one") {
@@ -224,19 +193,19 @@ func TestAKeyMovedIntoANewEnvironmentEntryWarnsThatAProcessReadsItAtStart(t *tes
 		}
 	}
 	// A plan stores nothing, so it warns about nothing it did not move.
-	plan, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, false, true)
+	plan, err := StoreLiteralKeys([]byte(storedKeysConfig), &environmentStore{}, false)
 	if err != nil || len(plan.Warnings()) != 0 {
 		t.Fatalf("plan warnings = %+v (%v), want none", plan.Warnings(), err)
 	}
 }
 
 func TestAKeyTheStoreCannotTakeStaysWithAWarning(t *testing.T) {
-	save, err := StoreLiteralKeys([]byte(storedKeysConfig), keepingStore{}, true, true)
+	save, err := StoreLiteralKeys([]byte(storedKeysConfig), keepingStore{}, true)
 	if err != nil || string(save.Data) != storedKeysConfig {
 		t.Fatalf("save = %s (%v), want the document as written", save.Data, err)
 	}
 	warnings := save.Warnings()
-	if len(warnings) != 2 || warnings[0].Field != "providers.models[gpt].backend_refs[openai].api_key" || warnings[1].Field != "listeners[http].api_keys[0]" {
+	if len(warnings) != 1 || warnings[0].Field != "providers.models[gpt].backend_refs[openai].api_key" {
 		t.Fatalf("warnings = %+v", warnings)
 	}
 	for _, warning := range warnings {
@@ -244,7 +213,7 @@ func TestAKeyTheStoreCannotTakeStaysWithAWarning(t *testing.T) {
 			t.Fatalf("a warning exposes the key: %+v", warning)
 		}
 	}
-	if plan, _ := StoreLiteralKeys([]byte(storedKeysConfig), keepingStore{}, false, true); len(plan.Kept) != 0 {
+	if plan, _ := StoreLiteralKeys([]byte(storedKeysConfig), keepingStore{}, false); len(plan.Kept) != 0 {
 		t.Fatal("a plan warns about a key it does not store")
 	}
 }
@@ -256,7 +225,8 @@ func TestADiscardedSaveRemovesOnlyTheKeysItStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	save, err := StoreLiteralKeys([]byte(storedKeysConfig), store, true, true)
+	document := strings.Replace(storedKeysConfig, "${OPENAI_API_KEY}", "provider-key-two", 1)
+	save, err := StoreLiteralKeys([]byte(document), store, true)
 	if err != nil {
 		t.Fatal(err)
 	}

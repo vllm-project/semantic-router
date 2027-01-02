@@ -167,7 +167,7 @@ name the image you mean ([Run a specific image](https://vllm-sr.ai/install/agent
 then validate again.
 
 - Keep `address: 127.0.0.1` unless the user wants the API on the network;
-  then also set the listener's `api_keys`
+  then protect the deployment gateway and configure `entrypoints[].client_auth` for private names
   ([Gateway Modes](https://vllm-sr.ai/docs/installation/gateway-modes)).
 - For a hosted API, follow
   [Configure models](https://vllm-sr.ai/docs/installation/model-configuration):
@@ -329,7 +329,7 @@ System One API and the model runtime), and `--dashboard`, `--observability` or
 `--no-minimal` add the rest. Without `-e`, every invocation starts Router mode.
 
 The frontend publishes `POST /v1/systemone` and `GET /v1/systemone/models`
-according to `listeners[].systemone.models` and the listener's API keys. A body
+according to `listeners[].apis.systemone.models` and entrypoint policies. A body
 is a standard request (`state` and `questions`) or a batch (`states`, a map of
 named standard requests), never both; see
 [the System One API](https://vllm-sr.ai/docs/system-one/use/api). The Router and its model

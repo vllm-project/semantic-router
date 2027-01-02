@@ -32,6 +32,13 @@ from cli.chat_client import _listener_host_port, resolve_chat_base_url
 from cli.commands import runtime
 from cli.consts import IMAGE_PULL_POLICY_IF_NOT_PRESENT
 from cli.router_management_client import RouterManagementClient, RouterManagementError
+from cli.runtime_env_names import (
+    local_model_names,
+    matches_entrypoint,
+    reject_listener_keys,
+    requires_client_key,
+    with_local_entrypoints,
+)
 from cli.runtime_management_config import _configured_management_port
 from cli.runtime_stack import resolve_runtime_stack
 from cli.terminal import echo, fields, heading, output_width, success, warning
@@ -107,7 +114,7 @@ def _options(
                 "--api-key-env",
                 default="VLLM_SR_API_KEY",
                 show_default=True,
-                help="The variable that holds the listener's API key.",
+                help="The variable that holds the entrypoint's API key.",
             ),
             click.option(
                 "--dry-run",
@@ -192,7 +199,7 @@ def _options(
                     "--key-command",
                     metavar="CMD",
                     default=None,
-                    help="A shell command that prints the listener's API key, in place of"
+                    help="A shell command that prints the entrypoint's API key, in place of"
                     " --api-key-env: written as the harness's own key helper (Claude"
                     " Code's apiKeyHelper, the Codex provider's auth command, Pi's"
                     ' "!command" apiKey), which the harness runs itself: Claude Code and'
@@ -234,8 +241,8 @@ def connect() -> None:
     default=None,
     help="Also let Claude Code hand a task to Codex, which works on its own default"
     " config and login: installs OpenAI's Codex plugin and keeps Claude Code's"
-    " variables out of the commands Codex runs. Needs --key-command for a keyed"
-    " listener, so the gateway key never sits in Claude Code's env.",
+    " variables out of the commands Codex runs. Needs --key-command for a protected"
+    " entrypoint, so the gateway key never sits in Claude Code's env.",
 )
 @click.option(
     "--delegate-source",
@@ -291,7 +298,7 @@ def claude_code(
     token, from_env = hc.token_from(env, api_key_env)
     login = _caller_login("claude-code", doc, model)
     # a key command gives the key, so the variable may be unset
-    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
+    _require_key(doc, base_url, from_env, api_key_env, login or key_command, model)
     if login or key_command:
         # the Router presents Claude Code's own login to Anthropic, or Claude Code
         # runs the key command itself, and a gateway token would go in its place
@@ -379,6 +386,8 @@ def claude_code(
     options, plugin_id, state = _vsr_claude_start(
         env, gateway, doc, vsr, from_env, api_key_env, key_command
     )
+    if options and not base_url and not from_env:
+        _require_vsr_key(doc, options["runtimeModel"], f"${api_key_env}")
     install = _installs("claude", vsr_source) if options and not plugin_id else []
     plan = _vsr_claude_plan(
         options, plugin_id, install, api_key_env if from_env else None
@@ -554,9 +563,7 @@ def codex(
         (
             entry
             for entry in (doc or {}).get("entrypoints") or []
-            if isinstance(entry, dict)
-            and entry.get("api") in (None, "", "chat")
-            and model in (entry.get("model_names") or [])
+            if matches_entrypoint(entry, model)
         ),
         {},
     )
@@ -601,7 +608,16 @@ def codex(
         review_model=review_model if catalog else None,
         memory_model=memory_model,
     )
-    _require_key(doc, base_url, from_env, api_key_env, login or key_command)
+    _require_key(
+        doc,
+        base_url,
+        from_env,
+        api_key_env,
+        login or key_command,
+        model,
+        review_model if catalog else None,
+        memory_model,
+    )
     if login or key_command:
         # the Router presents Codex's own ChatGPT login or API key to OpenAI, or
         # Codex runs the key command itself, and a gateway key would go in its place
@@ -683,6 +699,23 @@ def codex(
     if options and shutil.which("codex") is None:
         warning("vSR is not set up: codex is not on PATH.")
         options = None
+    # The Codex hook applies these overrides after reading vsr.json. Keep the
+    # listener defaults in the file, but check the target the hook will use.
+    runtime_key_env = key_env
+    if options:
+        runtime_url = env.get("VSR_RUNTIME_URL")
+        if runtime_url and not _same_vsr_endpoint(runtime_url, options["runtimeUrl"]):
+            runtime_key_env = None
+            warning(
+                "VSR_RUNTIME_URL selects a different endpoint. If it requires a key,"
+                " set $VSR_RUNTIME_TOKEN. The plugin will not use the gateway key."
+            )
+        elif not base_url and not from_env and not env.get("VSR_RUNTIME_TOKEN"):
+            _require_vsr_key(
+                doc,
+                env.get("VSR_RUNTIME_MODEL") or options["runtimeModel"],
+                f"$VSR_RUNTIME_TOKEN or ${api_key_env}",
+            )
     install = (
         []
         if not options or _vsr_codex_installed(env)
@@ -690,13 +723,11 @@ def codex(
     )
     plan = [shlex.join(argv) for argv in install]
     if options:
-        # the listener checks its key on System One too: the plugin reads it from the
-        # variable named here, so the key itself stays out of vsr.json; without a key
-        # none is named, so a variable an earlier listener's key sits in is not sent.
+        # The plugin reads a client key from the named variable. Never store its value in vsr.json.
         # The turn line reads each turn's records from the management API.
         options = {
             **options,
-            "runtimeTokenEnv": key_env,
+            "runtimeTokenEnv": runtime_key_env,
             "managementUrl": _management_url(gateway, doc),
         }
     if options:
@@ -752,11 +783,21 @@ def codex(
         lambda: [_must(argv, env) for argv in install], plan
     )
     if vsr_set_up:
-        success(
-            f"vSR: the Codex plugin asks {options['runtimeModel']} at {options['runtimeUrl']}."
-        )
+        runtime_overrides = [
+            name for name in ("VSR_RUNTIME_MODEL", "VSR_RUNTIME_URL") if env.get(name)
+        ]
+        if runtime_overrides:
+            success(
+                f"vSR: the Codex plugin uses {', '.join(runtime_overrides)}"
+                " in preference to its saved settings."
+            )
+        else:
+            success(
+                f"vSR: the Codex plugin asks {options['runtimeModel']} at {options['runtimeUrl']}."
+            )
     if from_env:
-        reader = "Codex and its vSR plugin read" if options else "Codex reads"
+        shared = options and runtime_key_env and not env.get("VSR_RUNTIME_TOKEN")
+        reader = "Codex and its vSR plugin read" if shared else "Codex reads"
         echo(f"{reader} the key from ${api_key_env}; keep it set when you start it.")
     if key_command:
         echo(_key_note("codex", key_command))
@@ -1653,18 +1694,31 @@ def _gateway(router_config: Path, base_url: str | None) -> tuple[str, dict | Non
     """The gateway's origin, from --base-url or the configuration's first listener,
     and the configuration when there is one to check: the file, or, with none here
     and no --config, the one the local Router serves now."""
-    if _from_running_router(router_config, base_url):
-        return _running_router()
+    gateway = None
     doc = None
-    if router_config.is_file():
+    if _from_running_router(router_config, base_url):
+        gateway, doc = _running_router()
+    elif router_config.is_file():
         try:
             doc = yaml.safe_load(router_config.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
             raise click.ClickException(f"cannot read {router_config}: {exc}") from exc
+        # A management API response already contains the Router's names. Only
+        # a file on this host may refer to this process's environment.
+        doc = with_local_entrypoints(doc)
+        for listener in doc.get("listeners") or []:
+            if not isinstance(listener, dict):
+                continue
+            native = (listener.get("apis") or {}).get("systemone")
+            if isinstance(native, dict) and "models" in native:
+                native["models"] = local_model_names(native["models"])
     try:
-        gateway = resolve_chat_base_url(
-            config_path=str(router_config), target=None, base_url=base_url
-        )
+        for index, listener in enumerate((doc or {}).get("listeners") or []):
+            reject_listener_keys(listener, f"listeners[{index}]")
+        if gateway is None:
+            gateway = resolve_chat_base_url(
+                config_path=str(router_config), target=None, base_url=base_url
+            )
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     return gateway, doc
@@ -1705,19 +1759,21 @@ def _answers(gateway: str) -> bool:
         return False
 
 
-def _require_key(doc, base_url, from_env, api_key_env, login) -> None:
-    """Refuse to write a placeholder key for a listener that takes keys: it would
-    replace a key written before, and every request would be refused."""
-    first = ((doc or {}).get("listeners") or [{}])[0] or {}
+def _require_key(
+    doc, base_url, from_env, api_key_env, login, model, *other_models
+) -> None:
+    """Do not install a placeholder for a protected local alias."""
     if (
         base_url
         or from_env
         or login
-        or not (first.get("api_keys") or first.get("api_key_files"))
+        or not any(
+            requires_client_key(doc, name) for name in (model, *other_models) if name
+        )
     ):
         return
     raise click.ClickException(
-        f"The listener takes an API key and ${api_key_env} is not set. Export it"
+        f"The entrypoint takes an API key and ${api_key_env} is not set. Export it"
         " (or name another variable with --api-key-env) and run this again."
     )
 
@@ -1804,7 +1860,7 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
         warning(
             f"vSR is not set up: {plugin_id} holds a runtime token from before, which"
             f" it would send to {options['runtimeUrl']}. Set ${key_env} to this"
-            f" listener's key, or remove the token with /plugin configure {plugin_id}."
+            f" entrypoint's key, or remove the token with /plugin configure {plugin_id}."
         )
         return None, None, None
     if options and (state is None or "managementUrl" in state[0]):
@@ -1812,6 +1868,34 @@ def _vsr_claude_start(env, gateway, doc, vsr, from_env, key_env, key_command=Non
         # before that has no such option
         options = {**options, "managementUrl": _management_url(gateway, doc)}
     return options, plugin_id, state
+
+
+def _same_vsr_endpoint(override: str, configured: str) -> bool:
+    """Compare runtime endpoints without resolving names or exposing URL parameters."""
+
+    def endpoint(value: str):
+        url = urllib.parse.urlsplit(value)
+        host = url.hostname
+        if host in ("127.0.0.1", "::1"):
+            host = "localhost"
+        port = (
+            url.port if url.port is not None else (443 if url.scheme == "https" else 80)
+        )
+        return url.scheme, host, port, url.path.rstrip("/")
+
+    try:
+        return endpoint(override) == endpoint(configured)
+    except ValueError:
+        raise click.ClickException("Invalid VSR_RUNTIME_URL.") from None
+
+
+def _require_vsr_key(doc: dict | None, model: str, key_sources: str) -> None:
+    """Refuse a protected local System One alias when no plugin key is available."""
+    if requires_client_key(doc, model, "systemone"):
+        raise click.ClickException(
+            f"The vSR plugin needs a key for System One model {model}. "
+            f"Set {key_sources} or use --no-vsr to skip plugin setup."
+        )
 
 
 def _vsr_options(gateway: str, doc: dict | None) -> dict[str, str] | None:
@@ -1894,7 +1978,7 @@ def _check_vsr(
 ) -> None:
     """With the vSR plugin installed, its router app should leave model choice to the
     gateway, and it can ask the System One the same listener serves. key_env names
-    the variable holding the listener's key, which System One checks too."""
+    the variable holding a key accepted by the System One entrypoint."""
     plugin = _vsr_plugin(env)
     if plugin is None:
         return
@@ -1914,7 +1998,7 @@ def _check_vsr(
         )
         # the shell fills in the key, so it is never printed here
         feed = (
-            f"printf '{values[:-1].replace('%', '%%')}, \"runtimeToken\": \"%s\"}}'"
+            f'printf \'{values[:-1].replace("%", "%%")}, "runtimeToken": "%s"}}\''
             f' "${key_env}"'
             if key_env
             else f"echo '{values}'"

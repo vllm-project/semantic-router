@@ -78,8 +78,7 @@ func keyReferenceUsers(data []byte) (map[string][]*yaml.Node, error) {
 // addKeyReferenceUsers adds every reference node names, each with the block
 // that sends what it reads: the mapping that holds the field, or for a field
 // of an auth block, the mapping that holds that block, whose endpoint the
-// value goes to. A listener's client keys (api_keys, api_key_files) are not
-// followed, as they check what clients send, not a value the Router sends on.
+// value goes to.
 // path is node's path as the editor's redaction reads it.
 func addKeyReferenceUsers(users map[string][]*yaml.Node, node, block *yaml.Node, path string) {
 	switch node.Kind {
@@ -98,9 +97,6 @@ func addKeyReferenceUsers(users map[string][]*yaml.Node, node, block *yaml.Node,
 					}
 					users[prefix+value.Value] = append(users[prefix+value.Value], block)
 				}
-				continue
-			}
-			if field == ".listeners.api_keys" || field == ".listeners.api_key_files" {
 				continue
 			}
 			addKeyReferenceUsers(users, value, block, field)

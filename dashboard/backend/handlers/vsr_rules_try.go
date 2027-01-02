@@ -16,12 +16,17 @@ import (
 // with room for JSON escapes.
 const vsrRulesTryLimit = 1 << 20
 
-// VSRRulesTryHandler asks a listener's rules about a sample text for the vSR
-// panel's Try it, as the vSR plugins ask them (POST /v1/systemone/rules). The
-// person never holds the listener's key: it is read here from the config and
-// sent to the Router through the management transport, which checks it against
-// the active listener. Using a stored key is what config write grants (the
-// route requires it), and only a listener that binds rules is reached.
+// Rules use management authentication only. Keep client credentials out of
+// the payload even if the native inference forwarding contract changes.
+type vsrRulesForwardRequest struct {
+	Listener string          `json:"listener"`
+	Method   string          `json:"method"`
+	Path     string          `json:"path"`
+	Request  json.RawMessage `json:"request"`
+}
+
+// VSRRulesTryHandler forwards a rules request over the authenticated management
+// transport. Rules are bound to a listener and carry no model or client key.
 func VSRRulesTryHandler(configPath, upstream string, providers ...routerauth.CredentialProvider) http.HandlerFunc {
 	transport := decisionModelTransport{upstream: strings.TrimRight(upstream, "/"), client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if len(providers) > 0 {
@@ -44,34 +49,25 @@ func VSRRulesTryHandler(configPath, upstream string, providers ...routerauth.Cre
 			decisionModelError(w, http.StatusInternalServerError, "config_unavailable", "Unable to read the config")
 			return
 		}
-		key, found := "", false
+		found := false
 		for _, listener := range cfg.Listeners {
 			if api, ok := listener.APIs["systemone"]; listener.Name == request.Listener && ok && api.VSR != nil && api.VSR.Rules != nil {
 				found = true
-				// The key the Router reads: an environment reference resolved,
-				// or the file a save moved the key to.
-				keys, keyErr := listener.ResolveClientKeys()
-				if keyErr != nil {
-					decisionModelError(w, http.StatusInternalServerError, "config_unavailable", "Unable to read the listener's key")
-					return
-				}
-				if len(keys) > 0 {
-					key = keys[0]
-				}
 			}
 		}
 		if !found {
 			decisionModelError(w, http.StatusNotFound, "listener_not_found", "The config has no System One listener of that name that binds vSR rules")
 			return
 		}
-		forwarded := systemone.ForwardRequest{Listener: request.Listener, Method: http.MethodPost, Path: systemone.RulesPath, Request: request.Request}
-		if key != "" {
-			forwarded.Authorization = "Bearer " + key
+		forwarded := vsrRulesForwardRequest{
+			Listener: request.Listener,
+			Method:   http.MethodPost,
+			Path:     systemone.RulesPath,
+			Request:  request.Request,
 		}
 		var payload bytes.Buffer
 		encoder := json.NewEncoder(&payload)
 		encoder.SetEscapeHTML(false)
-		// #nosec G117 -- The listener key goes only over the authenticated management transport; it is never logged or returned.
 		if encodeErr := encoder.Encode(forwarded); encodeErr != nil {
 			decisionModelError(w, http.StatusBadRequest, "invalid_request", "Unable to encode the rules request")
 			return

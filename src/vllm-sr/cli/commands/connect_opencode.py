@@ -60,7 +60,7 @@ def opencode(
         )
     base._start_router(gateway, router_config, base_url, serve, dry_run)
     token, from_env = hc.token_from(env, api_key_env)
-    base._require_key(doc, base_url, from_env, api_key_env, False)
+    base._require_key(doc, base_url, from_env, api_key_env, False, model)
     live = base._from_running_router(router_config, base_url)
     base._require_ready(gateway, doc, model, token, live)
     key_env = api_key_env if from_env else None

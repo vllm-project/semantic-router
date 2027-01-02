@@ -16,7 +16,7 @@ Installed help and the Router's `GET /api/v1` define the supported contract.
 
 | Section | Holds |
 | --- | --- |
-| `listeners` | Public listeners: address, port, `timeout`, client `api_keys`, the native System One grants (`systemone.models`) and the identity headers a listener trusts (`identity.trust_headers`) |
+| `listeners` | Public listeners: address, port, `timeout`, the native System One grants (`apis.systemone.models`) and the identity headers a listener trusts (`identity.trust_headers`) |
 | `providers` | The models requests are routed to: `backend_refs` (each with `endpoint`, `auth`, `headers`), and the facts routing reads (`capabilities`, `modalities`, context window, `pricing`) |
 | `recipes` | Flat routing profiles: each one's `signals`, `projections`, `decisions`, `strategy`, `fallback`, `model_bindings` and default `plugins` |
 | `entrypoints` | Public model names mapped to recipes; with several recipes, exactly one is `default: true` |

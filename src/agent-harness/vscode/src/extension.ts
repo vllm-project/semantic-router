@@ -132,7 +132,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('vllm-sr.setApiKey', async () => {
       const key = await vscode.window.showInputBox({
         title: 'Gateway API key',
-        prompt: "One of the listener's api_keys. VS Code keeps it in its secret storage.",
+        prompt: "A Bearer key accepted by the selected entrypoint. VS Code keeps it in its secret storage.",
         password: true,
         ignoreFocusOut: true,
       });

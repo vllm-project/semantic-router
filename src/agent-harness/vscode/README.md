@@ -37,7 +37,7 @@ from VSIX...** and pick `vllm-sr.vsix`.
 ## Use it
 
 1. Check that the gateway answers: `curl -sS http://localhost:8899/v1/models`.
-2. If the gateway's listener has `api_keys`, run **vLLM Semantic Router: Set Gateway API Key** from
+2. If the entrypoint requires a key, run **vLLM Semantic Router: Set Gateway API Key** from
    the Command Palette and enter one of them.
 3. Open the chat view, open the model picker and choose a model under **vLLM Semantic Router**. If it is
    not listed, run **Chat: Manage Language Models**: that editor lists every model VS Code knows of,

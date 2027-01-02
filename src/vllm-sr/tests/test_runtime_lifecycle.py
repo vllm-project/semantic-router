@@ -137,17 +137,58 @@ def test_runtime_example_matches_what_its_listener_serves(capsys):
                 "name": "secure",
                 "port": 8899,
                 "tls": {"cert_file": "c.pem", "key_file": "k.pem"},
-                "apis": {"openai": {}},
-                "api_keys": ["secret-do-not-print"],
+                "apis": {"openai": {"models": ["protected"]}},
             },
         ],
         resolve_runtime_stack(),
+        {
+            "entrypoints": [
+                {"model_names": ["public"], "recipe": "default"},
+                {
+                    "model_names": ["protected"],
+                    "recipe": "default",
+                    "client_auth": {
+                        "type": "bearer_api_key",
+                        "api_key_envs": ["CLIENT_KEY"],
+                    },
+                },
+            ]
+        },
     )
     output = capsys.readouterr().out
     assert "curl -v https://localhost:8899/v1/chat/completions" in output
-    assert "Set VLLM_SR_API_KEY to a key permitted by this listener." in output
+    assert "Set VLLM_SR_API_KEY to a key permitted by this entrypoint." in output
     assert '-H "Authorization: Bearer $VLLM_SR_API_KEY"' in output
-    assert "8800" not in output and "secret-do-not-print" not in output
+    assert '"model": "protected"' in output
+    assert "8800" not in output and "CLIENT_KEY" not in output
+
+
+@pytest.mark.parametrize("api", ["chat", "systemone"])
+def test_runtime_example_uses_the_expanded_protected_alias(capsys, monkeypatch, api):
+    monkeypatch.setenv("MODEL_ALIAS", "protected")
+    monkeypatch.setenv("ENTRY_API", api)
+    monkeypatch.setenv("CLIENT_KEY", "secret-do-not-print")
+    listener_api = "chat_completions" if api == "chat" else api
+    allowed = ["other", "$MODEL_ALIAS"] if api == "chat" else ["$MODEL_ALIAS"]
+    listener = {"port": 8899, "apis": {listener_api: {"models": allowed}}}
+    config = {
+        "global": {"router": {"enabled": api == "chat"}},
+        "entrypoints": [
+            {
+                "api": "$ENTRY_API",
+                "model_names": [" $MODEL_ALIAS "],
+                "client_auth": {
+                    "type": "bearer_api_key",
+                    "api_key_envs": ["CLIENT_KEY"],
+                },
+            }
+        ],
+    }
+    runtime_lifecycle._print_curl_example([listener], resolve_runtime_stack(), config)
+    output = capsys.readouterr().out
+    assert '"model": "protected"' in output
+    assert "Authorization: Bearer $VLLM_SR_API_KEY" in output
+    assert "secret-do-not-print" not in output
 
 
 def test_runtime_example_is_left_out_when_no_listener_serves_chat(capsys):
@@ -507,6 +548,14 @@ def test_engine_summary_uses_published_native_name_port_and_key_placeholder(caps
             },
         }
     }
+    config["entrypoints"] = [
+        {
+            "api": "systemone",
+            "model_names": ["judgment"],
+            "recipe": "default",
+            "client_auth": {"type": "bearer_api_key", "api_key_envs": ["CLIENT_KEY"]},
+        }
+    ]
     runtime_lifecycle.log_runtime_summary(
         [
             {
@@ -519,7 +568,6 @@ def test_engine_summary_uses_published_native_name_port_and_key_placeholder(caps
                 "port": 8900,
                 "tls": {"cert_file": "server.crt"},
                 "apis": {"systemone": {"models": ["judgment"]}},
-                "api_keys": ["secret-do-not-print"],
             },
         ],
         resolve_runtime_stack(stack_name="native-test", port_offset=200),

@@ -132,7 +132,7 @@ def _default_route(rendered_config):
     raise AssertionError("default route not found")
 
 
-def test_listener_api_key_is_removed_before_no_auth_upstream(tmp_path, monkeypatch):
+def test_envoy_leaves_client_auth_to_router(tmp_path, monkeypatch):
     rendered = _render_envoy_config(
         tmp_path,
         monkeypatch,
@@ -142,8 +142,10 @@ listeners:
   - name: http-8899
     address: 0.0.0.0
     port: 8899
-    api_keys:
-      - router-client-secret
+entrypoints:
+  - model_names: [protected]
+    recipe: default
+    client_auth: {type: bearer_api_key, api_key_envs: [CLIENT_KEY]}
 providers:
   defaults:
     model: local-model
@@ -163,22 +165,12 @@ recipes:
     http_filters = listener["filter_chains"][0]["filters"][0]["typed_config"][
         "http_filters"
     ]
-    inline_code = next(
-        item["typed_config"]["inline_code"]
-        for item in http_filters
-        if "inline_code" in item.get("typed_config", {})
+    assert "VALID_KEYS" not in str(http_filters)
+    assert "CLIENT_KEY" not in str(http_filters)
+    processor = next(
+        item for item in http_filters if item["name"] == "envoy.filters.http.ext_proc"
     )
-    azure_key = 'token = request_handle:headers():get("api-key")'
-    accepted = "if token and VALID_KEYS[token] then"
-    assert azure_key in inline_code
-    assert accepted in inline_code
-    accepted_at = inline_code.index(accepted)
-    returned_at = inline_code.index("return", accepted_at)
-    assert inline_code.index(azure_key) < accepted_at
-    for header in ("authorization", "api-key"):
-        strip = f'request_handle:headers():remove("{header}")'
-        assert strip in inline_code
-        assert accepted_at < inline_code.index(strip) < returned_at
+    assert processor["typed_config"]["failure_mode_allow"] is False
 
 
 def test_envoy_mode_refuses_a_tls_listener(tmp_path, monkeypatch):
@@ -229,7 +221,6 @@ listeners:
   - name: public
     address: 0.0.0.0
     port: 8899
-    api_keys: [workshop-key]
     apis:
       openai: {models: [vllm-sr/auto]}
 providers:

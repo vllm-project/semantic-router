@@ -45,6 +45,10 @@ func newOpenAPISpec() OpenAPISpec {
 		Paths: make(map[string]OpenAPIPath),
 		Components: OpenAPIComponents{
 			SecuritySchemes: map[string]OpenAPISecurityScheme{
+				"entrypointBearer": {
+					Type: "http", Scheme: "bearer",
+					Description: "Optional client key. The catalog lists public models and authorized entrypoints.",
+				},
 				"bearerAuth": { // #nosec G101 -- OpenAPI security scheme metadata, not a credential.
 					Type:         "http",
 					Scheme:       "bearer",
@@ -93,6 +97,9 @@ func capabilityDescription(name string) string {
 }
 
 func openAPIOperationSecurity(route apiRoute) []OpenAPISecurityRequirement {
+	if route.Permission == PermModelDiscovery {
+		return []OpenAPISecurityRequirement{{}, {"entrypointBearer": {}}}
+	}
 	if route.Permission == PermHealthRead {
 		return nil
 	}
