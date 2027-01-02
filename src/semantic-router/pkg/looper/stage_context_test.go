@@ -3,6 +3,8 @@ package looper
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,29 +59,49 @@ func TestValidateLooperStageContextKeepsCompatibilityWithoutWindowMetadata(t *te
 	}
 }
 
-func TestValidateLooperStageContextAccountsForLargerStageOutputReserve(t *testing.T) {
+// The input alone decides whether a stage fits, whatever output limits the
+// client and the stage have. Zero stands for no limit.
+func TestValidateLooperStageContextCountsOnlyInput(t *testing.T) {
 	original := &openai.ChatCompletionNewParams{
-		Messages:            []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hello")},
-		MaxCompletionTokens: openai.Int(8),
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hello")},
 	}
-	stage := cloneRequest(original)
-	stage.MaxCompletionTokens = openai.Int(64)
-	req := &Request{
-		OriginalRequest:   original,
-		BaseContextTokens: 100,
-		ModelRefs:         []config.ModelRef{{Model: "worker"}},
-		ModelParams: map[string]config.ModelParams{
-			"worker": {ContextWindowSize: 150},
-		},
+	grown := appendFusionStageMessage(original, strings.Repeat("evidence ", 40))
+	added, err := looperStageAddedMessageTokens(original, grown)
+	if err != nil {
+		t.Fatalf("estimate generated stage tokens: %v", err)
 	}
-
-	err := validateLooperStageContext(req, stage, "worker")
-	var contextErr *StageContextWindowError
-	if !errors.As(err, &contextErr) {
-		t.Fatalf("expected output reserve to exceed the stage context, got %v", err)
-	}
-	if contextErr.EstimatedTokens != 156 {
-		t.Fatalf("estimated tokens = %d, want 156", contextErr.EstimatedTokens)
+	input := 100 + added
+	for _, limits := range [][2]int64{{0, 0}, {0, 128_000}, {8, 64}, {64, 64}, {64, 8}, {8, math.MaxInt64}} {
+		for _, window := range []int{input - 1, input} {
+			t.Run(fmt.Sprintf("client %d, stage %d, window %d", limits[0], limits[1], window), func(t *testing.T) {
+				client, stage := cloneRequest(original), cloneRequest(grown)
+				if limits[0] > 0 {
+					client.MaxTokens = openai.Int(limits[0])
+				}
+				if limits[1] > 0 {
+					stage.MaxCompletionTokens = openai.Int(limits[1])
+				}
+				err := validateLooperStageContext(&Request{
+					OriginalRequest:   client,
+					BaseContextTokens: 100,
+					ModelRefs:         []config.ModelRef{{Model: "worker"}},
+					ModelParams:       map[string]config.ModelParams{"worker": {ContextWindowSize: window}},
+				}, stage, "worker")
+				if window >= input {
+					if err != nil {
+						t.Fatalf("a stage whose input fits was refused: %v", err)
+					}
+					return
+				}
+				var contextErr *StageContextWindowError
+				if !errors.As(err, &contextErr) {
+					t.Fatalf("expected StageContextWindowError, got %v", err)
+				}
+				if contextErr.EstimatedTokens != input {
+					t.Fatalf("estimated tokens = %d, want the input's %d", contextErr.EstimatedTokens, input)
+				}
+			})
+		}
 	}
 }
 

@@ -131,14 +131,8 @@ func validateLooperStageContext(
 	if err != nil {
 		return fmt.Errorf("estimate looper stage context for model %q: %w", modelName, err)
 	}
-	baseOutputReserve := looperOutputTokenReserve(baseReq.OriginalRequest)
-	stageOutputReserve := looperOutputTokenReserve(stageReq)
-	if stageOutputReserve > baseOutputReserve {
-		addedTokens = saturatingAddContextTokens(
-			addedTokens,
-			stageOutputReserve-baseOutputReserve,
-		)
-	}
+	// Only input can rule a stage out. Final admission lowers an output limit
+	// that the window cannot hold beside it.
 	estimated := saturatingAddContextTokens(baseReq.BaseContextTokens, addedTokens)
 	if estimated > window {
 		return &StageContextWindowError{
