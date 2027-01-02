@@ -136,6 +136,7 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		request.trace = r.decideSessionPolicy(ctx, request, ctx.VSRSelectedDecision, selected, signals, facts, answers)
 	}
 	answer := func(rule string) sessionpolicy.Answer { return systemOneChoice(ctx, signals, rule) }
+	role := answer(request.policy.Role).Label
 	if request.trace == nil {
 		trace := request.memory.Unscored(sessionpolicy.Situation{
 			At: time.Now(), Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback,
@@ -145,12 +146,15 @@ func (r *OpenAIRouter) recordRoutingMemoryInstruction(ctx *RequestContext, decis
 		trace.UnscoredReason = request.unscored
 		request.trace = &trace
 	}
+	if request.trace.Role == "" {
+		request.trace.Role = role
+	}
 	if request.gate != nil && request.gate.Mode != "" {
 		request.trace.Gate = request.gate
 	}
 	request.memory.Begin(sessionpolicy.Instruction{
 		At: time.Now(), Hash: request.hasher.Hash(request.instruction), Decision: decision,
-		Role: answer(request.policy.Role).Label, Pace: answers.pace,
+		Role: role, Pace: answers.pace,
 		Continuity: sessionpolicy.Best(answers.continuity), Feedback: sessionpolicy.Best(answers.feedback),
 		Interrupted: facts.InterruptedTurn, Repeated: facts.InstructionRepeats > 0 || answers.reasked, Fallback: answers.fallback,
 	})

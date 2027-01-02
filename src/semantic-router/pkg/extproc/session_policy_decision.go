@@ -86,7 +86,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 	}
 	setsEffort := !r.passesReasoningThrough(ctx) && !r.keepsClientEffort(ctx)
 	situation := sessionpolicy.Situation{
-		At: time.Now(), Held: r.policyStep(held), TopRung: topRung(refs),
+		At: time.Now(), Held: r.policyStep(ctx, held), TopRung: topRung(refs),
 		Continuity: answers.continuity, Feedback: answers.feedback, Fallback: answers.fallback, FallbackCause: answers.fallbackCause,
 		Complexity:      systemOneChoice(ctx, signals, request.policy.Complexity).Label,
 		Pace:            answers.pace,
@@ -106,7 +106,7 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 				return
 			}
 		}
-		situation.Candidates = append(situation.Candidates, sessionpolicy.Candidate{Action: action, Step: r.policyStep(ref)})
+		situation.Candidates = append(situation.Candidates, sessionpolicy.Candidate{Action: action, Step: r.policyStep(ctx, ref)})
 	}
 	add(sessionpolicy.ActionKeep, held)
 	if otherwise, ok := freshGateOtherwise(decision, held); ok {
@@ -155,13 +155,14 @@ func (r *OpenAIRouter) decideSessionPolicy(ctx *RequestContext, request *routing
 		params.ValueUSD = *override.ValueUSD
 	}
 	trace := request.memory.Decide(situation, params, loadSessionPriors(request.policy))
+	trace.Role = systemOneChoice(ctx, signals, request.policy.Role).Label
 	return &trace
 }
 
 // providerCacheTTL is how long the provider of a model keeps a prompt it last
 // read.
 func (r *OpenAIRouter) providerCacheTTL(model string) time.Duration {
-	if r.Config.GetModelAPIFormat(model) != config.APIFormatMessages {
+	if r.Config == nil || r.Config.GetModelAPIFormat(model) != config.APIFormatMessages {
 		return openAICacheTTL
 	}
 	if r.Config.ModelConfig[model].PromptCache.EffectiveTTL() == "1h" {
@@ -172,15 +173,23 @@ func (r *OpenAIRouter) providerCacheTTL(model string) time.Duration {
 
 // policyStep is a ladder step with the model's vendor, prices and cache
 // lifetime.
-func (r *OpenAIRouter) policyStep(ref config.ModelRef) sessionpolicy.Step {
+func (r *OpenAIRouter) policyStep(ctx *RequestContext, ref config.ModelRef) sessionpolicy.Step {
 	pricing := r.sessionTurnPricing(ref.Model)
 	// Without a cache write price, a cache write costs the prompt price.
 	write := pricing.PromptPer1M
 	if pricing.CacheWritePer1M != nil {
 		write = *pricing.CacheWritePer1M
 	}
+	vendor := r.Config.ModelPublisher(ref.Model)
+	switch {
+	case vendor != "":
+	case ctx != nil:
+		vendor = r.candidateVendor(ctx, ref)
+	default:
+		vendor = r.Config.GetModelAPIFormat(ref.Model)
+	}
 	return sessionpolicy.Step{
-		Model: ref.Model, Effort: ref.ReasoningEffort, Rung: ref.Rung, Vendor: r.Config.GetModelAPIFormat(ref.Model),
+		Model: ref.Model, Effort: ref.ReasoningEffort, Rung: ref.Rung, Vendor: vendor,
 		CacheTTL: r.providerCacheTTL(ref.Model),
 		Prices: sessionpolicy.Prices{
 			Input: pricing.PromptPer1M / 1e6, CacheRead: pricing.EffectiveCachedInputPer1M() / 1e6,

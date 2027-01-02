@@ -152,19 +152,22 @@ func effortLadderPolicyRouter(t *testing.T, apiFormat, provider string, script .
 	return &OpenAIRouter{Config: cfg, Classifier: classifier}
 }
 
-// A model's provider decides how long the policy takes its cache to last.
+// A model's provider decides how long the policy takes its cache to last,
+// and its publisher or backend is its vendor for the switch friction.
 func TestThePolicyReadsEachProvidersCacheLifetime(t *testing.T) {
 	router := &OpenAIRouter{Config: &config.RouterConfig{BackendModels: config.BackendModels{ModelConfig: map[string]config.ModelParams{
-		"claude":      {APIFormat: config.APIFormatMessages},
+		"claude":      {APIFormat: config.APIFormatMessages, Publisher: "Anthropic"},
 		"claude-hour": {APIFormat: config.APIFormatMessages, PromptCache: config.ModelPromptCache{Automatic: true, TTL: "1h"}},
-		"gpt":         {APIFormat: config.APIFormatResponses},
+		"gpt":         {APIFormat: config.APIFormatResponses, Publisher: "OpenAI"},
 		"local":       {},
 	}}}}
 	for model, want := range map[string]time.Duration{
 		"claude": 5 * time.Minute, "claude-hour": time.Hour, "gpt": 30 * time.Minute, "local": 30 * time.Minute,
 	} {
-		require.Equal(t, want, router.policyStep(config.ModelRef{Model: model}).CacheTTL, model)
+		require.Equal(t, want, router.policyStep(nil, config.ModelRef{Model: model}).CacheTTL, model)
 	}
+	require.Equal(t, "Anthropic", router.policyStep(nil, config.ModelRef{Model: "claude"}).Vendor)
+	require.Equal(t, "OpenAI", router.policyStep(nil, config.ModelRef{Model: "gpt"}).Vendor)
 }
 
 // On a model reached over Anthropic Messages, the policy prices raising the
