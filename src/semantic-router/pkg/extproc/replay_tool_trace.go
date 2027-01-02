@@ -84,6 +84,10 @@ func replaySafeContents(contents []llmprotocol.Content) []llmprotocol.Content {
 	sanitized := make([]llmprotocol.Content, len(contents))
 	for i, content := range contents {
 		sanitized[i] = content
+		if content.Kind == llmprotocol.ContentServerTool {
+			sanitized[i].Raw = replaySafeServerToolBlock(content.Raw)
+			continue
+		}
 		if content.Kind != llmprotocol.ContentToolResult || content.ToolResult == nil {
 			continue
 		}
@@ -92,6 +96,31 @@ func replaySafeContents(contents []llmprotocol.Content) []llmprotocol.Content {
 		sanitized[i].ToolResult = &result
 	}
 	return sanitized
+}
+
+// replaySafeServerToolBlock keeps the metadata of a server tool result and
+// drops what the tool returned. The call, server_tool_use, holds no result.
+// A block it cannot read is emptied.
+func replaySafeServerToolBlock(raw json.RawMessage) json.RawMessage {
+	var block map[string]json.RawMessage
+	if json.Unmarshal(raw, &block) != nil {
+		return nil
+	}
+	var kind string
+	_ = json.Unmarshal(block["type"], &kind)
+	if kind == "server_tool_use" {
+		return raw
+	}
+	for key := range block {
+		if !serverToolResultMetadata[key] {
+			delete(block, key)
+		}
+	}
+	kept, err := json.Marshal(block)
+	if err != nil {
+		return nil
+	}
+	return kept
 }
 
 //nolint:gocognit // Trace construction exhaustively preserves ordered neutral tool lifecycle events.
