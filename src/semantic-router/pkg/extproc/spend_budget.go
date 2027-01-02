@@ -44,14 +44,16 @@ type requestSpend struct {
 	currency string
 	// model is the model the client asked for, which the record of a refusal
 	// names as the request's own.
-	model    string
-	hold     *spendbudget.Hold
-	estimate float64
+	model     string
+	hold      *spendbudget.Hold
+	holdModel string
+	estimate  float64
 	// refusedHold is the reservation of a refused call while another vendor is
 	// asked in its place. The request pays for one of the two calls, so hold
 	// is only what the other vendor's may cost beyond it.
-	refusedHold *spendbudget.Hold
-	charged     float64
+	refusedHold      *spendbudget.Hold
+	refusedHoldModel string
+	charged          float64
 	// metered counts the Router model calls already charged.
 	metered  int
 	unpriced int
@@ -184,7 +186,7 @@ func (r *OpenAIRouter) reserveDispatchSpend(ctx *RequestContext, model string, r
 	if refusal != nil {
 		return spend.refused(refusal)
 	}
-	spend.hold, spend.estimate = hold, estimate
+	spend.hold, spend.holdModel, spend.estimate = hold, model, estimate
 	status, _ := spendbudget.Process().Tightest(spend.limits)
 	spend.setReport(status, estimate)
 	return nil
@@ -317,7 +319,11 @@ func (r *OpenAIRouter) settledRequestSpendCost(ctx *RequestContext, looperUsage 
 		if looperUsage == nil {
 			return 0, "", false
 		}
-		return r.priceSemanticUsageForModel(firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel), *looperUsage)
+		model := firstNonEmpty(ctx.LooperTargetModel, ctx.VSRSelectedModel)
+		if ctx.spend != nil && ctx.spend.holdModel != "" {
+			model = ctx.spend.holdModel
+		}
+		return r.priceSemanticUsageForModel(model, *looperUsage)
 	}
 	if ctx.RequestCostPriced {
 		return ctx.RequestCost, normalizeReplayCurrency(ctx.RequestCostCurrency), true
@@ -455,7 +461,7 @@ func (s *requestSpend) recheck(refusal *budgetRefusal) *budgetRefusal {
 func (s *requestSpend) settle(actual float64, settlement string) {
 	s.hold.Settle(actual)
 	s.refusedHold.Release()
-	s.hold, s.refusedHold = nil, nil
+	s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = nil, "", nil, ""
 	s.add(actual, 0)
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	if s.report == nil {
@@ -478,7 +484,7 @@ func (s *requestSpend) reserve(estimate float64) (*spendbudget.Hold, *spendbudge
 // another vendor is asked in its place, until that vendor's call settles.
 func (s *requestSpend) setRefusedAside() {
 	if s != nil {
-		s.hold, s.refusedHold = nil, s.hold
+		s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = nil, "", s.hold, s.holdModel
 	}
 }
 
@@ -489,7 +495,7 @@ func (s *requestSpend) takeRefusedBack() {
 		return
 	}
 	s.hold.Release()
-	s.hold, s.refusedHold = s.refusedHold, nil
+	s.hold, s.holdModel, s.refusedHold, s.refusedHoldModel = s.refusedHold, s.refusedHoldModel, nil, ""
 	s.estimate = s.hold.Estimate()
 	status, _ := spendbudget.Process().Tightest(s.limits)
 	s.setReport(status, s.estimate)

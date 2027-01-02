@@ -734,3 +734,46 @@ func TestStreamedLooperRunSpendsWhatItsCallsCost(t *testing.T) {
 	require.InDelta(t, wantTotal, *record.CostAccounting.Budget.Charged, 1e-9)
 	require.InDelta(t, 1-wantTotal, record.CostAccounting.Budget.Remaining, 1e-9)
 }
+
+// When a streamed Looper synthesizer fails and a route fallback answers in its
+// place, final spend settlement must use the fallback model's pricing rather
+// than the failed LooperTargetModel.
+func TestStreamedLooperFallbackSynthesisSpendsFallbackPrice(t *testing.T) {
+	fallbackDoc := strings.Replace(spendRouteConfig,
+		"            model: main-model\n",
+		"            model: fail-a\n",
+		1,
+	)
+	fallbackDoc = strings.Replace(fallbackDoc,
+		"            min_successful_responses: 2\n",
+		"            min_successful_responses: 2\n        fallback: {enabled: true, max_attempts: 2}\n",
+		1,
+	)
+	streamed := newSpendRouteFrom(t, fallbackDoc, "    budgets: {currency: USD, run: {limit: 1}}\n  integrations:\n    looper:\n      streaming: {enabled: true}")
+
+	reqBody := `{"model":"vllm-sr/auto","stream":true,"max_tokens":1000,"messages":[{"role":"user","content":"FUSED question"}]}`
+	reqHeaders := map[string]string{
+		"x-claude-code-session-id": t.Name(),
+		headers.AuthzUserID:        "u-fallback",
+	}
+
+	resp := streamed.send("/v1/chat/completions", reqBody, reqHeaders)
+	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
+	require.Contains(t, resp.Header.Get("content-type"), "text/event-stream")
+
+	// Panel calls slow-a ($0.003) + slow-b ($0.003), failed synthesizer fail-a ($0),
+	// and fallback slow-a ($0.003) = $0.009 (not $0.016 priced at fail-a's rates).
+	wantTotal := 0.009
+	status, ok := spendbudget.Process().Tightest(streamed.router.spendLimits(&RequestContext{Headers: reqHeaders}))
+	require.True(t, ok)
+	require.InDelta(t, 1-wantTotal, status.Remaining, 1e-9,
+		"streamed Looper fallback spent %v, want %v", 1-status.Remaining, wantTotal)
+
+	record := streamed.record(resp)
+	require.NotNil(t, record.CostAccounting)
+	require.NotNil(t, record.CostAccounting.Budget)
+	require.Equal(t, store.BudgetSettledUsage, record.CostAccounting.Budget.Settlement)
+	require.NotNil(t, record.CostAccounting.Budget.Charged)
+	require.InDelta(t, wantTotal, *record.CostAccounting.Budget.Charged, 1e-9)
+	require.InDelta(t, 1-wantTotal, record.CostAccounting.Budget.Remaining, 1e-9)
+}
