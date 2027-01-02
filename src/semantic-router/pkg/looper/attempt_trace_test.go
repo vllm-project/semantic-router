@@ -19,10 +19,14 @@ package looper
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/openai/openai-go"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -128,5 +132,55 @@ func TestBoundExecutionTracePreservesDroppedUsage(t *testing.T) {
 	bounded := boundExecutionTrace(trace)
 	if !bounded.AttemptsTruncated || bounded.DroppedAttemptCount != 1 || bounded.DroppedUsage.TotalTokens != 1 {
 		t.Fatalf("bounded trace = %+v, want one dropped attempt and token", bounded)
+	}
+}
+
+// An attempt's estimate is its input and the output limit its model gets,
+// whatever limit the client sent. Zero stands for no limit.
+func TestAttemptEstimateCountsTheStageOutputLimit(t *testing.T) {
+	const input = 5_000
+	pricing := config.ModelPricing{Currency: "USD", PromptPer1M: 1, CompletionPer1M: 2}
+	for _, limits := range []struct{ client, stage, sent int64 }{
+		{0, 0, 0},
+		{256, 0, 256},
+		{0, 8_192, 8_192},
+		{256, 8_192, 8_192},
+		{8_192, 8_192, 8_192},
+		{32_000, 8_192, 8_192},
+	} {
+		t.Run(fmt.Sprintf("client %d, stage %d", limits.client, limits.stage), func(t *testing.T) {
+			sent := make(chan int64, 1) // the first call, which is the worker's
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body openai.ChatCompletionNewParams
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				select {
+				case sent <- max(body.MaxCompletionTokens.Value, body.MaxTokens.Value):
+				default:
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(workflowChatCompletion("worker", "Done."))
+			}))
+			defer server.Close()
+			original := workflowTestRequest()
+			if limits.client > 0 {
+				original.MaxTokens = openai.Int(limits.client)
+			}
+			response, err := ExecuteWithLatency(context.Background(), NewFusionLooper(&config.LooperConfig{Endpoint: server.URL}), &Request{
+				OriginalRequest:   original,
+				BaseContextTokens: input,
+				ModelRefs:         []config.ModelRef{{Model: "worker"}, {Model: "judge"}},
+				ModelParams:       map[string]config.ModelParams{"worker": {Pricing: pricing}, "judge": {Pricing: pricing}},
+				Algorithm: &config.AlgorithmConfig{Type: config.DecisionAlgorithmFusion, Fusion: &config.FusionAlgorithmConfig{
+					Model: "judge", AnalysisModels: []string{"worker"}, MaxCompletionTokens: int(limits.stage),
+				}},
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, response.ExecutionTrace.Attempts)
+			worker := response.ExecutionTrace.Attempts[0]
+			require.Equal(t, "worker", worker.Model)
+			require.Equal(t, limits.sent, <-sent)
+			require.Equal(t, input+limits.sent, *worker.EstimatedTokens)
+			require.InDelta(t, float64(input+2*limits.sent)/1e6, *worker.EstimatedCost, 1e-12)
+		})
 	}
 }
