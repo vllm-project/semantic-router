@@ -55,8 +55,8 @@ event: response.completed
 data: {"type":"response.completed","sequence_number":8,"response":{"id":"resp_fixture","status":"completed","output":[{"id":"msg_fixture","type":"message","role":"assistant","content":[{"type":"output_text","text":"fusion-none-answer","annotations":[]}]}]}}
 
 `)
-	valid := responseAPIStreamingSSEResult{statusCode: http.StatusOK, contentType: "text/event-stream", body: body, protocolWarnings: `protocol;action=dropped;reason="router_extension_unsupported_protocol";field="fusion"`}
-	for _, name := range []string{"complete", "buffered_200", "missing_completion", "missing_diagnostic", "wrong_answer"} {
+	valid := responseAPIStreamingSSEResult{statusCode: http.StatusOK, contentType: "text/event-stream", body: body}
+	for _, name := range []string{"complete", "buffered_200", "missing_completion", "buffered_trace_dropped", "wrong_answer"} {
 		t.Run(name, func(t *testing.T) {
 			result := valid
 			switch name {
@@ -64,8 +64,8 @@ data: {"type":"response.completed","sequence_number":8,"response":{"id":"resp_fi
 				result.contentType = "application/json"
 			case "missing_completion":
 				result.body = []byte(strings.ReplaceAll(string(body), "event: response.completed", "event: incomplete"))
-			case "missing_diagnostic":
-				result.protocolWarnings = ""
+			case "buffered_trace_dropped":
+				result.protocolWarnings = `protocol;action=dropped;reason="router_extension_unsupported_protocol";field="fusion"`
 			case "wrong_answer":
 				result.body = []byte(strings.ReplaceAll(string(body), "fusion-none-answer", "panel-answer"))
 			}

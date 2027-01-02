@@ -624,8 +624,9 @@ func testLooperFusionStreamingCancellation(
 // Transport Capture & Shared Helpers
 // ---------------------------------------------------------------------------
 
-// looperSSEFrame retains both SSE event and data fields; Phase 1 timing
-// anchors (FirstContentAt, DoneAt) track OpenAI Chat deltas and [DONE].
+// looperSSEFrame retains both SSE event and data fields; timing anchors
+// (FirstContentAt, DoneAt) track Chat deltas and [DONE], or Responses deltas
+// and response.completed.
 type looperSSEFrame struct {
 	Event string
 	Data  string
@@ -792,9 +793,9 @@ func captureLooperSSEStream(
 		}
 		data := strings.Join(dataLines, "\n")
 		capture.Frames = append(capture.Frames, looperSSEFrame{Event: currentEvent, Data: data})
-		if data == "[DONE]" {
+		if data == "[DONE]" || currentEvent == "response.completed" {
 			capture.DoneAt = now
-		} else if capture.FirstContentAt.IsZero() && chatFrameHasDelta(data) {
+		} else if capture.FirstContentAt.IsZero() && (chatFrameHasDelta(data) || responsesEventHasDelta(currentEvent)) {
 			capture.FirstContentAt = now
 		}
 		currentEvent = ""
@@ -844,6 +845,10 @@ func chatFrameHasDelta(data string) bool {
 		}
 	}
 	return false
+}
+
+func responsesEventHasDelta(event string) bool {
+	return event == "response.output_text.delta" || event == "response.function_call_arguments.delta"
 }
 
 func assertLooperSSEHeaders(capture *looperSSECapture, wantDecision, wantSelectedModel string) error {

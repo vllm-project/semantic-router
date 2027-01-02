@@ -492,6 +492,9 @@ extension. When it is dropped, for an unsupported target protocol or for size,
 `router_extension_unsupported_protocol` or `router_extension_size_limit`,
 immediate Looper responses included.
 
+A final stage the Router streams natively, to a Chat or Responses client,
+omits the trace without a warning. Router Replay keeps it.
+
 Required answer content stays subject to the normal protocol limits; an answer
 that cannot fit is rejected.
 

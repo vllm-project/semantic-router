@@ -156,6 +156,7 @@ func TestRatingsResponsesIngressPreservesCapabilityGate(t *testing.T) {
 					require.NoError(t, runnerErr)
 					internal, internalError := router.buildLooperRequest(request, decision, ctx)
 					require.Nil(t, internalError)
+					internal.IsStreaming = false
 					result, executeErr := runner.Execute(context.Background(), internal)
 					require.NoError(t, executeErr)
 					_, _, _, encodeErr := router.prepareLooperResponse(result, ctx)
