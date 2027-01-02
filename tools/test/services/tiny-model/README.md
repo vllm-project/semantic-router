@@ -17,15 +17,20 @@ integration tests.
 
 `model.json` pins the Qwen official Q8_0 GGUF repository revision and SHA256, and
 the upstream llama.cpp server image by multi-platform digest. No custom inference
-image is built or published. The model download (639,446,688 bytes) goes into the
-ignored `.cache/tiny-model` directory and is checksum-verified on every run.
+image is built or published. The configured local model library path is
+`~/模型库/gguf/Qwen/Qwen3-0.6B-Q8_0.gguf`; the model is not copied into the
+repository. The runner checks `--model-path`, `TINY_MODEL_PATH`, the configured
+library path, then the ignored `.cache/tiny-model` directory. Every existing
+candidate is checksum-verified; only when none exists does it download the pinned
+639,446,688-byte model into the cache.
 
 The server is bounded to two CPU cores, 2 GiB RAM, one request slot, a 2,048-token
 context and 64 generated tokens. Only localhost is published. The model volume
 and container filesystem are read-only. Configure ports or a shared cache with:
 
 ```bash
-python3 tools/test/services/tiny-model/run.py smoke --port 0 --cache-dir /tmp/sr-model-cache
+python3 tools/test/services/tiny-model/run.py smoke --port 0 \
+  --model-path "$HOME/模型库/gguf/Qwen/Qwen3-0.6B-Q8_0.gguf"
 python3 tools/test/services/tiny-model/run.py serve --port 8001
 ```
 
