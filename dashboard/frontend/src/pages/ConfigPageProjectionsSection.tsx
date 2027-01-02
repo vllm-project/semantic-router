@@ -81,8 +81,10 @@ import type {
 
 interface ConfigPageProjectionsSectionProps {
   config: ConfigData | null
+  /** ETag of the snapshot behind config; bound to confirmations opened from it. */
+  configETag: string | null
   isReadonly: boolean
-  saveConfig: (config: ConfigData) => Promise<void>
+  saveConfig: (config: ConfigData, snapshotETag?: string | null) => Promise<void>
   /** Kept for ConfigPage; projections edit in their own drawer. */
   openEditModal?: OpenEditModal
   openViewModal?: OpenViewModal
@@ -387,6 +389,7 @@ function NewCard({
 
 export default function ConfigPageProjectionsSection({
   config,
+  configETag,
   isReadonly,
   saveConfig,
 }: ConfigPageProjectionsSectionProps) {
@@ -405,6 +408,8 @@ export default function ConfigPageProjectionsSection({
   const [pendingDelete, setPendingDelete] = React.useState<{
     kind: ProjectionKind
     name: string
+    /** ETag of the snapshot the confirmation opened against. */
+    etag: string | null
   } | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
@@ -480,6 +485,28 @@ export default function ConfigPageProjectionsSection({
   const shownTarget = React.useRef<ProjectionSheetTarget | null>(null)
   if (sheetTarget) shownTarget.current = sheetTarget
 
+  // A rename or delete saved elsewhere can make the recipe this page edits
+  // disappear; the manager then falls back to another scope. An editor or a
+  // delete confirmation opened against the old scope must not be retried
+  // there, or it would change a same-named projection in the fallback recipe.
+  const previousScopeId = React.useRef(selectedScopeId)
+  React.useEffect(() => {
+    const previous = previousScopeId.current
+    previousScopeId.current = selectedScopeId
+    if (!previous || previous === selectedScopeId) return
+    const hadOpenAction = Boolean(sheetTarget) || pendingDelete !== null
+    setPendingDelete(null)
+    setDeleteError(null)
+    setDraftOverride(null)
+    update({ id: null, new: null, view: null }, { replace: true })
+    if (hadOpenAction) {
+      toast.warning('The recipe this page was editing changed', {
+        description:
+          'Another tab renamed or removed it, so the open projection editor or delete was cancelled. Reopen it from the refreshed recipe.',
+      })
+    }
+  }, [selectedScopeId, sheetTarget, pendingDelete, update])
+
   const query = search.trim().toLowerCase()
   const visible = lists[tabKind].filter(
     (entity) => !query || JSON.stringify(entity).toLowerCase().includes(query),
@@ -528,8 +555,12 @@ export default function ConfigPageProjectionsSection({
     setDeleting(true)
     setDeleteError(null)
     try {
+      // Keep the ETag of the snapshot the confirmation opened against, so a
+      // retry after a 409 reload cannot delete a same-named replacement that
+      // another tab saved within this recipe.
       await saveConfig(
         applyScopedConfig(removeProjection(scopedConfig, pendingDelete.kind, pendingDelete.name)),
+        pendingDelete.etag,
       )
       toast.success(`${pendingDelete.name} deleted`)
       if (
@@ -675,7 +706,7 @@ export default function ConfigPageProjectionsSection({
                     onDuplicate={() => duplicate(tabKind, entity)}
                     onDelete={() => {
                       setDeleteError(null)
-                      setPendingDelete({ kind: tabKind, name: entity.name })
+                      setPendingDelete({ kind: tabKind, name: entity.name, etag: configETag })
                     }}
                   />
                 ))}
@@ -708,7 +739,7 @@ export default function ConfigPageProjectionsSection({
         onSave={save}
         onDelete={(kind, name) => {
           setDeleteError(null)
-          setPendingDelete({ kind, name })
+          setPendingDelete({ kind, name, etag: configETag })
         }}
         onDuplicate={duplicate}
         onOpenDecision={(name) =>

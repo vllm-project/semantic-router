@@ -69,13 +69,21 @@ import { useDecisionTasks } from './useDecisionTasks'
 
 interface ConfigPageSignalsSectionProps {
   config: ConfigData | null
+  /** ETag of the snapshot behind config; bound to confirmations opened from it. */
+  configETag: string | null
   isReadonly: boolean
   signalsSearch: string
   onSignalsSearchChange: (value: string) => void
-  saveConfig: (config: ConfigData) => Promise<void>
+  saveConfig: (config: ConfigData, snapshotETag?: string | null) => Promise<void>
   /** Kept for ConfigPage; signals edit in their own drawer. */
   openEditModal?: OpenEditModal
   openViewModal?: OpenViewModal
+}
+
+interface PendingSignalDelete {
+  signals: SignalRef[]
+  /** ETag of the snapshot the confirmation opened against. */
+  etag: string | null
 }
 
 interface SignalRow {
@@ -277,6 +285,7 @@ function EvaluatorCell({ evaluator }: { evaluator: SignalEvaluator }) {
 
 export default function ConfigPageSignalsSection({
   config,
+  configETag,
   isReadonly,
   signalsSearch,
   onSignalsSearchChange,
@@ -297,7 +306,7 @@ export default function ConfigPageSignalsSection({
   const [usageFilter, setUsageFilter] = React.useState<string[]>([])
   const [evaluatorFilter, setEvaluatorFilter] = React.useState<string[]>([])
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
-  const [pendingDelete, setPendingDelete] = React.useState<SignalRef[]>([])
+  const [pendingDelete, setPendingDelete] = React.useState<PendingSignalDelete | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [duplicateDraft, setDuplicateDraft] = React.useState<SignalDraft | null>(null)
@@ -410,6 +419,28 @@ export default function ConfigPageSignalsSection({
   const shownTarget = React.useRef<SignalSheetTarget | null>(null)
   if (sheetTarget) shownTarget.current = sheetTarget
 
+  // A rename or delete saved elsewhere can make the recipe this page edits
+  // disappear; the manager then falls back to another scope. An editor or a
+  // delete confirmation opened against the old scope must not be retried
+  // there, or it would change a same-named signal in the fallback recipe.
+  const previousScopeId = React.useRef(selectedScopeId)
+  React.useEffect(() => {
+    const previous = previousScopeId.current
+    previousScopeId.current = selectedScopeId
+    if (!previous || previous === selectedScopeId) return
+    const hadOpenAction = Boolean(sheetTarget) || pendingDelete !== null
+    setPendingDelete(null)
+    setDeleteError(null)
+    setDuplicateDraft(null)
+    update({ id: null, new: null, view: null }, { replace: true })
+    if (hadOpenAction) {
+      toast.warning('The recipe this page was editing changed', {
+        description:
+          'Another tab renamed or removed it, so the open signal editor or delete was cancelled. Reopen it from the refreshed recipe.',
+      })
+    }
+  }, [selectedScopeId, sheetTarget, pendingDelete, update])
+
   const capabilityScope: SignalCapabilityScope = {
     recipe: selectedScope?.isDefault ? 'default' : selectedScope?.id || 'default',
     bindings: signalBindings(selectedScope?.routing.model_bindings),
@@ -465,23 +496,32 @@ export default function ConfigPageSignalsSection({
   }
   const requestDelete = (targets: SignalRef[]) => {
     setDeleteError(null)
-    setPendingDelete(targets)
+    setPendingDelete({ signals: targets, etag: configETag })
   }
   const confirmDelete = async () => {
-    if (!scopedConfig || pendingDelete.length === 0) return
+    if (!scopedConfig || !pendingDelete) return
     setDeleting(true)
     setDeleteError(null)
     try {
-      await saveConfig(applyScopedConfig(removeSignalsFromConfig(scopedConfig, pendingDelete)))
-      toast.success(
-        pendingDelete.length === 1
-          ? `${pendingDelete[0].name} deleted`
-          : `${pendingDelete.length} signals deleted`,
+      // Keep the ETag of the snapshot the confirmation opened against, so a
+      // retry after a 409 reload cannot delete a same-named replacement that
+      // another tab saved within this recipe.
+      await saveConfig(
+        applyScopedConfig(removeSignalsFromConfig(scopedConfig, pendingDelete.signals)),
+        pendingDelete.etag,
       )
-      if (activeRef && pendingDelete.some((target) => signalKey(target) === signalKey(activeRef)))
+      toast.success(
+        pendingDelete.signals.length === 1
+          ? `${pendingDelete.signals[0].name} deleted`
+          : `${pendingDelete.signals.length} signals deleted`,
+      )
+      if (
+        activeRef &&
+        pendingDelete.signals.some((target) => signalKey(target) === signalKey(activeRef))
+      )
         closeSheet()
       setSelected(new Set())
-      setPendingDelete([])
+      setPendingDelete(null)
     } catch (failure) {
       setDeleteError(
         failure instanceof Error ? failure.message : 'The signals could not be deleted.',
@@ -826,19 +866,21 @@ export default function ConfigPageSignalsSection({
       />
 
       <ConfirmDialog
-        isOpen={pendingDelete.length > 0}
+        isOpen={pendingDelete !== null}
         title={
-          pendingDelete.length === 1
-            ? `Delete ${pendingDelete[0]?.name}?`
-            : `Delete ${pendingDelete.length} signals?`
+          pendingDelete?.signals.length === 1
+            ? `Delete ${pendingDelete.signals[0]?.name}?`
+            : `Delete ${pendingDelete?.signals.length ?? 0} signals?`
         }
-        description={`Nothing in ${scopeLabel} reads ${pendingDelete.length === 1 ? 'this signal' : 'these signals'}. Deleting removes ${pendingDelete.length === 1 ? 'it' : 'them'} from config.yaml.`}
-        confirmLabel={pendingDelete.length === 1 ? 'Delete signal' : 'Delete signals'}
+        description={`Nothing in ${scopeLabel} reads ${pendingDelete?.signals.length === 1 ? 'this signal' : 'these signals'}. Deleting removes ${pendingDelete?.signals.length === 1 ? 'it' : 'them'} from config.yaml.`}
+        confirmLabel={
+          pendingDelete?.signals.length === 1 ? 'Delete signal' : 'Delete signals'
+        }
         pending={deleting}
         errorMessage={deleteError ?? undefined}
         onCancel={() => {
           if (!deleting) {
-            setPendingDelete([])
+            setPendingDelete(null)
             setDeleteError(null)
           }
         }}
