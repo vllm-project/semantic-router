@@ -85,6 +85,7 @@ export interface DatasetSelection {
 
 export interface DatasetPage extends WorkloadDataset {
   next_offset: number | null
+  split_counts?: { dev: number; holdout: number }
   curation: {
     sources: { captured_count: number; uploaded_count: number }
     references: Record<string, string>

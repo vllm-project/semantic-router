@@ -1,9 +1,11 @@
 package protocolcodec
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
@@ -45,7 +47,9 @@ func TestCodexToolLoopDecodesUnderEitherLossyPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lossy=%s turn %d: Codex request rejected: %v", lossy, turn+1, err)
 			}
-			assertDroppedFields(t, diagnostics, "client_metadata")
+			if len(diagnostics) != 0 {
+				t.Fatalf("lossy=%s turn %d: diagnostics = %+v, want none: no backend reads Codex's bookkeeping", lossy, turn+1, diagnostics)
+			}
 		}
 	}
 }
@@ -94,7 +98,32 @@ func TestCodexToolLoopDispatchDropsPromptCacheKeyOnlyForMessages(t *testing.T) {
 		if _, forwarded := dispatch["prompt_cache_key"]; forwarded {
 			t.Fatalf("turn %d leaked prompt_cache_key to Messages: %s", turn+1, encoded.Body)
 		}
-		assertDroppedFields(t, encoded.Diagnostics, "prompt_cache_key")
+		assertNotReported(t, encoded.Diagnostics, "prompt_cache_key")
+	}
+}
+
+func TestResponsesClientMetadataIsNotReplayed(t *testing.T) {
+	engine := NewBuiltinEngine()
+	item := `{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}],"` +
+		codexItemMetadataField + `":{"turn_id":"t1"}}`
+	for field, body := range map[string]string{
+		"client_metadata":                   `{"model":"m","input":"hi","client_metadata":{"session_id":"abc"}}`,
+		"input[]." + codexItemMetadataField: `{"model":"m","input":[` + item + `]}`,
+	} {
+		request, envelope, diagnostics, err := engine.DecodeRequestForMutation(llmprotocol.OpenAIResponsesV1, []byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+		if len(diagnostics) != 0 {
+			t.Fatalf("%s: diagnostics = %+v, want none: no backend reads it", field, diagnostics)
+		}
+		encoded, err := engine.EncodeRequest(llmprotocol.OpenAIResponsesV1, request, envelope)
+		if err != nil {
+			t.Fatalf("%s: %v", field, err)
+		}
+		if bytes.Contains(encoded.Body, []byte(strings.TrimPrefix(field, "input[]."))) {
+			t.Fatalf("%s reached the backend: %s", field, encoded.Body)
+		}
 	}
 }
 

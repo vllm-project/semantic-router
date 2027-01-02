@@ -501,12 +501,9 @@ func readConfigDocument(path string) (map[string]any, []byte, error) {
 }
 
 func decodeYAMLDocument(data []byte) (map[string]any, error) {
-	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	doc, err := config.DecodeDocument(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to decode YAML document: %w", err)
-	}
-	if doc == nil {
-		return map[string]any{}, nil
 	}
 	return doc, nil
 }

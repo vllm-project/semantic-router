@@ -37,15 +37,15 @@ func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fall
 			ctx.failoverAnchor = r.rememberHeldFailover(owner, *owner.SelectedCandidate, candidate.ref.Model)
 		}
 	}
-	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = candidate.dispatch.reasoningMode, candidate.dispatch.reasoningEffort
 	recorder := r.responseGuardReplayRecorder(ctx)
 	if recorder == nil {
 		return
 	}
 	served := routerreplay.ServedModel{
-		Model:           candidate.model,
-		ReasoningMode:   candidate.dispatch.reasoningMode,
-		ReasoningEffort: candidate.dispatch.reasoningEffort,
+		Model:                 candidate.model,
+		ReasoningMode:         replayReasoningMode(ctx),
+		ReasoningEffort:       replayReasoningEffort(ctx),
+		ReasoningEffortSource: reasoningEffortSource(ctx),
 	}
 	if err := recorder.UpdateServedModel(ctx.RouterReplayID, served); err != nil {
 		logging.ComponentErrorEvent("extproc", "router_replay_served_model_update_failed", map[string]interface{}{

@@ -184,6 +184,18 @@ def test_paired_run_report_and_restart_ledger(tmp_path):
         # allow untouched queued cases to be claimed on restart.
         service.workload_worker.close()
         queue = WorkloadExecution(database)
+        shutdown = queue.start(
+            owner, project["id"], plan["id"], "shutdown-before-dispatch"
+        )
+        untouched = queue.claim()
+        assert untouched["run_id"] == shutdown["id"]
+        service.workload_worker._execute(untouched)
+        assert queue.run(owner, project["id"], shutdown["id"])["attempts"] == []
+        retried = WorkloadExecution(database).claim()
+        assert retried["id"] == untouched["id"]
+        queue.cancel(owner, project["id"], shutdown["id"])
+        queue.finish(retried, "cancelled", {"error": "user_cancelled"})
+
         recovery = queue.start(owner, project["id"], plan["id"], "recovery")
         job = queue.claim()
         assert job["run_id"] == recovery["id"]

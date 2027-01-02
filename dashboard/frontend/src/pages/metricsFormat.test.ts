@@ -34,6 +34,7 @@ describe('metrics formatting', () => {
     expect(formatSeconds(0.42)).toBe('420 ms')
     expect(formatSeconds(1.8)).toBe('1.80 s')
     expect(formatSeconds(42.25)).toBe('42.3 s')
+    expect(formatSeconds(119.5)).toBe('2m 0s')
     expect(formatSeconds(125)).toBe('2m 5s')
     expect(formatSeconds(Number.NaN)).toBe('—')
     expect(formatSecondsAxis(0.25)).toBe('250 ms')

@@ -101,6 +101,8 @@ type looperFixture struct {
 	// failing names models whose backend answers failStatus, or 503.
 	failing    []string
 	failStatus int
+	// failWith, when set, answers the failing models in place of failStatus.
+	failWith http.HandlerFunc
 	// slow delays every successful answer, so a failure always arrives first
 	// where the algorithm stops once it has enough answers.
 	slow time.Duration
@@ -213,6 +215,7 @@ type looperReply struct {
 type looperBackend struct {
 	failing    []string
 	failStatus int
+	failWith   http.HandlerFunc
 	slow       time.Duration
 	mu         sync.Mutex
 	calls      []looperCall
@@ -259,6 +262,10 @@ func (b *looperBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	for _, failing := range b.failing {
 		if req.Model == failing {
+			if b.failWith != nil {
+				b.failWith(w, r)
+				return
+			}
 			// The headers and body http.Error writes.
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -371,11 +378,13 @@ type looperHarness struct {
 	backend *looperBackend
 	set     *upstream.Set
 	peak    bool
+	// path is the client's route, /v1/chat/completions when empty.
+	path string
 }
 
 func newLooperHarness(t *testing.T, fixture looperFixture) *looperHarness {
 	t.Helper()
-	backend := &looperBackend{failing: fixture.failing, failStatus: fixture.failStatus, slow: fixture.slow}
+	backend := &looperBackend{failing: fixture.failing, failStatus: fixture.failStatus, failWith: fixture.failWith, slow: fixture.slow}
 	backendServer := httptest.NewServer(backend)
 	t.Cleanup(backendServer.Close)
 	configYAML := strings.NewReplacer(
@@ -440,7 +449,7 @@ func (h *looperHarness) serve(t *testing.T, engine routing.Engine, body string) 
 	t.Helper()
 	header := routing.Header{
 		{Name: ":method", Value: "POST"},
-		{Name: ":path", Value: "/v1/chat/completions"},
+		{Name: ":path", Value: cmp.Or(h.path, "/v1/chat/completions")},
 		{Name: ":authority", Value: "router"},
 		{Name: ":scheme", Value: "http"},
 		{Name: "content-type", Value: "application/json"},

@@ -1,4 +1,3 @@
-import type { BuiltInRecipeCatalog } from './configPageBuiltInRecipes'
 import { cloneConfigData } from './configPageCanonicalization'
 import { DEFAULT_RECIPE_NAME, getRecipeByName } from './configPageEntrypointsRecipesSupport'
 import type { ConfigData, DecisionConfig, DecisionModelRef } from './configPageSupport'
@@ -7,8 +6,6 @@ export type ModelAssignments = Record<string, string[]>
 
 export interface MixtureRecipeChoice {
   name: string
-  /** Installed bundle of a built-in recipe; absent for a recipe in the config. */
-  bundle?: string
 }
 
 /** A decision to assign. A minimum of 0 means it responds without calling a model. */
@@ -23,34 +20,13 @@ export function minimumCandidatesForDecision(decision: DecisionConfig): number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 1
 }
 
-export const mixtureRecipeKey = ({ bundle, name }: MixtureRecipeChoice): string =>
-  JSON.stringify(bundle === undefined ? [name] : [bundle, name])
-
-export function builtInRecipeChoices(catalog: BuiltInRecipeCatalog | null): MixtureRecipeChoice[] {
-  return (catalog?.bundles ?? []).flatMap((bundle) =>
-    bundle.recipes.map((recipe) => ({ bundle: bundle.name, name: recipe.name })),
-  )
-}
+export const mixtureRecipeKey = ({ name }: MixtureRecipeChoice): string => JSON.stringify([name])
 
 export function resolveMixtureRecipe(
   config: ConfigData,
-  catalog: BuiltInRecipeCatalog | null,
   choice: MixtureRecipeChoice | null,
 ): { description?: string; decisions: MixtureDecision[] } {
   if (!choice) return { decisions: [] }
-  if (choice.bundle !== undefined) {
-    const recipe = catalog?.bundles
-      .find((bundle) => bundle.name === choice.bundle)
-      ?.recipes.find((candidate) => candidate.name === choice.name)
-    return {
-      description: recipe?.description,
-      decisions: (recipe?.decisions ?? []).map((decision) => ({
-        name: decision.name,
-        description: decision.description,
-        minimumCandidates: decision.minimum_candidates,
-      })),
-    }
-  }
   const recipe = getRecipeByName(config, choice.name)
   return {
     description: recipe?.description,
@@ -64,17 +40,6 @@ export function resolveMixtureRecipe(
 
 const newModelRef = (model: string): DecisionModelRef => ({ model, use_reasoning: false })
 
-export function builtInRecipeBindings(
-  decisions: MixtureDecision[],
-  assignments: ModelAssignments,
-): Record<string, DecisionModelRef[]> {
-  return Object.fromEntries(
-    decisions
-      .filter((decision) => decision.minimumCandidates > 0)
-      .map((decision) => [decision.name, (assignments[decision.name] ?? []).map(newModelRef)]),
-  )
-}
-
 export function assignmentState(decisions: DecisionConfig[]): ModelAssignments {
   return Object.fromEntries(
     decisions.map((decision) => [
@@ -84,12 +49,12 @@ export function assignmentState(decisions: DecisionConfig[]): ModelAssignments {
   )
 }
 
-/** Models a config recipe already assigns; a built-in recipe starts unassigned. */
+/** Models the chosen config recipe already assigns. */
 export function recipeAssignments(
   config: ConfigData,
   choice: MixtureRecipeChoice | null,
 ): ModelAssignments {
-  return choice && choice.bundle === undefined
+  return choice
     ? assignmentState(getRecipeByName(config, choice.name)?.routing.decisions ?? [])
     : {}
 }

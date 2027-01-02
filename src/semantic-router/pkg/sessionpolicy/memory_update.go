@@ -264,9 +264,12 @@ type Usage struct {
 	Model        string
 	Effort       string
 	PromptTokens int
-	CachedTokens int
-	OutputTokens int
-	CostMicroUSD int64
+	// CachedTokens are the prompt's tokens read from the provider's cache, and
+	// CacheWriteTokens those written to it, 0 where it reports none.
+	CachedTokens     int
+	CacheWriteTokens int
+	OutputTokens     int
+	CostMicroUSD     int64
 	// FailedOver is whether a fallback after a server error served it.
 	FailedOver bool
 }
@@ -305,11 +308,23 @@ func (m *Memory) Served(usage Usage) {
 	m.LastAt = now
 }
 
-// warm refreshes the model's warm entry, the most recently used last.
+// surelyWarm is how long every provider keeps a prompt it last read.
+const surelyWarm = 5 * time.Minute
+
+// warm refreshes the model's warm entry, the most recently used last. The next
+// request can read what this answer read and what it wrote, so a session's
+// first answer leaves its prompt warm. A client whose answers read nothing
+// while the last one's prompt was still there sends prompts that share none.
 func (m *Memory) warm(usage Usage, now int64) {
 	entry := Warm{Model: usage.Model, LastUsedAt: now, PrefixTokens: usage.PromptTokens + usage.OutputTokens}
+	held := usage.CachedTokens + usage.CacheWriteTokens
+	for _, last := range m.Warm {
+		if last.Model == usage.Model && usage.CachedTokens == 0 && now-last.LastUsedAt < int64(surelyWarm.Seconds()) {
+			held = 0
+		}
+	}
 	if usage.PromptTokens > 0 {
-		entry.ReadShare = float64(usage.CachedTokens) / float64(usage.PromptTokens)
+		entry.ReadShare = min(float64(held)/float64(usage.PromptTokens), 1)
 	}
 	for index, warm := range m.Warm {
 		if warm.Model == usage.Model {

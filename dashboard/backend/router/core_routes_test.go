@@ -20,7 +20,7 @@ import (
 )
 
 func TestRegisterRecipeRoutesPassesStoreToRecipeService(t *testing.T) {
-	directory := filepath.Join("..", "..", "..", "config", "recipes", "accuracy")
+	directory := filepath.Join("..", "recipe", "testdata", "recipes", "accuracy")
 	configPath := filepath.Join(directory, "config.yaml")
 	t.Setenv("VLLM_SR_ACTIVE_RECIPE_DIR", directory)
 	token := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

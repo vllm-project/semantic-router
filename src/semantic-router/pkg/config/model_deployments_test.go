@@ -111,6 +111,18 @@ func TestModelBindingsRejectInvalidPreparation(t *testing.T) {
 			d.Dtype = "half"
 			cfg.ModelDeployments["shared-encoder"] = d
 		}, "dtype must be one of auto, float32, bfloat16 or float16"},
+		{"batch invariance with shared context", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			on := true
+			d.BatchInvariant, d.EnableSharedContext = &on, &on
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "batch_invariant runs without enable_shared_context"},
+		{"batch invariance at another precision", func(cfg *RouterConfig) {
+			d := cfg.ModelDeployments["shared-encoder"]
+			on := true
+			d.BatchInvariant, d.Dtype = &on, "bfloat16"
+			cfg.ModelDeployments["shared-encoder"] = d
+		}, "batch_invariant runs at dtype auto only"},
 		{"negative budget", func(cfg *RouterConfig) {
 			d := cfg.ModelDeployments["shared-encoder"]
 			d.Input.MaxTokens = -1

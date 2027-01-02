@@ -312,6 +312,13 @@ func redactRouteDiagnosticsMap(diagnostics map[string]any) bool {
 	if deleteField(diagnostics, "prepared_dispatch") {
 		changed = true
 	}
+	// The status, type and code of an upstream error stay; its message is
+	// the provider's words about the request.
+	if redactNestedMap(diagnostics, "upstream_error", func(upstreamError map[string]any) bool {
+		return clearStringField(upstreamError, "message")
+	}) {
+		changed = true
+	}
 	return changed
 }
 

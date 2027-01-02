@@ -53,7 +53,7 @@ class SkillCatalogTests(unittest.TestCase):
         self.assertEqual(catalog.check(self.root), [])
 
     def test_every_public_skill_is_discoverable_in_the_website_guide(self):
-        guide = (catalog.ROOT / "website/docs/installation/agent-skills.md").read_text()
+        guide = (catalog.ROOT / "website/docs/installation/agent.md").read_text()
         entries = yaml.safe_load((catalog.ROOT / catalog.CATALOG).read_text())["skills"]
         for entry in entries:
             if "published" in entry:

@@ -75,6 +75,16 @@ Create a separate values file for environment-specific endpoints, images,
 resources, Secret references, storage classes, and ingress. Avoid editing
 `values.yaml` for one cluster.
 
+`global.namespace` selects the Router and Dashboard namespace. Bundled
+observability Services default to the Helm release namespace. The chart uses
+the DNS name `<service>.<namespace>` for callers in another namespace and the
+short Service name for callers in the same namespace. The Prometheus datasource
+ConfigMap is placed in Grafana's namespace.
+
+Upgrades preserve the live Router configuration. If an existing split-namespace
+release still has a short Jaeger exporter address, update that endpoint in the
+live config or set a new `configMap.applyValuesRevision` to reapply Helm values.
+
 ## Grafana Live behind an external proxy
 
 If a proxy forwards an internal `Host` while the browser sends the public
@@ -155,7 +165,8 @@ A model PVC that one node mounts at a time (`ReadWriteOnce` or `ReadWriteOncePod
 can deadlock a rolling update: Kubernetes starts the new Router Pod before it
 stops the old one, the new Pod can only run where the claim is attached, and if
 that node has no room for a second Router the rollout never progresses (a
-waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, and a
+waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, including
+a data PVC with `data.persistence.accessMode: ReadWriteOncePod`, and a
 chart-created model PVC (`ReadWriteOnce` by default) on a single replica (one
 replica with autoscaling off, or an autoscaler capped at `maxReplicas: 1`), use
 the `Recreate` Deployment strategy. The Router is

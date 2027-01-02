@@ -149,7 +149,7 @@ func publicInvitationHandler(svc *Service) http.HandlerFunc {
 				Email    string `json:"email"`
 				Name     string `json:"name"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPublicAuthBodyBytes)).Decode(&request); err != nil {
 				http.Error(w, "invalid body", http.StatusBadRequest)
 				return
 			}

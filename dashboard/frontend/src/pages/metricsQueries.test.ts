@@ -119,6 +119,10 @@ describe('Router PromQL', () => {
     const window = metricsWindow('1h', NOW)
     const summary = modelSummaryQuery(window)
     for (const metric of MODEL_METRICS) expect(summary).toContain(`"stat", "${metric}"`)
+    expect(summary).toContain('"stat", "error_reasons"')
+    expect(summary).toContain(
+      'sum by (model, reason) (increase(llm_request_errors_total{job="semantic-router"}[3600s]))',
+    )
     expect(summary).toContain(
       'histogram_quantile(0.95, sum by (model, le) (increase(llm_model_completion_latency_seconds_bucket{job="semantic-router"}[3600s])))',
     )

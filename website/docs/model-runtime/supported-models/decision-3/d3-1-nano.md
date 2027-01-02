@@ -2,7 +2,7 @@
 title: "d3.1-nano"
 sidebar_label: "d3.1-nano"
 sidebar_position: 5
-description: "A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano."
+description: "A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video."
 custom_edit_url: null
 ---
 
@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem'
 
 # d3.1-nano
 
-A 2B Decision 3.0 model for your own questions about text, images and video, released after d3-nano. It reads a request's input once and answers every question from that reading.
+A newer 2B Decision 3.0 model at d3-nano's size, for your own questions about text, images and video. Like d3-turbo, it reads a request's input once and answers every question from that reading.
 
 | Property | Value |
 | --- | --- |
@@ -58,9 +58,8 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
-
-On an AMD GPU or an NVIDIA GPU no reference is recorded, so the model serves
-there with its self-check reported as `unverified`.
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
+- AMD Instinct MI300X or MI325X (gfx942) (`rocm:gfx942`)
 
 [Choose a model](model-runtime/get-started/choose-a-model.md#hardware) lists the
 validated hardware.
@@ -145,4 +144,5 @@ Then set `endpoint: http://<host>:8100` and
 ## Learn more
 
 - [Model card](https://huggingface.co/vllm-sr/d3.1-nano) on Hugging Face
+- [rocm-d3.1-nano](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-d3.1-nano.md) record
 - [Decision 3.0](model-runtime/supported-models/decision-3/overview.md): the family's sizes and how they differ

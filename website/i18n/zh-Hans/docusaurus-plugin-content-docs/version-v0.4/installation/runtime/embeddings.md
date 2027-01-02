@@ -57,7 +57,7 @@ routing:
 
 运行 `vllm-sr serve --platform amd --config config.yaml`。AMD 镜像必须包含 ROCm execution provider 和 CK 算子库。发布的图支持最长 32,768 tokens，包含特殊 token；此 GPU deployment 会拒绝 CPU 回退。
 
-保留下载的 ONNX 配套图和外部权重，启用的功能可能使用不同嵌入层。包含分类器和重排的完整配置见 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/main/config/recipes/vela-amd/README.md)，其完整分类链路的输入上限为 8K。
+保留下载的 ONNX 配套图和外部权重，启用的功能可能使用不同嵌入层。包含分类器和重排的完整配置见 [Vela AMD 配方](https://github.com/vllm-project/semantic-router/blob/v0.4.0/config/recipes/vela-amd/README.md)，其完整分类链路的输入上限为 8K。
 
 ## 测试嵌入 {#test-an-embedding}
 
