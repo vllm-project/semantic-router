@@ -278,7 +278,8 @@ to ASCII and drops an explicit list of code points: U+200B, U+FEFF, U+00AD,
 the bidi controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), the
 combining grapheme joiner, the Mongolian free variation selectors and the
 variation selectors. It does not use `NFKC` or the whole `Cf` category: `NFKC`
-changes visible text (`2⁵⁶` → `256`, `10²` → `102`, `½` → `1⁄2`), and `Cf`
+changes visible text (`2⁵⁶` → `256`, `10²` → `102`, `½` → a fraction with
+U+2044), and `Cf`
 holds U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER, which spell
 words in Persian and hold family emoji together.
 

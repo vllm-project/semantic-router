@@ -8,9 +8,10 @@ runtime.
 
 Case folding, combining-mark removal and compatibility folding stay out of
 ``normalize_state``: a mark spells a letter in Japanese, Devanagari and
-Vietnamese, ``NFKC`` changes visible text (``2⁵⁶`` -> ``256``, ``½`` -> ``1⁄2``),
-and those edits change the text a released package answers. Only full-width
-ASCII forms fold, and only an explicit list of invisible code points drops.
+Vietnamese, ``NFKC`` changes visible text (``2⁵⁶`` -> ``256``, ``½`` -> a
+fraction), and those edits change the text a released package answers. Only
+full-width ASCII forms fold, and only an explicit list of invisible code points
+drops.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ MAX_LEN = 8192
 DEVANAGARI = "\u0928\u092e\u0938\u094d\u0924\u0947"
 VIETNAMESE = "ti\u1ebfng Vi\u1ec7t"
 PERSIAN = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
-FAMILY = "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466"
+FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466"
 BIDI_CONTROLS = (
     "\u061c",
     "\u200e",

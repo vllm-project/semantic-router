@@ -114,8 +114,8 @@ def normalize_state(text: str) -> str:
     Only the full-width ASCII forms (U+FF01..U+FF5E) are folded to ASCII, and
     the explicit code points in `INVISIBLE` are dropped. No other compatibility
     form is changed: ``NFKC`` would turn ``2⁵⁶`` into ``256``, ``10²`` into
-    ``102`` and ``½`` into ``1⁄2``. The joiners U+200C and U+200D stay, because
-    they spell words in Persian and hold emoji sequences together.
+    ``102`` and ``½`` into a fraction with U+2044. The joiners U+200C and U+200D
+    stay, because they spell words in Persian and hold emoji sequences together.
 
     Every visible character stays as it is. Combining marks are not removed:
     in Japanese, Devanagari and Vietnamese a mark is part of the letter
@@ -124,9 +124,7 @@ def normalize_state(text: str) -> str:
     same reason: an uppercase state is a state the references were measured
     on, and reading it folded changes their answers.
     """
-    return "".join(
-        char for char in map(fold_full_width, text) if not invisible(char)
-    )
+    return "".join(char for char in map(fold_full_width, text) if not invisible(char))
 
 
 def decision_state(
