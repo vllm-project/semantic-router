@@ -188,6 +188,66 @@ Router 只发送一次合并后的整行数据。如果写入超时或回复丢�
 
 启动时，响应缓存和 Router Memory 会检查现有 collection 的向量字段维度是否与实际使用的嵌入维度一致。不一致时，错误会指出 collection 名称、当前维度和预期维度。请为新维度使用新的 collection，或迁移现有数据并重新生成嵌入。此检查不会修改 collection。
 
+### 用余弦重建向量存储的索引
+
+通用向量存储按余弦相似度为匹配结果评分。早期版本创建的 collection 使用内积（`IP`）索引。Router 会继续用内积搜索这些 collection，并记录一条包含 collection 名称的警告。如果嵌入向量不是单位长度，其分数就与配置的相似度阈值不匹配，结果排序也可能出错。
+
+重建索引即可解决此问题，无需重新生成嵌入或重新插入数据。从 `release_collection` 到 `load_collection` 完成期间，对该 collection 的搜索会失败，因此请在维护窗口内执行：
+
+```python
+from pymilvus import MilvusClient
+
+client = MilvusClient(uri="http://localhost:19530")
+name = "vsr_vs_<vector-store-id>"
+
+client.release_collection(name)
+for index_name in client.list_indexes(name, field_name="embedding"):
+    client.drop_index(name, index_name)
+
+index_params = client.prepare_index_params()
+index_params.add_index(
+    field_name="embedding",
+    index_type="HNSW",
+    metric_type="COSINE",
+    params={"M": 16, "efConstruction": 200},
+)
+client.create_index(name, index_params)
+client.load_collection(name)
+```
+
+Router 副本会在下一次搜索时使用新索引，无需重启。
+
+### 使用余弦向量存储时的升级和回滚
+
+创建 `IP` 索引的旧版本会用内积搜索所有 collection，因此无法搜索 `COSINE` collection，Milvus 会以 `metric type not match` 拒绝搜索。新旧版本都可以搜索 `IP` collection。
+
+要在升级期间避免搜索失败：
+
+1. 升级所有 Router 副本。现有的 `IP` collection 在整个过程中都可以搜索。
+2. 在最后一个旧副本下线之前，不要创建向量存储，也不要用余弦重建索引。
+3. 如有需要，再用余弦重建现有索引。
+
+要回滚：
+
+1. 停止创建向量存储，并让升级后的 Router 继续运行。
+2. 列出每个向量存储 collection 的度量。如果配置了其他 `collection_prefix`，请替换 `vsr_vs_`：
+
+   ```python
+   from pymilvus import MilvusClient
+
+   client = MilvusClient(uri="http://localhost:19530")
+   for name in client.list_collections():
+       if name.startswith("vsr_vs_"):
+           for index_name in client.list_indexes(name, field_name="embedding"):
+               index = client.describe_index(name, index_name)
+               print(name, index["metric_type"])
+   ```
+
+3. 对每个 `COSINE` collection，将上面重建脚本中的参数改为 `metric_type="IP"` 后运行。脚本完成之前，对该 collection 的搜索会失败；完成后，升级后的 Router 会用内积搜索它。
+4. 回滚 Router 副本。
+
+如果已经回滚，仍需执行第 2 步和第 3 步，在此之前对 `COSINE` collection 的搜索会失败。使用 `IP` 索引时，非单位长度的嵌入向量会再次出现评分错误。
+
 ### 连接超时
 
 检查 Service 和端点、Router 命名空间的 DNS、NetworkPolicy，以及配置的数据库：

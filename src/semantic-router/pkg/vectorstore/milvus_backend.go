@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
@@ -76,6 +77,7 @@ type MilvusBackend struct {
 	indexM           int
 	indexEf          int
 	searchEf         int
+	indexMetrics     sync.Map // collection name -> entity.MetricType of its index
 }
 
 // NewMilvusBackend creates a new Milvus vector store backend.
@@ -190,7 +192,7 @@ func (m *MilvusBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 		}
 
 		// Create HNSW index on the embedding field.
-		index, err := entity.NewIndexHNSW(entity.IP, m.indexM, m.indexEf)
+		index, err := entity.NewIndexHNSW(entity.COSINE, m.indexM, m.indexEf)
 		if err != nil {
 			return fmt.Errorf("failed to create HNSW index: %w", err)
 		}
@@ -207,6 +209,7 @@ func (m *MilvusBackend) DeleteCollection(ctx context.Context, vectorStoreID stri
 	if err := m.client.DropCollection(ctx, colName); err != nil {
 		return fmt.Errorf("failed to drop collection %s: %w", colName, err)
 	}
+	m.indexMetrics.Delete(colName)
 	return nil
 }
 
@@ -320,10 +323,13 @@ func (m *MilvusBackend) Search(
 		return nil, fmt.Errorf("failed to create search params: %w", err)
 	}
 
-	searchResults, err := m.client.Search(ctx, colName, []string{}, expr,
-		[]string{"file_id", "filename", "content", "chunk_index"},
-		[]entity.Vector{entity.FloatVector(queryEmbedding)},
-		"embedding", entity.IP, topK, sp)
+	searchResults, err := m.searchWithIndexMetric(ctx, colName,
+		func(metric entity.MetricType) ([]client.SearchResult, error) {
+			return m.client.Search(ctx, colName, []string{}, expr,
+				[]string{"file_id", "filename", "content", "chunk_index"},
+				[]entity.Vector{entity.FloatVector(queryEmbedding)},
+				"embedding", metric, topK, sp)
+		})
 	if err != nil {
 		return nil, fmt.Errorf("failed to search in %s: %w", colName, err)
 	}
