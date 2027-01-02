@@ -129,8 +129,7 @@ export function addModel(
   const inserted = insertAfterLastOf(src, ['MODEL', 'SIGNAL'], newBlock)
   if (inserted !== null) return inserted
 
-  const firstNonCommentLine = findFirstNonCommentLine(src)
-  return src.slice(0, firstNonCommentLine) + newBlock + '\n' + src.slice(firstNonCommentLine)
+  return insertBelowLeadingComments(src, newBlock)
 }
 
 /**
@@ -255,8 +254,7 @@ export function addSignal(
   if (inserted !== null) return inserted
 
   // No existing signals — insert at top (after any comments)
-  const firstNonCommentLine = findFirstNonCommentLine(src)
-  return src.slice(0, firstNonCommentLine) + newBlock + '\n' + src.slice(firstNonCommentLine)
+  return insertBelowLeadingComments(src, newBlock)
 }
 
 /**
@@ -288,8 +286,7 @@ function insertAfterLastBlock(
   const inserted = insertAfterLastOf(src, keywords, newBlock)
   if (inserted !== null) return inserted
 
-  const firstNonCommentLine = findFirstNonCommentLine(src)
-  return src.slice(0, firstNonCommentLine) + newBlock + '\n' + src.slice(firstNonCommentLine)
+  return insertBelowLeadingComments(src, newBlock)
 }
 
 export function updateProjectionPartition(
@@ -643,6 +640,14 @@ function findFirstNonCommentLine(src: string): number {
     }
   }
   return offset
+}
+
+function insertBelowLeadingComments(src: string, newBlock: string): string {
+  const offset = findFirstNonCommentLine(src)
+  const before = src.slice(0, offset)
+  // Without a line break, a comment that ends the source would take in the block's header.
+  const lineBreak = before.slice(before.lastIndexOf('\n') + 1).includes('#') ? '\n' : ''
+  return before + lineBreak + newBlock + '\n' + src.slice(offset)
 }
 
 export type {
