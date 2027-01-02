@@ -4,6 +4,8 @@ import {
   countProjectionsInProfile,
   countSignalsInProfile,
   effectiveChatEntrypoints,
+  entrypointPrimaryRecipe,
+  entrypointTargetRecipes,
   type RoutingProfileLike,
 } from '../utils/routingScopes'
 import type { BuiltInRecipe, BuiltInRecipeCatalog } from './configPageBuiltInRecipes'
@@ -63,11 +65,12 @@ export function publicModelCards(config: ConfigData): PublicModelCard[] {
   const chat = effectiveChatEntrypoints(config) as EntrypointConfig[]
   const systemone = authored.filter((entrypoint) => entrypoint.api === 'systemone')
   return [...chat, ...systemone].map((entrypoint) => {
-    const recipe = getRecipeByName(config, entrypoint.recipe)
+    const primaryRecipe = entrypointPrimaryRecipe(entrypoint)
+    const recipe = getRecipeByName(config, primaryRecipe)
     const profile = recipe?.routing as RoutingProfileLike | undefined
     const signals = countSignalsInProfile(profile)
     return {
-      key: entrypoint.model_names[0] ?? entrypoint.recipe,
+      key: entrypoint.model_names[0] ?? primaryRecipe,
       entrypoint,
       index: authored.indexOf(entrypoint),
       api: entrypoint.api === 'systemone' ? 'systemone' : 'chat',
@@ -132,7 +135,7 @@ export function recipeRows(
       ...new Set(
         (effectiveChatEntrypoints(config) as EntrypointConfig[])
           .concat(entrypoints.filter((entrypoint) => entrypoint.api === 'systemone'))
-          .filter((entrypoint) => entrypoint.recipe === recipe.name)
+          .filter((entrypoint) => entrypointTargetRecipes(entrypoint).includes(recipe.name))
           .flatMap((entrypoint) => entrypoint.model_names),
       ),
     ]

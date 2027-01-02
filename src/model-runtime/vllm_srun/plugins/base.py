@@ -69,7 +69,11 @@ class WorkItem(Protocol):
     ``ids`` (its token IDs) bound admission and batches. An item may also
     carry ``cost``, the tokens it costs a forward when it has no token IDs
     (images, audio), and ``cache_key``, a content hash of everything its
-    result depends on; both are optional attributes.
+    result depends on. Items of a plan that share a ``cache_group`` are answered
+    from the cache only if all of them are cached; otherwise all of them run
+    (one that was cached keeps its value if the run expires), so a grouped item
+    must stay runnable (no ``SurfacePlan.cache_lookups`` hit).
+    All three are optional attributes.
     """
 
     @property
@@ -423,7 +427,11 @@ class ModelSpec:
 
 @dataclass(frozen=True)
 class DeviceInfo:
-    """One device an accelerator offers. ``bf16``: the device computes BF16 natively."""
+    """One device an accelerator offers.
+
+    ``bf16``: the device computes BF16 natively. ``integrated``: a CUDA or ROCm GPU
+    that shares the host's memory.
+    """
 
     accelerator: str
     index: int | None
@@ -432,6 +440,7 @@ class DeviceInfo:
     free_memory: int | None = None
     bf16: bool = False
     arch: str | None = None
+    integrated: bool = False
 
     @property
     def label(self) -> str:
@@ -453,7 +462,9 @@ class EngineOptions:
     can tell): threads an engine leaves spinning after a run slow another
     engine's next forward on those cores. ``batch_invariant`` runs each kernel
     slot's ``invariant`` variant where the device registers one
-    (``KernelSet.use_invariant``).
+    (``KernelSet.use_invariant``). ``keep_stored`` keeps a decoder's Linear
+    weights in the BF16 they are stored in on a CPU that computes FP32
+    (``accel.widened_linear``).
     """
 
     graphs: bool = True
@@ -465,6 +476,7 @@ class EngineOptions:
     cpu_neighbors: frozenset[str] = frozenset()
     split: Split | None = None
     batch_invariant: bool = False
+    keep_stored: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -731,8 +743,10 @@ class EngineModel(ABC):
         """Whether decoder forwards replay captured device graphs."""
         return False
 
-    def replays_shape(self, rows: int, width: int, padded: bool) -> bool:
-        """Whether a decoder forward of this shape replays a captured graph or may still capture one."""
+    def replays_shape(
+        self, rows: int, width: int, padded: bool, adapter: AdapterGate | None = None
+    ) -> bool:
+        """Whether a decoder forward of this shape and adapter replays a captured graph or may still capture one."""
         return False
 
     @property
@@ -1168,6 +1182,9 @@ class LoadedModel(ABC, Generic[ItemT, ResultT]):
     batch_invariant: bool = False
     packs_rows: bool = False
     packs_merged_rows: bool = False
+    # Opt selected online jobs into their released, padded forwards. The
+    # scheduler checks serving limits before running any part of such a job.
+    strict_batches: Callable[[list[ItemT]], bool] | None = None
     # Planning can run a forward (a family that generates text while it plans).
     plans_run_forwards: bool = False
 
@@ -1413,6 +1430,8 @@ class Job:
     group: int | None = None
     reference: bool = False
     alone: bool = False
+    # Unlike a golden reference, a strict online job must fit all serving limits.
+    strict: bool = False
 
 
 @dataclass

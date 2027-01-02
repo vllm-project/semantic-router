@@ -50,6 +50,33 @@
           }
         }
       }
+    },
+    {
+      "name": "adaptive with the prefix check's behavior",
+      "outcome": {
+        "status": "ok",
+        "body": {
+          "max_tokens": 2048,
+          "messages": [
+            {
+              "content": [
+                {
+                  "text": "Think carefully.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "routed-model",
+          "thinking": {
+            "block_binding": {
+              "prefix_mismatch_behavior": "drop_block"
+            },
+            "type": "adaptive"
+          }
+        }
+      }
     }
   ]
 }

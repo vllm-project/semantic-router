@@ -137,7 +137,7 @@ func responseWarnings(ctx *RequestContext) string {
 	// bound with several refusals.
 	reserve := max(len(ctx.ProtocolDiagnostics), len(diagnostics)-1)
 	value, included := formatWarningsReserving(append(warnings, ctx.ResponseGuard.warnings()...),
-		slices.Concat(passedOverWarnings(ctx), searchUnavailableWarnings(ctx), hostedToolExecutorWarnings(ctx), fallbackWarnings(ctx)), diagnostics, reserve)
+		slices.Concat(passedOverWarnings(ctx), searchUnavailableWarnings(ctx), hostedToolExecutorWarnings(ctx), thinkingWarnings(ctx), fallbackWarnings(ctx)), diagnostics, reserve)
 	translated := min(included, len(ctx.ProtocolDiagnostics))
 	if reported := min(ctx.protocolDiagnosticsReported, translated); translated > reported {
 		recordProtocolDiagnostics(ctx, ctx.ProtocolDiagnostics[reported:translated])
@@ -237,6 +237,20 @@ func formatWarningsReserving(codes []string, others []headers.Item, diagnostics 
 			With("count", headers.Integer(int64(len(diagnostics)-included))).String())
 	}
 	return strings.Join(members, ", "), included
+}
+
+// appendReplyLosses adds to the request's diagnostics what the client of a
+// reply the Router rendered misses of it. A client that gets the provider's own
+// bytes has all of the reply: what reading it lost stays in ctx.replyLosses,
+// for a guard that has to render the reply after all to write a note into it.
+// One loss is reported once, however many renderings and reads of a stream
+// meet it.
+func appendReplyLosses(ctx *RequestContext, losses llmprotocol.Diagnostics) {
+	for _, diagnostic := range losses {
+		if !slices.Contains(ctx.ProtocolDiagnostics, diagnostic) {
+			ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, diagnostic)
+		}
+	}
 }
 
 func recordProtocolDiagnostics(ctx *RequestContext, diagnostics llmprotocol.Diagnostics) {

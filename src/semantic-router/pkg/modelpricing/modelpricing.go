@@ -9,7 +9,7 @@ const tokensPerMillion = 1_000_000.0
 type Rates struct {
 	Currency          string
 	PromptPer1M       float64
-	CachedInputPer1M  float64
+	CachedInputPer1M  *float64
 	CacheWritePer1M   *float64
 	CacheWrite1hPer1M *float64
 	CompletionPer1M   float64
@@ -19,10 +19,20 @@ type Rates struct {
 func (r Rates) IsConfigured() bool {
 	return r.Currency != "" ||
 		r.PromptPer1M != 0 ||
-		r.CachedInputPer1M != 0 ||
+		r.CachedInputPer1M != nil ||
 		r.CacheWritePer1M != nil ||
 		r.CacheWrite1hPer1M != nil ||
 		r.CompletionPer1M != 0
+}
+
+// EffectiveCachedInputPer1M charges a cache read the normal prompt rate when no
+// cached-input rate is configured: without a known discount, the tokens are not
+// free. An explicit zero is.
+func (r Rates) EffectiveCachedInputPer1M() float64 {
+	if r.CachedInputPer1M == nil {
+		return nonNegativeRate(r.PromptPer1M)
+	}
+	return nonNegativeRate(*r.CachedInputPer1M)
 }
 
 // EffectiveCacheWritePer1M preserves legacy accounting by using the normal
@@ -138,7 +148,7 @@ func costsPerMillion(usage Usage, rates Rates) CostComponents {
 
 	return CostComponents{
 		UncachedInput: float64(breakdown.StandardInputTokens) * nonNegativeRate(rates.PromptPer1M),
-		CacheRead:     float64(breakdown.CachedInputTokens) * nonNegativeRate(rates.CachedInputPer1M),
+		CacheRead:     float64(breakdown.CachedInputTokens) * rates.EffectiveCachedInputPer1M(),
 		CacheWrite:    writeCost,
 		Output:        float64(breakdown.CompletionTokens) * nonNegativeRate(rates.CompletionPer1M),
 	}
@@ -154,7 +164,7 @@ func InputCostMultiplier(usage Usage, rates Rates) float64 {
 	}
 
 	promptRate := nonNegativeRate(rates.PromptPer1M)
-	cachedRate := nonNegativeRate(rates.CachedInputPer1M)
+	cachedRate := rates.EffectiveCachedInputPer1M()
 	cacheWriteRate := rates.EffectiveCacheWritePer1M()
 	cacheWrite1hRate := rates.EffectiveCacheWrite1hPer1M()
 	maxInputRate := maxFloat(promptRate, maxFloat(cachedRate, maxFloat(cacheWriteRate, cacheWrite1hRate)))

@@ -1,5 +1,6 @@
 import json
 import logging
+import subprocess
 import sys
 from pathlib import Path
 
@@ -456,3 +457,22 @@ def test_container_image_exists_reports_missing_on_nonzero_exit(monkeypatch):
     monkeypatch.setattr(container_runtime.subprocess, "run", fake_run)
 
     assert container_runtime.container_image_exists("missing:latest") is False
+
+
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_detection_probe_times_out_with_actionable_failure(monkeypatch, runtime):
+    observed = []
+
+    def wedged(command, **kwargs):
+        observed.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 10))
+
+    monkeypatch.setenv("CONTAINER_RUNTIME", runtime)
+    monkeypatch.setattr(
+        container_runtime.shutil, "which", lambda name: f"/usr/bin/{name}"
+    )
+    monkeypatch.setattr(container_runtime.subprocess, "run", wedged)
+    with pytest.raises(SystemExit) as error:
+        container_runtime.get_container_runtime()
+    assert error.value.code == 1
+    assert observed and all(observed)

@@ -90,7 +90,9 @@ recognized capability declarations beside them.
 A model without any recognized capability declaration retains protocol-only
 compatibility. For an annotated model, a protocol that can encode a request
 does not override missing task capabilities. When no eligible decision model
-can serve the requested task, the Router returns `unsupported_capability`.
+can serve the requested task, the Router returns `unsupported_capability`. An
+image that an agent's tool brought is
+[no reason for that](protocol-compatibility#images-a-model-cant-read).
 
 ## Configure Models in the Dashboard
 
@@ -211,7 +213,7 @@ providers:
 | `total_timeout` | the listener's `timeout` | Time for the whole call: every attempt and the streamed response. `0s` turns it off. |
 | `idle_timeout` | the listener's `timeout` | Longest wait for more of a streamed response. `0s` turns it off. |
 | `per_try_timeout` | none | Time for each attempt until its response starts. |
-| `first_byte_timeout` | none | Time until the response starts, so a stream that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. Standalone mode only. |
+| `first_byte_timeout` | none | Time until the response starts, so a model that stalls before it starts can still be retried or fall back. A stream the Router reads starts with its first text, reasoning or tool call, not with a role or an empty chunk; any other response starts with its first byte. For a client that doesn't stream, the Router asks a model with this timeout for a stream and returns the whole response, since a server sends the first byte of a whole one with its last. Standalone mode only. |
 | `retry_count` | `2` when `retry_on` is unset too, else `0` | Retries after the first attempt, up to 5. `0` turns retries off. |
 | `retry_on` | `connect-failure,refused-stream` | When to retry, with Envoy's condition names. Both gateways act on `5xx`, `gateway-error`, `reset`, `connect-failure`, `refused-stream`, `retriable-status-codes`, `retriable-4xx`, `reset-before-request`, and `envoy-ratelimited`. Envoy's other names (`retriable-headers`, `http3-post-connect-failure`, and the gRPC `cancelled`, `deadline-exceeded`, `internal`, `resource-exhausted`, `unavailable`) load, and the standalone gateway ignores them. A name Envoy does not know fails the configuration load. |
 | `retriable_status_codes` | none | Statuses retried under `retriable-status-codes`, such as `429`. |
@@ -264,7 +266,8 @@ traffic:
   timeout) as Envoy's plain-text local reply, such as `upstream connect error
   or disconnect/reset before headers. reset reason: remote connection
   failure`. The response phases do not run on it, so it is not in the error
-  format of the client's API.
+  format of the client's API. In standalone mode its header names the model
+  (`x-vsr-selected-model`), as on any other response.
 
 The Envoy data plane has no first-byte timeout, so a configuration that sets
 `first_byte_timeout` fails when the Router renders its Envoy configuration.
@@ -461,26 +464,38 @@ global:
   [Routing errors](../api/router#routing-errors). A count in between goes on
   to the backend, which decides; its refusal reaches the client as
   `context_length_exceeded`, and a fallback goes on only to candidates with
-  wider windows. When a decision of the recipe compresses context, the
+  wider windows. So does a prompt that fits by its count, but not with the
+  reasoning that its client sends back encrypted or signed. No tokenizer reads
+  that, so the Router estimates it, and refuses nothing over it. When a
+  decision of the recipe compresses context, the
   refusal waits for the check after the decision. When one replaces the
   client's system prompt or drops its tools (a tool policy of `none`), the
   request is refused only if it is still beyond the band without them.
-- **The output limit.** The check after the decision holds the input beside
-  the request's output limit (`max_tokens`, `max_completion_tokens` or
-  `max_output_tokens`). A request it refuses for that limit goes to a
-  candidate with a wider window, as above. On a request it sends on, a limit
-  the window cannot hold beside the counted input is lowered to what it
-  holds: the window, less `margin` of it, less the count. Each backend gets
-  its own: the decision's choice, each fallback candidate, the second call
-  for a filtered stream and a shadow. A limit is never raised, and stays as
-  sent when fewer than 1,024 tokens would remain. Toward Messages, an enabled
-  thinking budget comes down in proportion, to stay below the limit as
-  Anthropic requires. The client reads `protocol;action=approximated` in
-  `x-vsr-warnings`, under its own field's name, and the log says
-  `output_limit_fitted`. A request that carries media, or that lets the
-  backend truncate its input, keeps its limit. A proxy count more than
-  `margin` low still overruns the window, and the backend's refusal reaches
-  the client as before.
+- **The output limit.** A limit (`max_tokens`, `max_completion_tokens` or
+  `max_output_tokens`) is no demand for that many tokens. The check after the
+  decision refuses a request only when its input leaves no room for an answer:
+  4,096 tokens, or the limit itself or an eighth of the window where that is
+  less. Otherwise a limit that the window cannot hold beside the input comes
+  down to what it holds: the window, less `margin` of it, less the count. One
+  that comes down to more than 32,768 tokens leaves room for `proxy_margin`
+  too. Each backend gets its own: the decision's choice, each fallback
+  candidate, the second call for a filtered stream and a shadow. A limit is
+  never raised, and one that may still fit stays as sent when less than that
+  room seems left. Toward Messages, an enabled thinking budget comes down in
+  proportion, to stay below the limit as Anthropic requires. Images and files,
+  which the Router cannot count, lower a limit by their estimate. A request
+  that lets the backend truncate its input keeps its limit, unless that is as
+  large as the window, and a decision that compresses the prompt to fit makes
+  room for the whole limit. A proxy count can still be too low, and the
+  backend's refusal then reaches the client as before.
+- **Who serves a large limit.** The decision's choice when its window holds the
+  client's whole limit, else the first of its other models whose window does.
+  When none does, the request stays on the decision's choice with a lower
+  limit, and a tool loop stays on its model. A limit that only the decision
+  sets (`request_params.default_max_tokens`) moves no request to another model.
+  A client that set the limit reads `protocol;action=approximated` in
+  `x-vsr-warnings`, under its own field's name. The log says
+  `output_limit_fitted`, and Router Replay records the limit that was sent.
 - **What decided.** Each model's check is logged once per request as
   `context_window_checked`, with the kind of count (`exact` or `proxy`), its
   band and the verdict (`fits`, `in_band` or `exceeds`), and counted in
@@ -491,7 +506,9 @@ global:
   `llm_context_window_wait_seconds` records: about zero.
 - **Without a count.** A request with media is never refused for its length.
   Its token estimate still steers it away from a candidate whose window looks
-  too small, and when it rules out every candidate, the widest ones stay.
+  too small, and when it rules out every candidate, the widest ones stay. It
+  never moves a tool loop off
+  [the model the loop is held on](../tutorials/learning/protection#guards).
 
 The token estimate learns a bytes-per-token ratio from the prompt usage
 backends report. That ratio places a request in a recipe's
@@ -571,7 +588,7 @@ recipes:
 | `total_timeout` | `30s` | Time from the start of the request in which another candidate is tried. A candidate gets at most what is left, and none starts after it runs out. |
 | `per_attempt_timeout` | `10s` | Time for each candidate after the first. It cannot exceed `total_timeout`. |
 | `retryable_status_codes` | `[502, 503, 504]` | Statuses that move on to the next candidate. |
-| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. Global and recipe policies only. |
+| `circuit_breaker` | 3 failures, `30s`, 1 probe | Skips a backend that keeps failing, for a cool-down. A configuration reload that leaves the backends and these settings as they are keeps the breaker's state. Global and recipe policies only. |
 | `circuit_breaker.min_distinct_sessions` | `2` | Opens the breaker only when its streak of failures came from at least this many sessions; a request without a session counts as its own. One session id sent by two users counts as two if their requests carry the user ID header (`global.services.authz.identity.user_id_header`, `x-authz-user-id` by default). A session that fails `consecutive_failures` times alone skips that backend for the cool-down by itself, so one client retrying a request the backend can't serve doesn't take it away from everyone. `1` opens the breaker on any streak, whichever sessions it came from. |
 | `forward_request_headers` | none | Client request headers that a fallback attempt the Router sends itself copies; see [Carry client headers on a fallback attempt](#carry-client-headers-on-a-fallback-attempt). Global and recipe policies only. |
 
@@ -579,7 +596,9 @@ The default timeouts suit calls that answer in seconds. A candidate that runs
 for minutes, such as an agent's, needs both as long as its call, or fallback
 ends a slower answer with `504`; `vllm-sr connect` asks for `1200s`. In
 standalone mode `per_attempt_timeout` bounds only the wait for a candidate's
-response to start. Behind Envoy the Router makes the fallback call itself and
+response to start. For a client that doesn't stream, the Router asks the
+candidate for a stream and returns the whole response, as with a
+`first_byte_timeout`. Behind Envoy the Router makes the fallback call itself and
 holds the response until that call ends, so Envoy also ends it at the
 listener's `timeout`, which is Envoy's stream idle timeout (300 seconds by
 default), and at the ext_proc filter's `message_timeout` of 1200 seconds.
@@ -603,9 +622,12 @@ layer first:
   its retries, ejection and health checks instead.
 - **Reasoning.** A candidate is sent with its own `modelRefs` reasoning
   settings (`use_reasoning`, `reasoning_effort`, `reasoning_mode`), written for
-  its backend the way the first attempt's are. A candidate whose model has no
+  its backend the way the first attempt's are. What was set for the model that
+  failed ends with it. A candidate whose model has no
   reasoning family keeps the request's reasoning fields as they are, such as
-  Claude Code's `thinking` block, as a first attempt to that model does. A
+  Claude Code's `thinking` block, as a first attempt to that model does. The
+  effort in the reply's headers, `x-vsr-trace` and Router Replay is that of
+  the candidate, and so are the translation losses in `x-vsr-warnings`. A
   candidate the Router cannot
   prepare, such as one its rate limit refuses, is passed over for the next one
   and logged as `fallback_candidate_skipped` with the reason.
@@ -683,9 +705,16 @@ recipes:
 - **Before the client receives any of it,** a refusal is asked once of the
   decision's candidate from another vendor, nearest in rung to the model
   that refused, and the client gets that answer: a buffered reply, and in
-  standalone mode a stream that ends refused before its answer starts. The
-  request's history goes to that model as to any other, so thinking another
-  vendor's model signed is projected as for a fallback.
+  standalone mode a stream that ends refused before its answer starts. A
+  candidate whose `circuit_breaker` is open is passed over. A fallback
+  candidate's buffered refusal is asked again too, but never of a candidate
+  the request already tried, and only within the chain's `max_attempts` and
+  `total_timeout`. When the other vendor refuses as well, the client gets its
+  refusal. When it fails, the client gets the first refusal, except of a
+  stream, which goes on to the next fallback candidate. The request's history
+  goes to the other vendor's model as to any other, so thinking another
+  vendor's model signed is projected as for a fallback. It has its own
+  reasoning settings too, whether or not a fallback is enabled.
 - **An answer starts with its reasoning.** Until then the client receives
   nothing, so the Router waits no longer than the model's first thinking block
   or reasoning item, even one whose text the provider leaves out.
@@ -695,7 +724,8 @@ recipes:
   from another vendor, and holds it for the rest of the instruction; the
   next instruction starts again from the model the session was held on.
   Claude Code's continuation note is a turn its harness wrote, so it is
-  held rather than decided.
+  held rather than decided. A refused stream that a `response_guard` held
+  and let through moves the next turn in the same way.
 - **Recorded either way:** `x-vsr-finish-reason` is `refusal` when the
   client's answer is the refusal and `refusal_retried` when another vendor
   answered, where the Router knows it before the response starts; Router
@@ -707,15 +737,18 @@ recipes:
 
 A model's vendor is its card's publisher, else the backend its requests
 reach. Behind Envoy a stream's refusal is recorded and, after its answer
-started, switches the next turn, but is not asked again.
+started, switches the next turn, but is not asked again. The Router buffers
+the fallback attempts it makes there itself, so a refusal of one of them is.
 
 ### Carry client headers on a fallback attempt
 
 Behind Envoy, the first attempt goes through Envoy with the client's
 headers. A fallback attempt is a call the Router makes itself, and it carries
-only the backend's `headers` and its credential. To pass a client header
-through as well, such as the `x-user-id` an upstream gateway attributes usage
-by, list it in `forward_request_headers`:
+only the backend's `headers` and its credential, and from a Messages client to a
+Messages backend the `anthropic-version` and `anthropic-beta` that say how to
+read the body. To pass another client header through as well, such as the
+`x-user-id` an upstream gateway attributes usage by, list it in
+`forward_request_headers`:
 
 ```yaml
 global:

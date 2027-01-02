@@ -116,18 +116,6 @@
         },
         "diagnostics": [
           {
-            "field": "stream.message.usage.inference_geo",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.message.usage.service_tier",
-            "action": "dropped"
-          },
-          {
-            "field": "stream.message.usage.speed",
-            "action": "dropped"
-          },
-          {
             "field": "stream.delta.container",
             "action": "dropped"
           },
@@ -208,7 +196,7 @@
             {
               "data": {
                 "error": {
-                  "message": "upstream stream ended before completion",
+                  "message": "The upstream stream ended before completion. You can retry your request.",
                   "type": "api_error"
                 },
                 "type": "error"

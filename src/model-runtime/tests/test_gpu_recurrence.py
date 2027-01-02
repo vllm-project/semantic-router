@@ -1,4 +1,4 @@
-"""GPU: recurrent depth on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201).
+"""GPU: recurrent depth on random backbones at d3-edge's dimensions (ROCm gfx942, gfx1201, gfx1151).
 
 A looped forward must hold the runtime's bar for its fast path: the fused layers write the eager layers' bits,
 in the question passes too; a static layout answers as the branches do and replays from a graph; and a question

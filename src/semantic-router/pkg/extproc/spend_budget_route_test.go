@@ -201,7 +201,8 @@ BUDGETS
 // broken-model with a body no codec reads, small-model with low
 // log probabilities to a LOOPER question, so escalation moves on,
 // slow-a and slow-b after a pause, so both reserve before either settles,
-// and a CHEAP question with little usage.
+// a CHEAP question with little usage, a ZERO one with a usage of zeros, and an
+// UNCOUNTED one with no usage.
 func spendBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -249,8 +250,13 @@ func spendBackend(t *testing.T) *httptest.Server {
 			"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100,
 			"prompt_tokens_details": map[string]any{"cached_tokens": 1500, "cache_write_tokens": 300},
 		}
-		if strings.Contains(string(req.Messages), "CHEAP") {
+		switch question := string(req.Messages); {
+		case strings.Contains(question, "CHEAP"):
 			usage = map[string]any{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+		case strings.Contains(question, "ZERO"):
+			usage = map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+		case strings.Contains(question, "UNCOUNTED"):
+			usage = nil
 		}
 		if req.Stream {
 			w.Header().Set("content-type", "text/event-stream")
@@ -269,10 +275,12 @@ func spendBackend(t *testing.T) *httptest.Server {
 				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
 				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
 			})
-			writeChunk(map[string]any{
-				"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
-				"choices": []any{}, "usage": usage,
-			})
+			if usage != nil {
+				writeChunk(map[string]any{
+					"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": req.Model,
+					"choices": []any{}, "usage": usage,
+				})
+			}
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
@@ -281,10 +289,13 @@ func spendBackend(t *testing.T) *httptest.Server {
 		if req.Logprobs {
 			choice["logprobs"] = map[string]any{"content": []map[string]any{{"token": "ok", "logprob": logprob, "bytes": nil, "top_logprobs": []any{}}}}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		answer := map[string]any{
 			"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": req.Model, "choices": []any{choice},
-			"usage": usage,
-		})
+		}
+		if usage != nil {
+			answer["usage"] = usage
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -300,8 +311,13 @@ type spendRoute struct {
 
 func newSpendRoute(t *testing.T, budgets string) *spendRoute {
 	t.Helper()
+	return newSpendRouteFrom(t, spendRouteConfig, budgets)
+}
+
+func newSpendRouteFrom(t *testing.T, document, budgets string) *spendRoute {
+	t.Helper()
 	backend := spendBackend(t)
-	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(spendRouteConfig)
+	yaml := strings.NewReplacer("BACKEND", strings.TrimPrefix(backend.URL, "http://"), "BUDGETS", budgets).Replace(document)
 	cfg, err := config.ParseYAMLBytes([]byte(yaml))
 	require.NoError(t, err)
 	router := newLooperRouter(t, cfg)
@@ -503,7 +519,7 @@ func TestARefusedLooperCallReadsAsTheRefusal(t *testing.T) {
 
 // The Router's own answers report the budget too, after the failed calls'
 // reservations end: a chain whose candidates all failed, an answer it could
-// not read, and an upstream error it passes on.
+// not read, an upstream error it passes on, and the gateway's reply when nobody answers.
 func TestRouterAnswersReportTheBudgetAfterFailedCalls(t *testing.T) {
 	h := newSpendRoute(t, "    budgets: {currency: USD, run: {limit: 1}}")
 
@@ -515,6 +531,14 @@ func TestRouterAnswersReportTheBudgetAfterFailedCalls(t *testing.T) {
 	failed := h.chat("FAILONLY question", "error")
 	require.Equal(t, http.StatusServiceUnavailable, failed.Status, string(failed.Body))
 	require.Equal(t, "1.000000", failed.Header.Get(headers.VSRBudgetRemaining), "the failed call's reservation still counts")
+
+	plan, err := h.engine.Plan(t.Context(), &routing.Request{
+		Header: routing.Header{{Name: ":method", Value: "POST"}, {Name: ":path", Value: "/v1/chat/completions"}, {Name: headers.AuthzUserID, Value: "u-local"}},
+		Body:   []byte(`{"model":"vllm-sr/auto","max_tokens":100,"messages":[{"role":"user","content":"FAILONLY question"}]}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "1.000000", plan.LocalReplyHeader().Get(headers.VSRBudgetRemaining), "nobody answered, and the reservation still counts")
+	plan.Finish(&routing.LocalReply{Status: http.StatusGatewayTimeout, Failure: "timeout"})
 
 	broken := h.chat("BROKEN question", "broken")
 	require.Equal(t, http.StatusBadGateway, broken.Status, string(broken.Body))

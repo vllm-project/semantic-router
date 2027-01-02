@@ -30,6 +30,7 @@ from cli.terminal import HEADLINE
 from cli.utils import get_logger
 
 log = get_logger(__name__)
+RUNTIME_DETECTION_TIMEOUT_SECONDS = 10
 
 
 def get_container_runtime():
@@ -193,8 +194,9 @@ def _ensure_supported_runtime_daemon(runtime: str, runtime_path: str) -> None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=RUNTIME_DETECTION_TIMEOUT_SECONDS,
         )
-    except OSError as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         _exit_unavailable_runtime("podman", f"{runtime_path}: {exc}")
 
     if result.returncode != 0:
@@ -213,8 +215,9 @@ def _docker_path_looks_like_podman(docker_path: str) -> bool:
             capture_output=True,
             text=True,
             check=False,
+            timeout=RUNTIME_DETECTION_TIMEOUT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
     version_output = f"{result.stdout}\n{result.stderr}".lower()
@@ -228,8 +231,9 @@ def _load_docker_version_info(docker_path: str) -> dict:
             capture_output=True,
             text=True,
             check=False,
+            timeout=RUNTIME_DETECTION_TIMEOUT_SECONDS,
         )
-    except OSError as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         _exit_unavailable_runtime("docker", f"{docker_path}: {exc}")
 
     if result.returncode != 0:

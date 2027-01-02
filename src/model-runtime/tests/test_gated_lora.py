@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import torch
 from vllm_srun.accel.cpu import CPUAccelerator
+from vllm_srun.engines.native import quantized
 from vllm_srun.engines.native.engine import NativeEngine
 from vllm_srun.engines.native.models.gated_lora import Gate, GatedLinear
 from vllm_srun.families.decision3.family import Decision3Family
@@ -143,6 +144,17 @@ def engines(written):
     return load(written, gated=False), load(written, gated=True)
 
 
+@pytest.mark.parametrize("safe", [False, True])
+def test_turbo_graphs_require_safe_capture(tmp_path, monkeypatch, safe) -> None:
+    written = fixture.write_fixture(tmp_path / "pkg", "turbo", 5)
+    engine = load(written, gated=True)
+    monkeypatch.setattr(quantized, "capture_safe", lambda backbone: safe)
+    engine._install_fast()
+    assert (engine.noncausal_graphs is not None) is safe
+    assert (engine.branch_graphs is not None) is safe
+    assert ("graphs_skipped" in engine.receipt()) is not safe
+
+
 def test_engine_keeps_the_base_with_every_adapter_off(engines) -> None:
     plain, gated = engines
     assert gated.parameter_count() == plain.parameter_count()
@@ -161,6 +173,16 @@ def test_engine_gates_rows(engines) -> None:
     assert torch.equal(some[1], every[1])
     other = gated.forward(batch(AdapterGate("decision_df"))).query
     assert not torch.equal(other, every)
+
+
+def test_engine_runs_each_row_with_its_own_adapter(engines) -> None:
+    _plain, gated = engines
+    mixed = gated.forward(batch(AdapterGate(per_row=("decision_df", "decision"))))
+    first = gated.forward(batch(AdapterGate("decision_df", (True, False))))
+    second = gated.forward(batch(AdapterGate("decision", (False, True))))
+    for row, alone in enumerate((first, second)):
+        assert torch.equal(mixed.query[row], alone.query[row])
+        assert torch.equal(mixed.gathered[row], alone.gathered[row])
 
 
 def test_engine_refuses_an_unknown_adapter_and_packed_gates(engines) -> None:
