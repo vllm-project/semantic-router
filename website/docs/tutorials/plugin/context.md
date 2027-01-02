@@ -164,7 +164,8 @@ count as equal, such as `ß` and `ss`. It has these requirements and limits:
   chunks that an older Router wrote.
 - **Long queries.** Only the first 499 words of a query count. The words and
   the `file_ids` together also have to fit in 10,240 bytes, and words that
-  don't fit are left out.
+  don't fit are left out. If the `file_ids` alone don't fit, the retrieval
+  fails.
 - **Large vector stores.** Valkey ranks the first 100,000 chunks that share a
   word with the query. For a larger store, raise
   `search.max-nonvector-search-results-fetched` on the server.

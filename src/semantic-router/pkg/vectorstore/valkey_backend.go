@@ -185,6 +185,7 @@ func (v *ValkeyBackend) InsertChunks(ctx context.Context, vectorStoreID string, 
 	for _, chunk := range chunks {
 		key := v.chunkKey(vectorStoreID, chunk.ID)
 
+		// Valkey splits text differently from tokenize, so terms holds the words already split.
 		fields := map[string]string{
 			"id":          chunk.ID,
 			"file_id":     chunk.FileID,

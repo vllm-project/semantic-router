@@ -2,6 +2,7 @@ package vectorstore
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,7 +16,8 @@ func TestValkeyLexicalQueryStaysWithinServerLimits(t *testing.T) {
 		"an oversized word": "explain " + strings.Repeat("a", 20000) + " refund",
 	} {
 		t.Run(name, func(t *testing.T) {
-			query := valkeyLexicalQuery(tokenize(text), []string{"file-1"})
+			query, err := valkeyLexicalQuery(tokenize(text), []string{"file-1"})
+			require.NoError(t, err)
 			require.LessOrEqual(t, len(query), 10240)
 			words, filter, _ := strings.Cut(strings.TrimPrefix(query, "@terms:("), ")")
 			require.Contains(t, strings.Split(words, "|"), "refund")
@@ -26,9 +28,16 @@ func TestValkeyLexicalQueryStaysWithinServerLimits(t *testing.T) {
 }
 
 func TestValkeyLexicalQueryIsEmptyWhenNoWordFits(t *testing.T) {
-	require.Empty(t, valkeyLexicalQuery(nil, nil))
-	require.Empty(t, valkeyLexicalQuery([]string{strings.Repeat("a", 10232)}, nil))
-	require.Len(t, valkeyLexicalQuery([]string{strings.Repeat("a", 10231)}, nil), 10240)
+	for length, want := range map[int]int{0: 0, 10231: 10240, 10232: 0} {
+		query, err := valkeyLexicalQuery(tokenize(strings.Repeat("a", length)), nil)
+		require.NoError(t, err)
+		require.Len(t, query, want)
+	}
+}
+
+func TestValkeyLexicalQueryRejectsFileIDsThatFillIt(t *testing.T) {
+	_, err := valkeyLexicalQuery([]string{"refund"}, slices.Repeat([]string{"file-1"}, 2000))
+	require.ErrorContains(t, err, "list fewer files")
 }
 
 func TestValkeyLexicalResultsRankByScoreThenKey(t *testing.T) {

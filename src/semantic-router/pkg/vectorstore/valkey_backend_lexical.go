@@ -27,7 +27,7 @@ import (
 	"strings"
 )
 
-// Valkey accepts 10,240 query bytes and 1,000 query terms by default; 499 words and a file filter reach the latter.
+// Valkey accepts 10,240 query bytes and 1,000 query terms by default. A word counts as two terms, and a file filter needs the rest.
 const (
 	valkeyMaxQueryBytes = 10240
 	valkeyMaxQueryWords = 499
@@ -42,9 +42,9 @@ func (v *ValkeyBackend) LexicalSearch(
 	if err != nil {
 		return nil, err
 	}
-	expression := valkeyLexicalQuery(tokenize(query), fileIDs)
-	if expression == "" {
-		return nil, nil
+	expression, err := valkeyLexicalQuery(tokenize(query), fileIDs)
+	if err != nil || expression == "" {
+		return nil, err
 	}
 
 	result, err := v.client.CustomCommand(ctx, []string{
@@ -60,13 +60,17 @@ func (v *ValkeyBackend) LexicalSearch(
 	return parseLexicalResults(result, threshold), nil
 }
 
-func valkeyLexicalQuery(words, fileIDs []string) string {
+// valkeyLexicalQuery matches any of the words, within Valkey's limits. It is empty when no word fits.
+func valkeyLexicalQuery(words, fileIDs []string) (string, error) {
 	filter := ""
 	if len(fileIDs) > 0 {
 		// Without a weight of 0, the filter adds to the BM25 score.
 		filter = " " + valkeyFileIDFilter(fileIDs) + "=>{$weight:0}"
 	}
 	room := valkeyMaxQueryBytes - len("@terms:()") - len(filter)
+	if room <= 0 {
+		return "", fmt.Errorf("file_ids fill the %d bytes Valkey accepts in a query; list fewer files", valkeyMaxQueryBytes)
+	}
 	var kept []string
 	for _, word := range words {
 		if len(kept) < valkeyMaxQueryWords && len(word) <= room {
@@ -74,11 +78,10 @@ func valkeyLexicalQuery(words, fileIDs []string) string {
 			room -= len(word) + len("|")
 		}
 	}
-	// A filter that is too long by itself still goes to Valkey, which reports it.
-	if len(kept) == 0 && room >= 0 {
-		return ""
+	if len(kept) == 0 {
+		return "", nil
 	}
-	return "@terms:(" + strings.Join(kept, "|") + ")" + filter
+	return "@terms:(" + strings.Join(kept, "|") + ")" + filter, nil
 }
 
 // Some Valkey errors repeat the query, which must stay out of the logs, so those are not wrapped.
@@ -87,7 +90,7 @@ func lexicalSearchError(vectorStoreID string, err error) error {
 	case strings.Contains(message, "WITHSCORES"), strings.Contains(message, "unknown command"):
 		return errors.New("bm25 recall needs valkey-search 1.3.0 or later; upgrade the Valkey server, or recall with embedding")
 	case strings.Contains(message, "too complex"):
-		return errors.New("the query has more words than the Valkey server accepts; set search.query-string-terms-count to at least 1000, or recall with embedding")
+		return errors.New("the query is too complex for the Valkey server; set search.query-string-terms-count and search.query-string-depth to at least 1000, or recall with embedding")
 	case strings.Contains(message, "filter expression"):
 		return fmt.Errorf("vector store %s has no bm25 index; create a new vector store and attach its files again, or recall with embedding", vectorStoreID)
 	}
@@ -95,7 +98,7 @@ func lexicalSearchError(vectorStoreID string, err error) error {
 }
 
 func parseLexicalResults(result any, threshold float32) []SearchResult {
-	documents := searchDocuments(result)
+	documents := documentsByKey(result)
 	var results []SearchResult
 	for _, key := range slices.Sorted(maps.Keys(documents)) {
 		scored, _ := documents[key].([]interface{})

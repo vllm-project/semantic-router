@@ -74,11 +74,6 @@ var _ = Describe("ValkeyBackend integ lexical search", Label("storage", "storage
 		}
 	})
 
-	It("fails when the file filter alone is past Valkey's limits", func() {
-		_, err := backend.LexicalSearch(ctx, vsID, "cache", 10, 0, map[string]interface{}{"file_id": []string{strings.Repeat("f", 20000)}})
-		Expect(err).To(MatchError(ContainSubstring("too long")))
-	})
-
 	It("asks to recreate a store made without a bm25 index", func() {
 		oldID := vsID + "_old"
 		DeferCleanup(cleanupCollection, ctx, backend, oldID)

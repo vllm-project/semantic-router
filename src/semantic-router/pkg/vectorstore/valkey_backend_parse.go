@@ -100,14 +100,14 @@ func extractKeysFromSearchResult(result any) []string {
 	return keys
 }
 
-// searchDocuments returns the documents of an FT.SEARCH result by key.
+// documentsByKey returns the documents of an FT.SEARCH result by key.
 // valkey-glide v2 CustomCommand returns results as:
 //
 //	[totalCount, map[docKey1: document1, docKey2: document2, ...]]
 //
 // It may return the documents as a single map or as multiple map entries.
 // This follows the same pattern as the Valkey cache backend (PR #1540).
-func searchDocuments(result any) map[string]interface{} {
+func documentsByKey(result any) map[string]interface{} {
 	documents := make(map[string]interface{})
 	entries, _ := result.([]interface{})
 	for _, entry := range entries {
@@ -131,7 +131,7 @@ func (v *ValkeyBackend) parseSearchResults(result any, threshold float32) ([]Sea
 	}
 
 	var results []SearchResult
-	for _, document := range searchDocuments(result) {
+	for _, document := range documentsByKey(result) {
 		fieldsMap, mapOk := document.(map[string]interface{})
 		if !mapOk {
 			continue
