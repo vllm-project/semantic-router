@@ -2,6 +2,7 @@ package protocolcodec
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,9 +35,11 @@ func AskForStream(format llmprotocol.WireFormat, body []byte) []byte {
 // so the body has all that the stream had, also what the Router doesn't know, such as
 // what a gateway writes into the usage.
 type WholeAnswer struct {
-	format llmprotocol.WireFormat
-	framer sseFramer
-	reply  map[string]any
+	format       llmprotocol.WireFormat
+	framer       sseFramer
+	startDecoder llmprotocol.StreamDecoder
+	started      bool
+	reply        map[string]any
 	// parts are a Chat reply's choices, a message's blocks or a response's finished items.
 	parts map[int]map[string]any
 	// inputs are the arguments of a message's tool calls so far.
@@ -54,11 +57,21 @@ func (engine *Engine) WholeAnswer(format llmprotocol.WireFormat) *WholeAnswer {
 	return &WholeAnswer{
 		format: format, framer: newSSEFramer(engine.policy.Limits.SSEFrameBytes),
 		reply: map[string]any{}, parts: map[int]map[string]any{}, inputs: map[int]*strings.Builder{},
+		startDecoder: pair.stream.NewDecoder(llmprotocol.StreamContext{
+			Context: context.Background(), Source: format, Target: format,
+		}, engine.strictStreamPolicy()),
 	}
 }
 
 // Write reads more of the stream.
 func (answer *WholeAnswer) Write(chunk []byte) (int, error) {
+	if answer.startDecoder != nil {
+		events, _, err := answer.startDecoder.Push(chunk)
+		if err != nil || slices.ContainsFunc(events, startsAnswer) {
+			answer.started = true
+			answer.startDecoder = nil
+		}
+	}
 	frames, err := answer.framer.Push(chunk)
 	for _, frame := range frames {
 		if readErr := answer.read(frame); readErr != nil {
@@ -67,6 +80,9 @@ func (answer *WholeAnswer) Write(chunk []byte) (int, error) {
 	}
 	return len(chunk), err
 }
+
+// Started reports whether the answer has started according to the stream decoder.
+func (answer *WholeAnswer) Started() bool { return answer.started }
 
 // Ended reports that the provider has said the last word of its reply.
 func (answer *WholeAnswer) Ended() bool { return answer.ended }

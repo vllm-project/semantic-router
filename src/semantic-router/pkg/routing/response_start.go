@@ -32,11 +32,13 @@ type StreamedAnswer struct {
 	Read func() AnswerReader
 }
 
-// AnswerReader takes a stream as it comes. Ended reports that nothing of the answer is
+// AnswerReader takes a stream as it comes. Started reports the semantic start of the
+// answer, using the same criterion as StreamedAnswer.Started. Ended reports that nothing of the answer is
 // left to come. Whole is the status and the body of the answer, or of the backend's
 // error, once the stream has ended.
 type AnswerReader interface {
 	io.Writer
+	Started() bool
 	Ended() bool
 	Whole() (status int, body []byte, err error)
 }
