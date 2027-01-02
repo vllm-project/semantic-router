@@ -30,6 +30,8 @@ on:
         value: ${{ jobs.plan.outputs.plan }}
       dispatch:
         value: ${{ jobs.plan.outputs.dispatch }}
+      worker_receipts:
+        value: ${{ jobs.plan.outputs.worker_receipts }}
       worker_labels:
         value: ${{ jobs.plan.outputs.worker_labels }}
       image_producers:
@@ -103,6 +105,7 @@ jobs:
       plan_run: ${{ steps.plan.outputs.plan_run }}
       plan: ${{ steps.plan.outputs.plan }}
       dispatch: ${{ steps.plan.outputs.dispatch }}
+      worker_receipts: ${{ steps.worker_inputs.outcome == 'success' && steps.plan.outputs.worker_receipts || '' }}
       worker_labels: ${{ steps.plan.outputs.worker_labels }}
       image_producers: ${{ steps.plan.outputs.image_producers }}
       images: ${{ steps.plan.outputs.images }}
@@ -234,3 +237,14 @@ jobs:
           path: .agent-harness/ci/reused/*.json
           include-hidden-files: true
           if-no-files-found: ignore
+      - name: Pass trusted test inputs to scheduled workers
+        id: worker_inputs
+        if: steps.plan.outputs.worker_receipts != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-worker-inputs-${{ github.run_attempt }}
+          path: .agent-harness/ci/reused/workers/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1

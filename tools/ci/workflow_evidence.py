@@ -183,6 +183,10 @@ def main() -> None:
     source_sha = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], text=True
     ).strip()
+    if verification["id"] == "dashboard":
+        from dashboard_reuse import annotate  # noqa: PLC0415
+
+        annotate(evidence, args.output.parent)
     receipt = make_receipt(
         verification,
         evidence,

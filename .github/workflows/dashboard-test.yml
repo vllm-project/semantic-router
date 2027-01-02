@@ -3,6 +3,9 @@ name: Dashboard Tests
 on:
   workflow_call:
     inputs:
+      worker_receipts:
+        type: string
+        default: ''
       verification:
         type: string
         default: ""
@@ -62,16 +65,44 @@ jobs:
           args: --help
 
 
+      - name: Download optional test inputs
+        id: worker_inputs
+        if: ${{ inputs.worker_receipts != '' && fromJSON(inputs.worker_receipts).dashboard != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-worker-inputs-${{ github.run_attempt }}
+          path: .agent-harness/ci/worker-inputs
+
+      - name: Validate Dashboard reports against a fresh CLI install
+        id: prior
+        if: steps.worker_inputs.outcome == 'success'
+        env:
+          CI_WORKER_RECEIPTS: ${{ inputs.worker_receipts }}
+          VERIFICATION: ${{ inputs.verification }}
+        run: |
+          make vllm-sr-install-cli
+          .venv-agent/bin/python tools/ci/dashboard_reuse.py
+
       - name: Check, test, and build Dashboard with one dependency installation
-        run: make dashboard-check dashboard-test-wasm dashboard-test-e2e-evaluation dashboard-build
+        env:
+          DASHBOARD_TEST_SOURCE: ${{ steps.prior.outputs.attempt }}
+        run: |
+          targets=(dashboard-check dashboard-test-wasm)
+          if [[ -n "$DASHBOARD_TEST_SOURCE" ]]; then
+            targets=(dashboard-lint dashboard-type-check dashboard-go-mod-tidy dashboard-build-wasm)
+            echo "Reusing Go, Vitest and WASM reports from attempt $DASHBOARD_TEST_SOURCE. Running Playwright and building again." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          make "${targets[@]}" dashboard-test-e2e-evaluation dashboard-build
 
       - name: Record actual Dashboard framework evidence
         if: inputs.verification != ''
         env:
           VERIFICATION: ${{ inputs.verification }}
+          DASHBOARD_TEST_SOURCE: ${{ steps.prior.outputs.attempt }}
+          DASHBOARD_TEST_INVENTORY: ${{ steps.prior.outputs.inventory }}
         run: |
-          python3 -m pip install PyYAML==6.0.3
-          python3 tools/ci/workflow_evidence.py --verification "$VERIFICATION" \
+          .venv-agent/bin/python tools/ci/workflow_evidence.py --verification "$VERIFICATION" \
             --go-json .agent-harness/dashboard/backend.jsonl \
             --go-inventory .agent-harness/dashboard/inventory.jsonl \
             --exclude-go TestEvaluationStoreOwnershipSubprocessHelper \

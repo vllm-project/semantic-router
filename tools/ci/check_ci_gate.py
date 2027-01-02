@@ -12,7 +12,9 @@ from typing import Any
 
 from ci_plan import component_batches, digest
 from ci_results import collection_errors, execution_errors
+from ci_reuse import FRESH_WORKERS
 from classify_pr_changes import classify
+from dashboard_reuse import complete as complete_dashboard
 from domain_registry import load_domain_registry
 from execution_batches import (
     dispatch_job,
@@ -130,12 +132,13 @@ def evaluate_gate(
         errors.append("model-runtime must run its fresh-install check on this attempt")
     if not valid_inventory(reused) or any(
         name not in planned
+        or name in FRESH_WORKERS
         or planned[name].get("execution") != "automatic"
         or planned[name].get("images")
         for name in reused
     ):
         errors.append(
-            "reused inventory must contain only planned image-free automatic contracts"
+            "reused inventory must contain only planned image-free automatic contracts without fresh checks"
         )
     for name, record in planned.items():
         errors.extend(f"{name}: {error}" for error in target_errors(record))
@@ -245,6 +248,14 @@ def evaluate_gate(
         )
         if receipt.get("evidence_sha256") != digest(evidence):
             errors.append(f"{name}: evidence digest differs")
+        if (
+            name == "dashboard"
+            and "reused_dashboard_attempt" in evidence
+            and not complete_dashboard(evidence)
+        ):
+            errors.append(
+                "dashboard: transferred tests require all frameworks and fresh browser results"
+            )
         for key in ("runtime", "device", "platform"):
             if evidence.get(key) != record[key]:
                 errors.append(f"{name}: evidence {key} differs from plan")

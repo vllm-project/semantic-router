@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import os
 import subprocess
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from manual_ci import (
@@ -20,8 +22,10 @@ from manual_ci import (
 )
 
 PAGE_SIZE = 100
+WORKER_CONTRACTS = frozenset({"dashboard"})
+FRESH_WORKERS = WORKER_CONTRACTS
 HANDOFF_COMPONENTS = frozenset({"cli-unit", "model-runtime"})
-HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"}
+HANDOFF_CONTRACTS = HANDOFF_COMPONENTS | {"core"} | WORKER_CONTRACTS
 ARTIFACT_ERRORS = (
     ManualCIError,
     KeyError,
@@ -159,6 +163,21 @@ def previous_receipts(
         page += 1
 
 
+def dashboard_reports(client, repo: str, run_id: int) -> str:
+    """Keep the original diagnostics with the handoff, without unpacking them here."""
+    try:
+        artifacts = run_artifacts(client, repo, run_id, "dashboard-framework-evidence")
+        if len(artifacts) == 1 and 0 < artifacts[0]["size_in_bytes"] <= PLAN_LIMIT // 2:
+            raw = client.raw(
+                f"repos/{repo}/actions/artifacts/{int(artifacts[0]['id'])}/zip"
+            )
+            if 0 < len(raw) <= PLAN_LIMIT // 2:
+                return base64.b64encode(raw).decode("ascii")
+    except ARTIFACT_ERRORS:
+        pass
+    return ""
+
+
 def capture_receipt_handoff(client, record: dict) -> dict | None:
     """Read the completed attempt before Actions removes its artifacts."""
     repo, run_id = record["repository"], record["pr_run_id"]
@@ -194,10 +213,12 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
     jobs = client.request(f"{endpoint}/attempts/{attempt}/jobs?per_page={PAGE_SIZE}")[
         "jobs"
     ]
+    names = Counter(job["name"] for job in jobs)
     passed = {
         job["name"]
         for job in jobs
-        if job.get("run_id") == run_id
+        if names[job["name"]] == 1
+        and job.get("run_id") == run_id
         and job.get("run_attempt") == attempt
         and job.get("status") == "completed"
         and job.get("conclusion") == "success"
@@ -214,17 +235,28 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
         contracts = components.intersection(row["id"] for row in batch["verifications"])
         if name in passed and contracts:
             sources[f"ci-result-components-{batch['id']}"] = contracts
+    if (
+        "dashboard" in scheduled
+        and "CI / Tests / Components / Dashboard / Application Contracts" in passed
+    ):
+        sources["ci-result-dashboard"] = {"dashboard"}
     if not sources:
         return None
     # Qualifying receipts are checked again against the current Plan by the reader.
+    candidates = previous_receipts(client, repo, run_id, previous, sources=sources)
+    counts = Counter(receipt["id"] for receipt in candidates)
     receipts = [
         receipt
-        for receipt in previous_receipts(
-            client, repo, run_id, previous, sources=sources
-        )
-        if receipt.get("result") == "success"
+        for receipt in candidates
+        if counts[receipt["id"]] == 1
+        and receipt.get("result") == "success"
         and receipt.get("source_sha") == record["source_sha"]
     ]
+    reports = ""
+    if any(receipt["id"] == "dashboard" for receipt in receipts):
+        reports = dashboard_reports(client, repo, run_id)
+        if not reports:
+            receipts = [item for item in receipts if item["id"] != "dashboard"]
     current = client.request(endpoint)
     if (
         not receipts
@@ -245,6 +277,7 @@ def capture_receipt_handoff(client, record: dict) -> dict | None:
         "authorization": receipt_handoff_source(record),
         "plan": previous,
         "receipts": receipts,
+        "dashboard_reports": reports,
     }
 
 
@@ -256,6 +289,8 @@ def controller_receipts(
     plan: dict,
     event: dict,
     sources: list[dict],
+    *,
+    output: Path | None = None,
 ) -> list[dict]:
     name = handoff_name(run_id, attempt)
     trusted = {source["controller_run_id"]: source for source in sources}
@@ -297,7 +332,14 @@ def controller_receipts(
         for receipt in handoff["receipts"]
         if receipt.get("id") in HANDOFF_CONTRACTS
     ]
-    return select_receipts(plan, previous, eligible)
+    selected = select_receipts(plan, previous, eligible)
+    if output is not None and any(item["id"] == "dashboard" for item in selected):
+        directory = output / "workers"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "dashboard.zip").write_bytes(
+            base64.b64decode(handoff["dashboard_reports"], validate=True)
+        )
+    return selected
 
 
 def reuse_automatic_results(
@@ -342,10 +384,20 @@ def reuse_automatic_results(
             row["id"] for row in plan["verifications"]
         ):
             receipts = controller_receipts(
-                client, repo, run_id, attempt, plan, event, authorization_sources
+                client,
+                repo,
+                run_id,
+                attempt,
+                plan,
+                event,
+                authorization_sources,
+                output=output,
             )
             if receipts:
+                from worker_reuse import stage_inputs  # noqa: PLC0415
+
                 print("Loaded validated CI receipts from the trusted /ci run handoff.")
+                stage_inputs(output, receipts, WORKER_CONTRACTS, run_id, attempt)
             # Only the controller checked the producer job in the previous attempt.
             # Pass its test evidence to the worker, outside the Gate's *.json set.
             for receipt in receipts:
@@ -370,8 +422,12 @@ def reuse_automatic_results(
         # Cache availability must never weaken qualification or block execution.
         print("::notice::Prior CI receipts unavailable; executing automatic checks.")
         return None
-    # A previous receipt cannot cover the current attempt's fresh install.
-    receipts = [receipt for receipt in receipts if receipt["id"] != "model-runtime"]
+    # Prior receipts cannot replace the fresh install or other live worker checks.
+    receipts = [
+        receipt
+        for receipt in receipts
+        if receipt["id"] != "model-runtime" and receipt["id"] not in FRESH_WORKERS
+    ]
     if not receipts:
         return model_digest
     output.mkdir(parents=True, exist_ok=True)

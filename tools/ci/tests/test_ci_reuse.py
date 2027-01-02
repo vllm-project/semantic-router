@@ -161,8 +161,11 @@ def check_authorized_attempt_dispatch_and_gate_reconcile_reused_results(tmp_path
     plan, receipts, env, _, client = transport(tmp_path)
     output = tmp_path / "ci-result-reused"
     reuse_automatic_results(plan, output, client=client, environ=env)
+    receipts = [r for r in receipts if r["id"] != "dashboard"]
     assert set(plan["reused_verification_ids"]) == {r["id"] for r in receipts}
-    assert all(r["execution"] == "approved" for r in scheduled_verifications(plan))
+    assert [
+        r["id"] for r in scheduled_verifications(plan) if r["execution"] == "automatic"
+    ] == ["dashboard"]
     assert json.loads(github_outputs(plan)["quality"]) == []
     assert load_receipts(tmp_path, plan) == sorted(receipts, key=lambda r: r["id"])
     # Finish the newly authorized work, then reconcile the complete inventory.

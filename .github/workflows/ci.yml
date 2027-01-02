@@ -207,6 +207,7 @@ jobs:
       && needs.plan.outputs.dashboard != '[]'
     uses: ./.github/workflows/dashboard-test.yml
     with:
+      worker_receipts: ${{ needs.plan.outputs.worker_receipts }}
       verification: ${{ toJSON(fromJSON(needs.plan.outputs.dashboard)[0]) }}
     secrets: inherit
 
@@ -394,16 +395,21 @@ jobs:
             tools/ci/ci_plan.py
             tools/ci/ci_policy.py
             tools/ci/ci_results.py
+            tools/ci/ci_reuse.py
             tools/ci/classify_pr_changes.py
+            tools/ci/dashboard_reuse.py
             tools/ci/domain_registry.py
             tools/ci/execution_batches.py
             tools/ci/execution_targets.py
             tools/ci/execution_targets.yaml
             tools/ci/executor_contract.py
+            tools/ci/manual_ci.py
+            tools/ci/manual_ci_feedback.py
             tools/ci/provider_mocker_image.py
             tools/ci/release_guard_waiver.py
             tools/ci/verification_catalog.py
             tools/ci/verification_catalog.yaml
+            tools/ci/worker_reuse.py
       - run: python3 -m pip install PyYAML==6.0.3
       - uses: actions/download-artifact@v4
         with:
