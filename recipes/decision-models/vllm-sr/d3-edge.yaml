@@ -13,13 +13,13 @@ meta:
   description: The smallest Decision 3.0 model, a pruned d3-lite. It answers your own questions about text, images and video
     on a small GPU.
   date_added: '2026-10-10'
-  date_updated: '2026-12-21'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
     cpu: verified
     amd: verified
-    nvidia: unverified
+    nvidia: verified
 model:
   model_id: vllm-sr/d3-edge
   family: decision-3
@@ -48,10 +48,17 @@ serving:
     - cuda
     device: cuda:0
     replicas: true
+    validated_on:
+    - dgx_spark_gb10
 variants:
   default:
     precision: bf16
 records:
+- source: src/model-runtime/docs/records/d3-edge-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
 - source: src/model-runtime/docs/records/decision3-parity.md
   platforms:
   - cpu
