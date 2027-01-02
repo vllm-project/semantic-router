@@ -1,9 +1,13 @@
 package extproc
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,6 +122,70 @@ func TestTheFilesOfANoteLeaveTheEstimate(t *testing.T) {
 			require.Equal(t, tc.notes, verdict("notes", estimate.Tokens))
 			require.Equal(t, tc.files, verdict("files", estimate.Tokens))
 			require.Equal(t, tc.notesWithoutSpare, verdict("notes", estimate.Tokens-estimate.ReserveTokens))
+		})
+	}
+}
+
+func TestPDFPageTreeRevisionAndResourcesRouteByPageCount(t *testing.T) {
+	for _, tc := range []struct {
+		file, threshold, decision, model string
+	}{
+		{"fresh_1.pdf", "200K", "work", "chat-a"},
+		{"fresh_80.pdf", "200K", "long", "chat-b"},
+		{"incremental_1.pdf", "200K", "work", "chat-a"},
+		{"fresh_12.pdf", "20K", "long", "chat-b"},
+		{"nested_resources_12.pdf", "20K", "long", "chat-b"},
+		{"commented_objects_12.pdf", "20K", "long", "chat-b"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "llmprotocol", "testdata", "pdf", tc.file))
+			require.NoError(t, err)
+			long := func(cfg string) string {
+				cfg = strings.Replace(cfg, "    signals:\n", "    signals:\n      context:\n        - {name: long, min_tokens: "+tc.threshold+"}\n", 1)
+				return strings.Replace(cfg, "    decisions:\n", "    decisions:\n      - name: long\n        priority: 300\n"+
+					"        rules: {operator: AND, conditions: [{type: context, name: long}]}\n        modelRefs: [{model: chat-b}]\n", 1)
+			}
+			agent := newLoopAgent(t, llmprotocol.OpenAIChatV1, withLoopModels("chat-a", "chat-b"), withFileInput, long)
+			agent.history = append(agent.history, map[string]any{"role": "user", "content": agent.attach("WORK through the report", base64.StdEncoding.EncodeToString(data))})
+			call := agent.send(t)
+			require.Equal(t, http.StatusOK, call.status, string(call.body))
+			require.Equal(t, tc.decision, call.record.Decision)
+			require.Equal(t, []string{tc.model}, call.called)
+		})
+	}
+}
+
+// Synthetic PDF windows drive the actual Gateway route through its bounded
+// attachment estimate. The fixture need not be renderable by a PDF reader.
+func TestPDFLinearizedHintRoutesAfterUnpackLimit(t *testing.T) {
+	var packed bytes.Buffer
+	writer := zlib.NewWriter(&packed)
+	_, err := writer.Write(bytes.Repeat([]byte(" "), (1<<20)+4096))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	stream := fmt.Sprintf("7 0 obj\n<</Type/ObjStm/N 1/First 4/Filter/FlateDecode/Length %d>>stream\n%s\nendstream\nendobj\n", packed.Len(), packed.String())
+	hint := "1 0 obj<</Linearized 1/L 99999/O 14/E 5000/N 80/T 90000>>endobj\n"
+	latest := "2 0 obj<</Type/Pages/Count 1>>endobj\n"
+	long := func(cfg string) string {
+		cfg = strings.Replace(cfg, "    signals:\n", "    signals:\n      context:\n        - {name: long, min_tokens: 200K}\n", 1)
+		return strings.Replace(cfg, "    decisions:\n", "    decisions:\n      - name: long\n        priority: 300\n"+
+			"        rules: {operator: AND, conditions: [{type: context, name: long}]}\n        modelRefs: [{model: chat-b}]\n", 1)
+	}
+	for _, tc := range []struct {
+		name, objects, decision, model string
+	}{
+		{"hint", hint + stream, "long", "chat-b"},
+		{"no hint", stream, "work", "chat-a"},
+		{"newer root", hint + stream + latest, "work", "chat-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := newLoopAgent(t, llmprotocol.OpenAIChatV1, withLoopModels("chat-a", "chat-b"), withFileInput, long)
+			data := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\n" + tc.objects + "%%EOF\n"))
+			agent.history = append(agent.history, map[string]any{"role": "user", "content": agent.attach("WORK through the report", data)})
+			call := agent.send(t)
+			require.Equal(t, http.StatusOK, call.status, string(call.body))
+			require.Equal(t, tc.decision, call.record.Decision)
+			require.Equal(t, []string{tc.model}, call.called)
 		})
 	}
 }
