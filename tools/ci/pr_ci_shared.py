@@ -24,6 +24,7 @@ publisher_ready = _manual_ci.status_publisher_available
 
 CHECK = "PR Gate"
 EXECUTION_CHECK = "CI Execution"
+DRAFT_CHECK = "Draft CI"
 MARKER = "<!-- semantic-router-ci-status:v1 -->"
 PREFIX = "semantic-router-ci:"
 APP_ID = 15368  # GitHub Actions; also the branch-protection check owner.
@@ -160,13 +161,29 @@ def validate_plan(client, repo: str, run: dict, plan: dict) -> None:
 def verdict(run: dict, plan: dict, report: dict, jobs: list[dict]) -> str:
     """A successful automatic workflow is not necessarily full qualification."""
     by_name = {job.get("name"): job for job in jobs}
-    execution = by_name.get("CI Execution", {})
+    draft = plan.get("draft") is True
+    informational = DRAFT_CHECK in by_name
     waiting = bool(plan["deferred_verifications"] or plan["deferred_images"])
+    if informational and (
+        not draft
+        or plan.get("profile") != "pr"
+        or plan.get("images") != []
+        or plan["required_verification_ids"]
+        or waiting
+        or CHECK in by_name
+        or EXECUTION_CHECK in by_name
+        or sum(job.get("name") == DRAFT_CHECK for job in jobs) != 1
+    ):
+        return "failure"
+    execution = by_name.get(DRAFT_CHECK if informational else EXECUTION_CHECK, {})
     # The native check rejects incomplete qualification even when every
-    # dispatched check passed. The receipt still determines the published state.
-    execution_blocked = (waiting or plan.get("draft") is True) and execution.get(
-        "conclusion"
-    ) == "failure"
+    # dispatched check passed. Older draft runs also failed CI Execution by
+    # design. A failed Draft CI job, however, is a real failure.
+    execution_blocked = (
+        not informational
+        and (waiting or draft)
+        and execution.get("conclusion") == "failure"
+    )
     expected_conclusion = "failure" if execution_blocked else "success"
     if run.get("conclusion") != expected_conclusion or any(
         job.get("conclusion") not in {"success", "skipped"}
@@ -200,7 +217,7 @@ def verdict(run: dict, plan: dict, report: dict, jobs: list[dict]) -> str:
     expected_status = "awaiting-approval" if waiting else "success"
     if report.get("status") != expected_status:
         raise ManualCIError("CI receipt does not match the remaining qualification.")
-    return expected_status
+    return "draft" if draft else expected_status
 
 
 def presentation(
@@ -214,6 +231,7 @@ def presentation(
     url = f"https://github.com/{repo}/actions/runs/{run['id']}"
     titles = {
         "running": "CI is running",
+        "draft": "CI deferred until ready for review",
         "awaiting-approval": "Waiting for committer approval — /ci run",
         "stale": "Update the branch before requesting CI",
         "failure": "CI failed — inspect the failing checks",
@@ -260,6 +278,10 @@ def presentation(
             lines += [
                 "After fixing the failure, a committer must also comment `/ci run` to authorize the remaining qualification."
             ]
+    elif state == "draft":
+        lines += [
+            "Only the draft plan ran. A ready-for-review run must qualify this revision."
+        ]
     elif state == "running":
         lines += [
             "The current CI attempt is running. This check will update when its results are available."

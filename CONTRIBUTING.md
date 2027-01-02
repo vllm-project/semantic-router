@@ -216,9 +216,14 @@ behavior was verified.
 
 ### Understand CI authorization
 
-Affected source and component checks start automatically. Expensive image,
-model, service, and deployment checks need a committer's authorization. When
-only that authorization is missing, the qualification check stays pending with
+On an ordinary draft PR, **Draft CI** validates the plan and defers the
+checks. It cannot qualify the commit for merge. Marking the PR ready for
+review starts a new run, even on the same commit. Mergify queue drafts
+still run the affected checks.
+
+On ready PRs, affected source and component checks start automatically.
+Expensive image, model, service, and deployment checks need a committer's
+authorization. If only that approval is missing, the check stays pending with
 **Waiting for committer approval**. A single bot comment on the PR lists the
 remaining checks and the command to authorize them; it is updated as the PR
 changes. Waiting does not occupy a runner. Actual test or evidence failures
@@ -326,8 +331,8 @@ Summary check shows the effective conditions, including inherited requirements.
   can be normal. Mergify checks each PR on a draft pull request that merges it
   onto current `main`, and that run needs no new `/ci run`.
   Avoid pushing while queued: a push restarts PR Gate, which the queue requires.
-- **Draft CI passed and `PR Gate` is still missing.** Open the queue draft
-  linked in the Mergify status and confirm its `Pull Request` run succeeded.
+- **The queue draft's checks passed but `PR Gate` is missing.** Open the
+  draft linked in the Mergify status and confirm its `Pull Request` run succeeded.
   In the repository's **Actions** tab, look for `PR CI Status` runs created
   around that time. When the resolver log is available, match its `run_id`
   to the draft's `Pull Request` run. Check whether **Resolve qualification

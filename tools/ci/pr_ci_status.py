@@ -27,12 +27,13 @@ from manual_ci import (
     write_qualification_status,
 )
 from pr_ci_events import resolve_event
-from pr_ci_pending import fingerprint, provenance, recover_pending, repair
+from pr_ci_pending import fingerprint, pending, provenance, recover_pending, repair
 from pr_ci_shared import (
     APP_ID,
     CAPABILITIES,
     CHECK,
     COMMENT_ITEM_LIMIT,
+    DRAFT_CHECK,
     EXECUTION_CHECK,
     IDENTIFIER,
     MARKER,
@@ -53,6 +54,8 @@ from pr_ci_shared import (
     verdict,
 )
 from pr_ci_status_suites import read_rollup, read_suites, successful
+
+DRAFT_GATE_MARKER = "<!-- semantic-router-draft-gate:v1 -->"
 
 # Preserve the existing module-level evidence helper API.
 __all__ = [
@@ -127,7 +130,7 @@ def publish_qualification_status(client, repo, pull, run, plan, result) -> dict:
             result["qualification_status_ignored"] = "waiting for rerun"
             return result
         if (
-            result.get("state") == "running"
+            result.get("state") in {"running", "draft"}
             and previous.get("target_url") == payload["target_url"]
             and previous.get("state") in {"success", "failure", "error"}
         ):
@@ -152,6 +155,22 @@ def publish_qualification_status(client, repo, pull, run, plan, result) -> dict:
     ):
         result["qualification_status_error"] = "Could not publish PR Qualification"
     return result
+
+
+def superseded_draft_gate(client, repo, item, run) -> bool:
+    # owned_checks already scopes the list to our publisher, PR and head.
+    # A different run's pending check may have completed since we listed it.
+    if (
+        item.get("head_sha") != run["head_sha"]
+        or (item.get("output") or {}).get("text") != DRAFT_GATE_MARKER
+    ):
+        return False
+    observed = client.request(f"repos/{repo}/check-runs/{item['id']}")
+    return (
+        pending(observed)
+        and fingerprint(observed) == fingerprint(item)
+        and (observed.get("output") or {}).get("text") == DRAFT_GATE_MARKER
+    )
 
 
 def publish(
@@ -180,6 +199,13 @@ def publish(
     }
     if payload["status"] == "completed":
         payload["conclusion"] = state
+    elif state == "draft" or (
+        state == "running"
+        and pull.get("draft") is True
+        and not trusted_queue_pull(pull, repo)
+    ):
+        # ready_for_review starts another run, sometimes before draft completion.
+        payload["output"]["text"] = DRAFT_GATE_MARKER
     result = {
         "pr": pull["number"],
         "state": state,
@@ -289,11 +315,13 @@ def publish(
         # Publish the authoritative check first, so retiring old pending
         # checks cannot leave a window without the current qualification.
         run_prefix = f"{PREFIX}{pull['number']}:{run['id']}:"
+        retire_drafts = state == "success" and current.get("draft") is False
         for item in checks:
-            if (
-                item["id"] != current_id
-                and item.get("status") == "in_progress"
-                and str(item.get("external_id", "")).startswith(run_prefix)
+            if item["id"] == current_id or not pending(item):
+                continue
+            same_run = str(item.get("external_id", "")).startswith(run_prefix)
+            if same_run or (
+                retire_drafts and superseded_draft_gate(client, repo, item, run)
             ):
                 client.write(
                     f"repos/{repo}/check-runs/{item['id']}",
@@ -341,12 +369,16 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
     if not pull:
         return {"ignored": "no matching current open pull request"}
     checks = owned_checks(client, repo, pull)
+
+    def has_previous_result() -> bool:
+        # After the legacy Gate is retired, only the trusted commit status
+        # records a previous qualification on this head.
+        return bool(
+            checks or latest_qualification_status(client, repo, run["head_sha"])
+        )
+
     if run.get("status") != "completed":
-        # No earlier verdict needs fencing on a fresh head. Once legacy
-        # publishing is off, the commit status identifies earlier attempts.
-        if not checks and not latest_qualification_status(
-            client, repo, run["head_sha"]
-        ):
+        if not has_previous_result():
             return {"ignored": "first attempt is still preparing its plan"}
         return publish(
             client, repo, pull, run, "running", None, checks, dry_run=dry_run
@@ -382,10 +414,22 @@ def reconcile(client, repo: str, run_id: int, *, dry_run=False) -> dict:
         jobs = [job for job in jobs if job.get("id") not in publisher_ids]
         report = artifact(client, repo, run, "ci-gate", "gate.json", 256 * 1024)
         state = verdict(run, plan, report, jobs)
-        if state != "failure" and not main_contains(client, repo, plan["base_sha"]):
+        if state == "draft":
+            if trusted_queue_pull(pull, repo):
+                raise ManualCIError("Queue drafts require full qualification.")
+            # A late draft completion must not qualify a now-ready head. Only
+            # publish pending if an earlier result on this SHA needs fencing.
+            if not has_previous_result():
+                return {"ignored": "draft CI does not qualify this revision for merge"}
+        elif state != "failure" and not main_contains(client, repo, plan["base_sha"]):
             state = "stale"
     except (ManualCIError, KeyError, ValueError, TypeError) as error:
-        if not checks and not any(job.get("name") == EXECUTION_CHECK for job in jobs):
+        # Cancellation can precede the final job and its receipt. Don't leave
+        # an earlier success visible even if the running event was missed.
+        if (
+            not any(job.get("name") in {EXECUTION_CHECK, DRAFT_CHECK} for job in jobs)
+            and not has_previous_result()
+        ):
             raise
         state = "failure"
         if (
@@ -777,6 +821,8 @@ def diagnose(
             )
             if run.get("status") == "completed" and qualification == "failure":
                 state, reason = "failed", "current_qualification_failed"
+            elif qualification == "draft":
+                state, reason = "deferred", "draft_plan"
             elif qualification == "awaiting-approval":
                 state, reason = "deferred", "qualification_deferred"
             elif run.get("status") == "completed" and replacements and not green:

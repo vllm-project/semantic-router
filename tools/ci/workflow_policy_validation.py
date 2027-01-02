@@ -29,7 +29,8 @@ STATUS_PUBLISHER_SCRIPTS = (
     "tools/ci/pr_ci_status_suites.py",
 )
 PR_EXECUTION_NAME = (
-    "${{ needs.ci.outputs.publisher_ready == 'true' "
+    "${{ fromJSON(needs.ci.outputs.plan || '{}').draft && 'Draft CI' "
+    "|| needs.ci.outputs.publisher_ready == 'true' "
     "&& 'CI Execution' || 'PR Gate' }}"
 )
 
@@ -310,7 +311,7 @@ def validate_pr_contract(workflows: dict[str, WorkflowLike], errors: list[str]) 
     gate = dispatcher.jobs.get("pr-gate", {})
     if gate.get("name") != PR_EXECUTION_NAME or needs(gate) != {"ci"}:
         errors.append(
-            "pr.yml must retain strict execution and a legacy PR Gate until the base publisher exists"
+            "pr.yml must keep Draft CI separate from CI Execution and the legacy PR Gate"
         )
     if gate.get("if") != "${{ !cancelled() }}":
         errors.append(
