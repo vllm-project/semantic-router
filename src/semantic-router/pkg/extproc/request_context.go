@@ -471,6 +471,8 @@ type RequestContext struct {
 	// committedSessionDecision is the ownership the dispatch committed, which a
 	// fallback candidate that answers takes over.
 	committedSessionDecision *sessiontelemetry.SessionDecisionParams
+	// servedTurnCounted is set once countServedTurn has counted the turn.
+	servedTurnCounted bool
 	// failoverAnchor is the model a fallback candidate that answered took the
 	// session's instruction from; anchorRestored the anchor a new instruction
 	// was given back after its vendor cooled down; anchorCoolingDown the

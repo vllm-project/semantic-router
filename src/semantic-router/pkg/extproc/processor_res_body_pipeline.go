@@ -83,6 +83,7 @@ func (r *OpenAIRouter) handleNonStreamingResponseBody(
 		cacheable = finalBody
 	}
 	r.updateResponseCache(ctx, cacheable)
+	countServedTurn(ctx, nil)
 
 	response := buildResponseBodyContinueResponse(nil, nil)
 	if len(headerOptions) > 0 {

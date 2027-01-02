@@ -367,6 +367,7 @@ func TestRouterSessionMemoryExpiredSessionStartsFreshBeforeSweep(t *testing.T) {
 	s.lastEvict = returned.Add(-time.Second)
 	s.mu.Unlock()
 	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "model-b", Timestamp: returned})
+	RecordSessionServedTurn("s", "model-b")
 
 	snapshot, ok := GetRouterSessionSnapshot("s", returned)
 	if !ok {

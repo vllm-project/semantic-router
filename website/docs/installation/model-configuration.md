@@ -542,6 +542,48 @@ access, then ship it:
    file is missing, whose models then count with the proxy and its wider
    band.
 
+### Keep a session on its context window
+
+A session the client names, by a session header such as `x-vsr-session-id`,
+a stored Responses chain or an agent harness's own session, keeps the widest
+context window that has served it. When a later turn's selection falls on a
+model with a smaller window, the Router moves the turn to the candidate the
+decision's algorithm ranks first among those at least as wide. A session
+whose turn needed a 1M window is not moved to a 131K one on its next turn
+because that turn is short. The trace names `session_context_tier` as the
+algorithm, and the log records `session_context_tier_held`.
+
+- **What it reads.** The window comes from the routing memory the Router
+  keeps for every named session, under a key scoped by the recipe and the
+  authenticated user: at most 50,000 sessions, each forgotten 24 hours after
+  its last request. A conversation the Router names only by how it starts,
+  or by `x-request-id`, has no tier (see
+  [Session identification](../api/session-identification)).
+- **What still decides.** A turn moves only to a candidate the decision
+  already left eligible: the window check, capabilities and policies come
+  first. Wider windows stay open, so a turn that needs one, or a client's
+  output limit that only one holds whole, moves the session up. When no
+  eligible candidate is wide enough, the turn is routed among those it has.
+- **Failures.** Fallback, vendor failover and the final check keep every
+  eligible candidate, so a turn whose wide model fails can still be served by
+  a narrower one. That turn does not lower the session's window: the next
+  turn goes back to a wide model when one is eligible. Only a whole
+  answer counts: a turn that failed, broke off or was cancelled does not.
+  Without fallback, a session on a wide window gets its model's errors, even
+  where a narrower model could serve the turn.
+- **What overrides it.** A decision's fresh gate and session policy, and a
+  vendor's failover cool-down, apply after it; Router Learning's held tool
+  turns and retention moves name their own model, and so does the hand-over
+  after a [provider's refusal](#answer-a-providers-refusal). Router Learning
+  protection keeps a session's model through a tool loop, wider windows or
+  not. A protection release (`x-vsr-protection-release`) releases the window
+  too, for that turn. A decision whose algorithm runs several models, such as
+  `remom` or `fusion`, is not held.
+- **Limits.** The window is each model's configured `context_window_size`,
+  so the Router cannot keep a session on a window its models do not declare.
+  It keeps a session on a window, not a model, and a client can still compact
+  its history for reasons of its own.
+
 ## Fall back to another model
 
 When a model fails, the Router can send the request to the decision's next

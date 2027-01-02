@@ -16,8 +16,7 @@ func TestServedModelTakesOverTheRoutedModel(t *testing.T) {
 	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "fail-model", Timestamp: now})
 	RecordSessionServedModel("s", "fail-model", "cheap-model", &config.ModelRef{Model: "cheap-model"})
 	snapshot, _ := GetRouterSessionSnapshot("s", now)
-	if snapshot.CurrentModel != "cheap-model" || snapshot.CurrentCandidate == nil || snapshot.CurrentCandidate.Model != "cheap-model" ||
-		snapshot.ModelTurns["cheap-model"] != 1 || snapshot.ModelTurns["fail-model"] != 0 {
+	if snapshot.CurrentModel != "cheap-model" || snapshot.CurrentCandidate == nil || snapshot.CurrentCandidate.Model != "cheap-model" {
 		t.Fatalf("snapshot after the fallback = %+v", snapshot)
 	}
 	if model, _ := GetLastModel("s"); model != "cheap-model" {
@@ -63,5 +62,47 @@ func TestApartUsageLeavesTheSessionModelAndReceipt(t *testing.T) {
 	snapshot, _ := GetRouterSessionSnapshot("s", now)
 	if snapshot.CurrentModel != "" || snapshot.LastCacheReceipt != nil || snapshot.CumulativePromptTokens != 100 {
 		t.Fatalf("snapshot after apart usage = %+v", snapshot)
+	}
+}
+
+// A turn counts for the model that served it, not for one that a dispatch, a
+// fallback or a handover only names. Who owns the session does not change.
+func TestOnlyAServedTurnIsCounted(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	t.Cleanup(ResetRouterSessionMemoryForTesting)
+	now := time.Now()
+	RecordSessionServedTurn("s", "main-model")
+	if _, ok := GetRouterSessionSnapshot("s", now); ok {
+		t.Fatal("a served turn made up a session")
+	}
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "main-model", Timestamp: now})
+	RecordSessionServedTurn("s", "main-model")
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "fail-model", TurnIndex: 1, Timestamp: now})
+	RecordSessionServedModel("s", "fail-model", "other-model", nil)
+	snapshot, _ := GetRouterSessionSnapshot("s", now)
+	if len(snapshot.ModelTurns) != 1 || snapshot.ModelTurns["main-model"] != 1 || snapshot.CurrentModel != "other-model" {
+		t.Fatalf("snapshot after the failures = %+v", snapshot)
+	}
+}
+
+// A model's first served turn reaches the shared store at once, for a session's
+// next turn on another Router.
+func TestAModelsFirstServedTurnIsStored(t *testing.T) {
+	ResetRouterSessionMemoryForTesting()
+	store := &fakeRouterSessionStateStore{}
+	SetRouterSessionStateStore(store)
+	t.Cleanup(func() {
+		SetRouterSessionStateStore(nil)
+		ResetRouterSessionMemoryForTesting()
+	})
+	RecordSessionDecision(SessionDecisionParams{SessionID: "s", SelectedModel: "main-model", Timestamp: time.Now()})
+	before := store.saved
+	RecordSessionServedTurn("s", "main-model")
+	if store.saved != before+1 || store.snapshot.ModelTurns["main-model"] != 1 {
+		t.Fatalf("saved %d times, snapshot = %+v", store.saved-before, store.snapshot)
+	}
+	RecordSessionServedTurn("s", "main-model")
+	if store.saved != before+1 {
+		t.Fatalf("a later turn was stored by itself: %d", store.saved-before)
 	}
 }

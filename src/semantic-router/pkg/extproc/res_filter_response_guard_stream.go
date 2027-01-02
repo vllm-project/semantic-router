@@ -166,6 +166,7 @@ func (r *OpenAIRouter) releaseHeldStream(ctx *RequestContext, semanticResponse *
 	if delivered != nil {
 		r.updateResponseCache(ctx, delivered)
 	}
+	countServedTurn(ctx, nil)
 	r.finishNativeFallbackResponse(ctx, "")
 	// The refusal of a fallback candidate hands on the session the candidate
 	// has taken over by now, and Replay's last word on the answer names it.

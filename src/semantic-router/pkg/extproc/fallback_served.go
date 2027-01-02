@@ -20,7 +20,11 @@ import (
 // that decision, and notes no failover for its own instruction. A retry of
 // the routed model that answered is no fallback: the session stays put.
 func (r *OpenAIRouter) recordServedFallback(ctx *RequestContext, candidate *fallbackCandidate) {
-	if ctx == nil || candidate == nil || candidate.dispatch == nil || retriesRoutedModel(ctx, candidate.model) {
+	if ctx == nil || candidate == nil || candidate.dispatch == nil {
+		return
+	}
+	countServedTurn(ctx, candidate)
+	if retriesRoutedModel(ctx, candidate.model) {
 		return
 	}
 	if ctx.routingMemory != nil {

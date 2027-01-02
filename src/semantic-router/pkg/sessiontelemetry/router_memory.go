@@ -42,7 +42,8 @@ type RouterSessionSnapshot struct {
 
 	TurnCount   int
 	SwitchCount int
-	ModelTurns  map[string]int
+	// ModelTurns counts the turns each model has served (RecordSessionServedTurn).
+	ModelTurns map[string]int
 	// UserTurnCount counts committed requests outside a tool loop, so it moves
 	// with user input rather than with tool hops or client-side history edits.
 	UserTurnCount       int `json:"user_turn_count,omitempty"`
@@ -234,7 +235,6 @@ func RecordSessionDecision(p SessionDecisionParams) {
 	} else {
 		st.turnCount++
 	}
-	st.modelTurns[p.SelectedModel]++
 	if p.UserTurn {
 		st.userTurnCount++
 		if p.Released {
