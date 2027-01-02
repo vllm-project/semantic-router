@@ -1,20 +1,21 @@
-"""Bounded control messages for the first CPU worker backend.
-
-Only signed 64-bit words cross the data channel. The bootstrap factory is
-trusted application code, supplied before spawn, never part of a request.
-"""
+"""Bounded worker messages. Control words never contain serialized objects."""
 
 from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import Enum, IntEnum
 
 from ..distributed.topology import Replica
 
 _VERSION = 1
+_WITH_PAYLOAD = 2
 _HEADER = struct.Struct("!BQQQBBBBI")
+_LENGTH = struct.Struct("!I")
 MAX_ROWS = 4096
+# Leave room for the largest control record inside the 1 MiB transport limit.
+MAX_PAYLOAD = 512 * 1024
+FP32_BYTES = 4
 _MAX_WORDS = 3 * MAX_ROWS + 16
 _PREFIX = 7
 _PAIR = 2
@@ -39,6 +40,11 @@ class Phase(IntEnum):
     CLEAR = 7
     TRAFFIC = 8
     DROP = 9
+    INSPECT = 10
+    LOAD = 11
+    MEMORY = 12
+    DISCOVER = 13
+    CONNECT = 14
 
 
 class Access(IntEnum):
@@ -48,9 +54,22 @@ class Access(IntEnum):
     RELEASE = 3
 
 
+class Refusal(Enum):
+    """A PREPARE decline with a reason. A bare (0,) remains retryable."""
+
+    LIMIT = (0, 1)
+
+
+class RunFailure(Enum):
+    """Fatal RUN replies. Success is empty or begins with a 0/1 feedback flag."""
+
+    EXECUTION = (-1,)
+    MEMORY = (-2,)
+
+
 @dataclass(frozen=True, slots=True)
 class RankStep:
-    """A rank-local input, with row identities independent of output slots."""
+    """Bounded shared input and rank-local words. Width zero keeps integer I/O."""
 
     operation: int
     inputs: tuple[tuple[int, int], ...]
@@ -58,18 +77,29 @@ class RankStep:
     access: Access = Access.NONE
     key: int = 0
     version: int = 0
+    payload: bytes = b""
+    width: int = 0
 
     @property
     def rows(self) -> Words:
         return tuple(row for row, _ in self.inputs)
 
     def fits_frame(self, slots: Words) -> bool:
-        return len(self.inputs) <= MAX_ROWS and len(slots) <= MAX_ROWS
+        return (
+            len(self.inputs) <= MAX_ROWS
+            and len(slots) <= MAX_ROWS
+            and len(self.payload) <= MAX_PAYLOAD
+            and max(1, len(slots)) * self.width * FP32_BYTES <= MAX_PAYLOAD
+        )
 
     def validate(self, slots: Words) -> None:
         """Check plan semantics independently of the transport's row limit."""
         if (
             not isinstance(self.access, Access)
+            or type(self.payload) is not bytes
+            or not _word(self.width)
+            or self.width < 0
+            or bool(self.width) != bool(self.payload)
             or any(
                 not _word(x)
                 for x in (self.operation, self.key, self.version, self.units)
@@ -96,7 +126,7 @@ class RankStep:
     def pack(self, slots: Words) -> Words:
         self.validate(slots)
         if not self.fits_frame(slots):
-            raise ValueError("rank step exceeds frame row limit")
+            raise ValueError("rank step exceeds frame row limit or payload budget")
         return (
             self.operation,
             self.units,
@@ -105,25 +135,27 @@ class RankStep:
             self.version,
             len(self.inputs),
             len(slots),
+            *((self.width,) if self.payload else ()),
             *slots,
             *(word for pair in self.inputs for word in pair),
         )
 
     @classmethod
-    def unpack(cls, data: Words) -> tuple[RankStep, Words]:
-        if len(data) < _PREFIX:
+    def unpack(cls, data: Words, payload: bytes = b"") -> tuple[RankStep, Words]:
+        prefix = _PREFIX + int(bool(payload))
+        if len(data) < prefix:
             raise ProtocolError("truncated preparation")
-        op, units, access, key, version, count, width = data[:_PREFIX]
+        op, units, access, key, version, count, nslots = data[:_PREFIX]
         if not (
             0 < count <= MAX_ROWS
-            and 0 <= width <= MAX_ROWS
-            and len(data) == _PREFIX + width + _PAIR * count
+            and 0 <= nslots <= MAX_ROWS
+            and len(data) == prefix + nslots + _PAIR * count
         ):
             raise ProtocolError("invalid preparation length")
-        slots = data[_PREFIX : _PREFIX + width]
+        slots = data[prefix : prefix + nslots]
         if any(i < 0 for i in slots) or len(set(slots)) != len(slots):
             raise ProtocolError("invalid preparation slots")
-        words = data[_PREFIX + width :]
+        words = data[prefix + nslots :]
         try:
             step = cls(
                 op,
@@ -132,6 +164,8 @@ class RankStep:
                 Access(access),
                 key,
                 version,
+                payload,
+                data[_PREFIX] if payload else 0,
             )
             step.pack(slots)
         except ValueError as exc:
@@ -139,11 +173,33 @@ class RankStep:
         return step, slots
 
 
+def _allows_payload(phase: Phase, reply: bool, output: bool) -> bool:
+    return (reply and output and phase == Phase.RUN) or (
+        not reply and phase == Phase.PREPARE
+    )
+
+
+def _payload_start(raw: bytes, version: int, count: int) -> int:
+    """Version 1 ends after the words. Version 2 appends a sized byte string."""
+    end = _HEADER.size + count * 8
+    if version == _VERSION and len(raw) == end:
+        return end
+    start = end + _LENGTH.size
+    if (
+        version == _WITH_PAYLOAD
+        and start < len(raw) <= start + MAX_PAYLOAD
+        and _LENGTH.unpack_from(raw, end)[0] == len(raw) - start
+    ):
+        return start
+    raise ProtocolError("invalid payload version or length")
+
+
 @dataclass(frozen=True, slots=True)
 class Frame:
     seq: int
     phase: Phase
     data: Words = ()
+    payload: bytes = b""
 
     def encode(self, replica: Replica, rank: int, *, reply: bool = False) -> bytes:
         if (
@@ -154,11 +210,17 @@ class Frame:
             or not isinstance(self.phase, Phase)
             or len(self.data) > _MAX_WORDS
             or any(not _word(x) for x in self.data)
+            or type(self.payload) is not bytes
+            or len(self.payload) > MAX_PAYLOAD
         ):
             raise ProtocolError("invalid frame layout")
+        if self.payload and not _allows_payload(
+            self.phase, reply, rank == replica.output_rank
+        ):
+            raise ProtocolError("unexpected worker payload")
         code = int(self.phase) | (128 if reply else 0)
-        return _HEADER.pack(
-            _VERSION,
+        control = _HEADER.pack(
+            _WITH_PAYLOAD if self.payload else _VERSION,
             replica.replica_id,
             replica.epoch,
             self.seq,
@@ -168,6 +230,9 @@ class Frame:
             code,
             len(self.data),
         ) + struct.pack(f"!{len(self.data)}q", *self.data)
+        if self.payload:
+            return control + _LENGTH.pack(len(self.payload)) + self.payload
+        return control
 
     @classmethod
     def decode(
@@ -183,9 +248,8 @@ class Frame:
             raw
         )
         if (
-            (version, rid, epoch, size, out, peer)
+            (rid, epoch, size, out, peer)
             != (
-                _VERSION,
                 replica.replica_id,
                 replica.epoch,
                 replica.size,
@@ -194,29 +258,36 @@ class Frame:
             )
             or bool(code & 128) != reply
             or count > _MAX_WORDS
-            or len(raw) != _HEADER.size + count * 8
         ):
             raise ProtocolError("invalid frame identity or length")
         try:
             phase = Phase(code & 127)
         except ValueError as exc:
             raise ProtocolError("invalid worker phase") from exc
-        return cls(seq, phase, struct.unpack_from(f"!{count}q", raw, _HEADER.size))
+        start = _payload_start(raw, version, count)
+        if start < len(raw) and not _allows_payload(phase, reply, rank == out):
+            raise ProtocolError("unexpected worker payload")
+        return cls(
+            seq, phase, struct.unpack_from(f"!{count}q", raw, _HEADER.size), raw[start:]
+        )
 
 
 def stale(raw: bytes, replica: Replica) -> bool:
     if len(raw) < _HEADER.size:
         return False
     version, rid, epoch, _, size, out, peer, code, count = _HEADER.unpack_from(raw)
+    try:
+        start = _payload_start(raw, version, count)
+        phase = Phase(code & 127)
+    except (ProtocolError, ValueError):
+        return False
     return bool(
-        version == _VERSION
-        and rid == replica.replica_id
+        rid == replica.replica_id
         and epoch != replica.epoch
         and size == replica.size
         and out == replica.output_rank
         and peer < size
         and code & 128
-        and (code & 127) in Phase._value2member_map_
         and count <= _MAX_WORDS
-        and len(raw) == _HEADER.size + count * 8
+        and (start == len(raw) or _allows_payload(phase, True, peer == out))
     )
