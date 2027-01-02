@@ -14,6 +14,7 @@ func KeystoneHeaderOptions(path string) []*core.HeaderValueOption {
 		{Header: &core.HeaderValue{Key: headers.VSRResponsePath, RawValue: []byte(path)}},
 	}
 }
+
 func CreateFastResponseWithBody(responseBody []byte, contentType, responsePath string) *ext_proc.ProcessingResponse {
 	setHeaders := []*core.HeaderValueOption{
 		{Header: &core.HeaderValue{Key: "content-type", RawValue: []byte(contentType)}},
