@@ -99,6 +99,12 @@ func (w *liveAuthorizationWriter) WriteHeader(status int) {
 		w.denyBeforeHeader()
 		return
 	}
+	// An informational response (100 Continue, 103 Early Hints) precedes the
+	// final one, so it must not stand in for it. 101 is final for the request.
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
 	if w.headerSent.CompareAndSwap(false, true) {
 		w.ResponseWriter.WriteHeader(status)
 	}
