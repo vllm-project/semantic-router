@@ -165,6 +165,7 @@ def _decision(row):
     reason = row.get("reason")
     if reason in (
         "no observed target predicate change",
+        "insufficient target prefix coverage",
         "episode budget exhausted before complete pairs",
         "the fresh guard baseline did not reproduce",
         "opposite paired quality outcomes at equal pass counts",
@@ -294,6 +295,16 @@ def _compare(row):
         f"Baseline ledger record {_label(row['baseline'])}. Candidate ledger record {_label(row['candidate'])}.",
         f"The candidate gained {wins} strict passes, lost {losses} and shared {len(pairs)} successes with the baseline.",
     ]
+    if "delivery" in row:
+        for role in ("baseline", "candidate"):
+            counts = row["delivery"][role]
+            budget = _count(counts["budget_stops"])
+            details.append(
+                f"{role.capitalize()} delivered {_count(counts['strict_passes'])}/"
+                f"{_count(counts['tasks'])} strict passes. "
+                f"{budget} attempts exhausted a budget. "
+                f"{_count(counts.get('agent_stops', 0))} ended without submission for other verified reasons."
+            )
     if pairs:
         for role in ("baseline", "candidate"):
             seconds = math.fsum(
@@ -319,17 +330,22 @@ def _compare(row):
 def _draft(row):
     _choice(row["status"], ("statically_validated",))
     config = _hash(row["sha256"]["config.yaml"])
+    template = row["template"]
     details = [
-        f"Source template {_label(row['template']['bundle'])} / {_label(row['template']['recipe'])}. "
+        f"Source recipe {_label(template['recipe'])} with style {_label(template['style'])}. "
         f"The public model is {_label(row['public_model'])}.",
         f"Deliver the generated `config.yaml` with SHA-256 {config}.",
     ]
-    for lane in ("fast", "reasoning", "tools"):
-        refs = _items(row["bindings"][lane])
-        if not refs:
-            raise ValueError("draft lane is missing its bindings")
-        models = " then ".join(_label(ref["model"]) for ref in refs)
-        details.append(f"The {lane} lane considers {models} in that order.")
+    bindings = row["bindings"]
+    if not isinstance(bindings, dict) or not bindings:
+        raise ValueError("draft has no group bindings")
+    for group in sorted(bindings):
+        models = [_label(model) for model in _items(bindings[group])]
+        if not models:
+            raise ValueError("draft group is missing its models")
+        details.append(
+            f"The {_label(group)} group takes {' then '.join(models)} in that order."
+        )
     details.append(
         f"The CLI offline check and native Router validation completed. "
         f"The native Router warning count was {_count(row['router_warning_count'])}."
@@ -339,10 +355,10 @@ def _draft(row):
     )
     return Finding(
         "Generate a recipe",
-        "Derive a two-backend routing configuration from the installed Speed template and check it before startup.",
+        "Bind a routing recipe's model groups to your own models and check the configuration before startup.",
         "The draft passed static configuration validation.",
         details,
-        "Start the packaged configuration and probe both backends, a tool round trip and an expected refusal. "
+        "Start the packaged configuration and send a request for each group, a tool round trip and an expected refusal. "
         "Measure task success and latency on representative work.",
     )
 
@@ -390,6 +406,14 @@ def _holdout(row):
         row,
         (("freeze_sha256", "Study freeze"), ("manifest_sha256", "Holdout manifest")),
     )
+    if row.get("wiring_only"):
+        return Finding(
+            "Check holdout connectivity",
+            "Verify that requests, receipts and grades can be collected.",
+            "INCONCLUSIVE. This run verifies connectivity only.",
+            details,
+            "Evaluate the frozen policies on independent tasks with real backends before assessing objectives.",
+        )
     by_task = row.get("by_task") or {}
     repeats = 0
     for per_arm in by_task.values():
@@ -401,13 +425,13 @@ def _holdout(row):
         f"The holdout matrix contains {len(by_task)} independent task(s) "
         f"and {repeats} repeat(s) per task."
     )
-    for arm in ("baseline", "direct_strong", "existing_skill", "random", "guided"):
+    for arm in row["holdout"]:
         stats = row["holdout"][arm]
         details.append(
             f"{arm.replace('_', ' ').capitalize()} had {_count(stats['strict_passes'])}/{_count(stats['episodes'])} strict passes."
         )
     for method, metadata in sorted(_object(row["methods"]).items()):
-        _choice(method, ("existing_skill", "random", "guided"))
+        _choice(method, tuple(row["methods"]))
         details.append(
             f"The {method.replace('_', ' ')} method delivered configuration SHA-256 {_hash(metadata['policy_sha256'])}."
         )
@@ -416,8 +440,7 @@ def _holdout(row):
                 f"Its search used {_count(metadata['dev_episodes'])} development episodes and "
                 f"{_count(metadata['reported_proposal_tokens'])} recorded proposal tokens."
             )
-        for control in ("baseline", "direct_strong"):
-            result = row["versus_controls"][method][control]
+        for control, result in row["versus_controls"][method].items():
             comparison = (
                 f"{method.replace('_', ' ')} versus {control.replace('_', ' ')}"
             )
@@ -436,10 +459,15 @@ def _holdout(row):
                     f"For {comparison}, the candidate gained {len(_items(result['gained_strict_cells']))} passes and "
                     f"lost {len(_items(result['lost_strict_cells']))}. {timing}"
                 )
+            if "acceptance" in row:
+                outcome = row["acceptance"][method]["by_baseline"][control]
+                details.append(
+                    f"The declared objective for {_label(control)} was {_label(outcome['status'])}."
+                )
     for method, result in sorted(
         _object(row.get("guided_versus_other_methods") or {}).items()
     ):
-        _choice(method, ("existing_skill", "random"))
+        _choice(method, tuple(row["methods"]))
         comparison = f"guided versus {method.replace('_', ' ')}"
         if result.get("same_policy") is True:
             guided_cost = _object(row["methods"]["guided"])
@@ -465,7 +493,7 @@ def _holdout(row):
             )
     return Finding(
         "Evaluate frozen policies on holdout",
-        "Compare the search methods' frozen policies with the baseline recipe and direct strong model on reserved tasks.",
+        "Compare the search methods' frozen policies with the declared controls on reserved tasks.",
         "The sealed study records independent holdout grades.",
         details,
         "Select a policy against the study's quality and latency requirements. A new workload needs its own evaluation.",
@@ -473,7 +501,7 @@ def _holdout(row):
 
 
 _RENDER = {
-    "recipe-lab-v05-speed-draft-v1": _draft,
+    "recipe-lab-recipe-draft-v1": _draft,
     "recipe-lab-development-plan-v1": _probe,
     "recipe-lab-decision-summary-v1": _decision,
     "recipe-lab-sr-bench-run-v1": _bench,

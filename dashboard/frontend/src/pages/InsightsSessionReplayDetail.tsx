@@ -17,7 +17,7 @@ import {
 import { cn } from '../ui'
 
 import { formatLatency, formatTokenCount } from './insightsDisplayFormat'
-import { ModelMark } from '../components/marks/BrandMarks'
+import { ModelMark } from '../components/marks/BrandMarks.tsx'
 import { MotionNumber } from '../components/marks/MotionNumber'
 import { isOnPrem } from '../components/marks/brandMarks'
 import { useInsightsConfig } from './insightsConfigFacts'

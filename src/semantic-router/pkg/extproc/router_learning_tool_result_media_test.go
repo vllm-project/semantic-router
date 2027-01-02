@@ -26,7 +26,7 @@ func routeWireAgentTurn(t *testing.T, router *OpenAIRouter, format llmprotocol.W
 		Headers:         map[string]string{"x-vsr-session-id": session},
 		SemanticRequest: &request,
 	}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	if err != nil {
 		t.Fatalf("performDecisionEvaluation() error = %v", err)
 	}

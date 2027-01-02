@@ -36,6 +36,7 @@ EVENT_FIELDS = {
     "tags",
     "capture_content",
     "error_type",
+    "request_has_unsupported_options",
 }
 REQUEST_FIELDS = {
     "messages",
@@ -131,6 +132,11 @@ def validate_event(value):
         raise ValueError("status must be completed, error or partial")
     if type(value.get("capture_content")) is not bool:
         raise ValueError("capture_content must explicitly be true or false")
+    if (
+        "request_has_unsupported_options" in value
+        and type(value["request_has_unsupported_options"]) is not bool
+    ):
+        raise ValueError("request_has_unsupported_options must be a boolean")
     for key in ("duration_ms", "ttft_ms"):
         number = value.get(key)
         if number is not None and (
@@ -180,6 +186,8 @@ def validate_event(value):
         reasons.append("unsupported_message_or_tools")
     if value["status"] != "completed":
         reasons.append("incomplete_capture")
+    if value.get("request_has_unsupported_options"):
+        reasons.append("unsupported_request_options")
     return {
         "event": json.loads(canonical(value)),
         "sha256": digest(value),

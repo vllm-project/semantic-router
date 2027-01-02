@@ -765,14 +765,22 @@ func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 	if err != nil {
 		return nil, false, false, err
 	}
-	resp, agentReq, err := l.callWorkflowAgentAfterTool(ctx, req, cfg, state, toolMessages)
-	if err != nil && workflowToolPhase(state) == workflowToolPhaseFinal {
+	// The step or the final synthesis in progress gets its round timeout again.
+	roundCtx, cancelRound := workflowRoundContext(ctx, cfg)
+	defer cancelRound()
+	resp, agentReq, err := l.callWorkflowAgentAfterTool(roundCtx, req, cfg, state, toolMessages)
+	var agentErr error
+	switch {
+	case err == nil:
+	case workflowToolPhase(state) == workflowToolPhaseFinal && ctx.Err() == nil:
 		resp, err = workflowFinalOrFallback(req, cfg, state.StepResults, nil, err)
+	case agentReq != nil && workflowSkipsResumedAgent(ctx, cfg, state, err):
+		agentErr, err = err, nil
 	}
 	if err != nil {
 		return nil, false, false, err
 	}
-	if resp.HasToolCalls {
+	if agentErr == nil && resp.HasToolCalls {
 		state.AgentRequest = agentReq
 		state.Iteration++
 		return l.workflowToolInterruptResponse(ctx, cfg, &workflowToolCallInterrupt{resp: resp, state: state}, claim)
@@ -782,7 +790,15 @@ func (l *WorkflowsLooper) resumeWorkflowToolCallWithState(
 		return out, finishErr == nil, false, finishErr
 	}
 
-	results, interrupt, err := l.continueWorkflowAfterResumedAgent(ctx, req, cfg, state, resp, resumeCtx)
+	results, interrupt, err := l.finishCurrentWorkflowStepAfterResume(roundCtx, req, cfg, state, resp, agentErr, resumeCtx.originalRequest)
+	if err == nil && ctx.Err() != nil {
+		// The turn was cancelled, not only its round. Ending it with an error
+		// releases the claim, so the client can send the tool result again.
+		err = ctx.Err()
+	}
+	if err == nil && interrupt == nil {
+		results, interrupt, err = l.executeRemainingWorkflowStepsAfterResume(ctx, &resumeCtx.looperRequest, cfg, state, resumeCtx.originalRequest, results)
+	}
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -802,21 +818,6 @@ func (l *WorkflowsLooper) workflowToolInterruptResponse(
 ) (*Response, bool, bool, error) {
 	out, replacedHeld, err := l.formatWorkflowToolCallInterrupt(ctx, interrupt, cfg, claim)
 	return out, err == nil, replacedHeld, err
-}
-
-func (l *WorkflowsLooper) continueWorkflowAfterResumedAgent(
-	ctx context.Context,
-	req *Request,
-	cfg workflowsExecutionConfig,
-	state *workflowPendingToolState,
-	resp *ModelResponse,
-	resumeCtx workflowResumeRequestContext,
-) ([]workflowStepResult, *workflowToolCallInterrupt, error) {
-	results, interrupt, err := l.finishCurrentWorkflowStepAfterResume(ctx, req, cfg, state, resp, resumeCtx.originalRequest)
-	if err != nil || interrupt != nil {
-		return results, interrupt, err
-	}
-	return l.executeRemainingWorkflowStepsAfterResume(ctx, &resumeCtx.looperRequest, cfg, state, resumeCtx.originalRequest, results)
 }
 
 func newWorkflowResumeRequestContext(req *Request, state *workflowPendingToolState) workflowResumeRequestContext {

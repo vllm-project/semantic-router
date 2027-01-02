@@ -11,7 +11,7 @@ import {
   stepKey,
   stepLabel,
 } from './routingMemoryLayout'
-import { ModelLabel, ModelMark } from '../components/marks/BrandMarks'
+import { ModelLabel, ModelMark } from '../components/marks/BrandMarks.tsx'
 import { ChartEmpty, ChartFrame, HoverTip, LegendSwatch, TipRow } from './RoutingMemoryChart'
 import { EASE_OUT } from '../components/marks/MotionNumber'
 import { useElementWidth } from './useElementWidth'

@@ -15,7 +15,8 @@ import (
 )
 
 // The owner is M/high, but the current quality floor only admits M/low.
-// Sharing a model name must not make a different candidate the locked owner.
+// Sharing a model name must not make a different candidate the locked owner of
+// opaque provider state. A tool loop goes on with its model as it is admitted.
 func TestExcludedExactOwnerFailsClosedAcrossSelection(t *testing.T) {
 	for _, scope := range []string{config.RouterLearningScopeSession, config.RouterLearningScopeConversation} {
 		for _, boundary := range []string{"tool_loop", "opaque", "portable"} {
@@ -30,7 +31,7 @@ func TestExcludedExactOwnerFailsClosedAcrossSelection(t *testing.T) {
 					before, ok := sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
 					require.True(t, ok)
 					selected, _, err := router.selectModelFromCandidates(input, decision.Algorithm, ctx)
-					if mode != "apply" || boundary == "portable" {
+					if mode != "apply" || boundary != "opaque" {
 						require.NoError(t, err)
 						require.NotNil(t, selected)
 						assert.Equal(t, "low", selected.ReasoningEffort)
@@ -38,6 +39,9 @@ func TestExcludedExactOwnerFailsClosedAcrossSelection(t *testing.T) {
 							policy, exists := ctx.VSRLearningPolicies.Policy(routerLearningMethodProtection)
 							require.True(t, exists)
 							assert.NotEqual(t, "protection_unavailable", policy.Reason, "portable release is not a protection outage")
+							if boundary == "tool_loop" {
+								assert.Equal(t, selection.LoopReleaseNotAdmitted, policy.Details.ProtectionTrace().LoopRelease)
+							}
 						}
 						return
 					}
@@ -66,7 +70,7 @@ func TestExcludedExactOwnerFailsClosedAcrossSelection(t *testing.T) {
 func TestProtectionCallerDoesNotFallbackFromExcludedExactOwner(t *testing.T) {
 	for _, scope := range []string{config.RouterLearningScopeSession, config.RouterLearningScopeConversation} {
 		t.Run(scope, func(t *testing.T) {
-			router, _, ctx, input, key := excludedExactOwnerFixture(t, scope, "tool_loop")
+			router, _, ctx, input, key := excludedExactOwnerFixture(t, scope, "opaque")
 			input.CandidateModels = input.CandidateModels[:1]
 			base := (&selection.SelectionResult{Score: 1, Method: selection.MethodMultiFactor}).WithCandidate(input.CandidateModels[0])
 			learningInput := routerLearningInput{selCtx: input, baseResult: base, selectedModelRef: base.SelectedCandidate, ctx: ctx}
@@ -84,7 +88,7 @@ func TestProtectionCallerDoesNotFallbackFromExcludedExactOwner(t *testing.T) {
 }
 
 func TestSelectionFallbackPreservesExcludedOwnerRejection(t *testing.T) {
-	router, _, ctx, input, key := excludedExactOwnerFixture(t, config.RouterLearningScopeConversation, "tool_loop")
+	router, _, ctx, input, key := excludedExactOwnerFixture(t, config.RouterLearningScopeConversation, "opaque")
 	input.CandidateModels = input.CandidateModels[:1]
 	before, ok := sessiontelemetry.GetRouterSessionSnapshot(key, time.Now())
 	require.True(t, ok)

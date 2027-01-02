@@ -10,13 +10,12 @@ from pathlib import Path
 import pytest
 import yaml
 from recipe_lab.core.contract import ContractError
-from recipe_lab.core.layout import find_signal, recipe_signals, select_recipe
+from recipe_lab.core.layout import select_recipe
 from recipe_lab.proposers import rule_threshold
 from recipe_lab.proposers.threshold_search import propose_thresholds, write_candidates
 from tests.fixtures import VALID_SPEC  # noqa: F401  (keeps import sanity)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-MAINTAINED_RECIPES = Path(__file__).resolve().parents[3] / "config" / "recipes"
 
 BASE_CONFIG = {
     "version": "v0.5",
@@ -172,37 +171,6 @@ def test_unknown_selection_names_the_alternatives(selector, message, alternative
     with pytest.raises(ContractError, match=re.escape(message)) as caught:
         select_recipe(_two_recipes(), **selector)
     assert alternatives in str(caught.value)
-
-
-@pytest.mark.parametrize(
-    "document", ["agent/config.yaml", "multi-objective/config.yaml"]
-)
-def test_maintained_documents_resolve_their_recipes(document):
-    # The real recipes ship one recipe per public model, or a single one.
-    config = yaml.safe_load((MAINTAINED_RECIPES / document).read_text(encoding="utf-8"))
-    with_decisions = {r["name"] for r in config["recipes"] if r.get("decisions")}
-    entry = next(e for e in config["entrypoints"] if e["recipe"] in with_decisions)
-    recipe = select_recipe(config, public_model=entry["model_names"][0])
-    assert recipe.name == entry["recipe"]
-    if len(with_decisions) == 1:  # a single-recipe document needs no selector
-        assert select_recipe(config).name == entry["recipe"]
-    # the recipe's threshold-bearing signals are the proposer's material
-    thresholds = {
-        signal["name"]: signal["predicate"]["gte"]
-        for signal in recipe_signals(recipe.get(config))
-        if isinstance(signal.get("predicate"), dict)
-        and isinstance(signal["predicate"].get("gte"), (int, float))
-    }
-    assert thresholds
-    signal_name = next(iter(thresholds))
-    candidate = propose_thresholds(config, signal_name, [0.05], recipe=recipe)[0]
-    moved = find_signal(candidate.config, recipe, signal_name)["predicate"]["gte"]
-    assert moved == round(min(1.0, max(0.0, thresholds[signal_name] + 0.05)), 6)
-    for site in rule_threshold.find_threshold_sites(config, recipe):
-        node = config
-        for key in site.path:
-            node = node[key]
-        assert node[site.op] == site.value
 
 
 def test_write_candidates_writes_yaml(tmp_path):

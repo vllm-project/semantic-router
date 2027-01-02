@@ -10,7 +10,7 @@ import (
 )
 
 // acceptingSystemMessageRole accepts sending a system message where its
-// backend refuses one as user text, as AutoMix does.
+// backend refuses one as user text.
 func acceptingSystemMessageRole(cfg string) string {
 	return strings.Replace(cfg, "global:\n  router:\n", "global:\n  router:\n    allow_lossy_translation: [\"messages[].role\"]\n", 1)
 }

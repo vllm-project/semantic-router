@@ -160,15 +160,17 @@ func TestFallbackFinalAdmissionCompressesAutomaticOverflow(t *testing.T) {
 	require.Equal(t, 32768, 17+len([]rune(compressed))+int(*dispatched.Sampling.MaxOutputTokens))
 }
 
-func TestFinalAdmissionChecksMediaOutputReserve(t *testing.T) {
+// Nobody can count an image, so a request with one is never refused for its
+// output limit. A limit as large as the window leaves the input no room, and
+// comes down to the room for an answer.
+func TestFinalAdmissionLeavesMediaRoom(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		reserve int64
-		verdict string
+		name        string
+		limit, sent int64
 	}{
-		{"known overflow", 100, "exceeds"},
-		{"no capacity for media", 64, "exceeds"},
-		{"unknown prompt demand", 12, "unknown"},
+		{"known overflow", 100, 8},
+		{"no capacity for media", 64, 8},
+		{"unknown prompt demand", 12, 12},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, ctx := overflowFixture(t, "Describe the image.")
@@ -181,25 +183,35 @@ func TestFinalAdmissionChecksMediaOutputReserve(t *testing.T) {
 			params.Capabilities = nil
 			r.Config.ModelConfig[model] = params
 			ctx.SemanticRequest.Model = model
-			ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(tt.reserve)
+			ctx.SemanticRequest.Sampling.MaxOutputTokens = llmprotocol.Int64(tt.limit)
 			ctx.SemanticRequest.Messages[0].Content = append(ctx.SemanticRequest.Messages[0].Content, llmprotocol.Content{
 				Kind: llmprotocol.ContentImage, URL: "https://example.invalid/image.png",
 			})
 
 			response, err := r.handleSpecifiedModelRouting(ctx.SemanticRequest, model, decision.Name, ctx)
 			require.NoError(t, err)
-			require.Equal(t, tt.verdict, ctx.finalAdmission.Verdict)
-			if tt.verdict == "exceeds" {
-				require.Equal(t, "output_reserve", ctx.finalAdmission.Source)
-				require.EqualValues(t, 400, response.GetImmediateResponse().GetStatus().GetCode())
-				require.Equal(t, "context_length_exceeded", ctx.ImmediateProtocolError.Code)
-				require.Nil(t, response.GetRequestBody())
-				return
-			}
 			require.Nil(t, response.GetImmediateResponse())
-			require.NotEmpty(t, response.GetRequestBody().GetResponse().GetBodyMutation().GetBody())
+			require.Equal(t, "unknown", ctx.finalAdmission.Verdict)
+			require.EqualValues(t, tt.sent, *ctx.finalAdmission.ReservedOutputTokens)
+			body := unmarshalReasoningRequest(t, response.GetRequestBody().GetResponse().GetBodyMutation().GetBody())
+			require.Equal(t, tt.sent, sentOutputLimit(t, body))
 		})
 	}
+}
+
+// A decision that compresses its prompt has made room for the whole limit, so an
+// image's estimate takes nothing off it.
+func TestFinalAdmissionKeepsTheLimitCompressionMadeRoomFor(t *testing.T) {
+	r, ctx := overflowFixture(t, strings.Repeat(" a", 16_000))
+	model, limit := ctx.VSRSelectedDecision.ModelRefs[0].Model, *ctx.SemanticRequest.Sampling.MaxOutputTokens
+	view := *ctx.SemanticRequest
+	view.Messages[0].Content = append(view.Messages[0].Content, llmprotocol.Content{
+		Kind: llmprotocol.ContentImage, URL: "https://example.invalid/image.png",
+	})
+	admission, err := r.admitFinalRequest(dispatchAdmission{Model: model, ContextWindow: r.contextWindowSize(model)}, &view, llmprotocol.OpenAIChatV1, ctx)
+	require.NoError(t, err)
+	require.Equal(t, limit, *view.Sampling.MaxOutputTokens)
+	require.EqualValues(t, limit, *admission.ReservedOutputTokens)
 }
 
 func TestFinalAdmissionUsesReducedPrompt(t *testing.T) {

@@ -170,7 +170,7 @@ type Warm struct {
 	Model        string  `json:"m"`
 	LastUsedAt   int64   `json:"at"`
 	PrefixTokens int     `json:"prefix,omitempty"`
-	ReadShare    float64 `json:"read,omitempty"` // cached / prompt tokens of its last answer
+	ReadShare    float64 `json:"read,omitempty"` // the share of its last prompt the next request can read
 }
 
 // Encode returns the memory as JSON of at most maxBytes (DefaultMaxBytes when
@@ -220,6 +220,25 @@ func Decode(data []byte) (*Memory, error) {
 		return &Memory{}, nil
 	}
 	return memory, nil
+}
+
+// Later reports whether m is a later state of the session's memory than
+// other: it holds more instructions, or as many and more responses to the
+// last one. Each update the Router stores begins an instruction or records a
+// response, so of two copies of one session's memory the later is the one
+// that more of its updates reached.
+func (m *Memory) Later(other *Memory) bool {
+	if m.Instructions != other.Instructions {
+		return m.Instructions > other.Instructions
+	}
+	return m.lastRequests() > other.lastRequests()
+}
+
+func (m *Memory) lastRequests() int {
+	if last := m.last(); last != nil {
+		return last.Requests
+	}
+	return 0
 }
 
 func (m *Memory) last() *Record {

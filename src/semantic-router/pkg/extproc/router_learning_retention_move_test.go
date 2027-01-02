@@ -370,3 +370,47 @@ func TestALoneStepFailsOverOnlyToNeighboursThatServe(t *testing.T) {
 		t.Fatalf("a rung whose step cannot serve the request has candidates %v", got)
 	}
 }
+
+// Claude Code asks a side request for a line on what an agent is doing on a
+// copy of the agent's own request, tools included, whose prompt the provider
+// has cached for the agent. A decision that keeps serves it on the step the
+// agent is held on, whatever that is, and moves nothing for the agent.
+func TestASideRequestOnItsAgentsConversationKeepsTheAgentsStep(t *testing.T) {
+	router, _ := agentSessionRouter(t, ladderConfig("{enabled: true, scope: conversation}"),
+		"start", "up", "keep", "keep", "keep", "down", "keep")
+	tools := []map[string]any{{"name": "bash", "input_schema": map[string]any{"type": "object"}}}
+	aside := map[string]string{headers.XClaudeCodeRequestClass: config.AgentRequestClassAuxiliary}
+	history := []map[string]any{agentUserText("Fix the parser.")}
+	ask := func(text string) []map[string]any {
+		return append(slices.Clone(history), agentAssistantText("Done."), agentUserText(text))
+	}
+
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "mid-b" {
+		t.Fatalf("the agent starts on %q, want mid-b", turn.model)
+	}
+	history = ask("That is wrong.")
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "top" {
+		t.Fatalf("the agent moved to %q, want top", turn.model)
+	}
+
+	// Without the agent's tools a call shares no prompt with the agent: it
+	// keeps what its own class holds, which is nothing yet.
+	if turn := routeAgentRequest(t, router, "s1", ask("Name this session."), nil, aside); turn.decision != "catch_all" || turn.model != "small" {
+		t.Fatalf("the call without tools got %s on %q, want catch_all on small", turn.decision, turn.model)
+	}
+	if turn := routeAgentRequest(t, router, "s1", ask("Describe your work in five words."), tools, aside); turn.decision != "keep" || turn.model != "top" {
+		t.Fatalf("the side request got %s on %q, want keep on the agent's model top", turn.decision, turn.model)
+	}
+	other := []map[string]any{agentUserText("Another conversation.")}
+	if turn := routeAgentRequest(t, router, "s1", other, tools, aside); turn.decision != "catch_all" || turn.model != "small" {
+		t.Fatalf("a side request on another conversation got %s on %q, want catch_all on small", turn.decision, turn.model)
+	}
+
+	history = ask("Now something easier.")
+	if turn := routeAgentRequest(t, router, "s1", history, tools, nil); turn.model != "mid-a" {
+		t.Fatalf("the agent moved down to %q, want mid-a: the side requests left its step alone", turn.model)
+	}
+	if turn := routeAgentRequest(t, router, "s1", ask("And in five words now?"), tools, aside); turn.model != "mid-a" {
+		t.Fatalf("the next side request is on %q, want the agent's new model mid-a", turn.model)
+	}
+}

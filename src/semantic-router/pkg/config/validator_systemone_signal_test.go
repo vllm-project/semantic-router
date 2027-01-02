@@ -561,3 +561,22 @@ func TestSystemOneRuleRefusesInputAudio(t *testing.T) {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
+
+// The catalog lists MOBIUS-1: a deployment of it answers the family's System
+// One types about text, images and video, and has no span head a pii or
+// hallucination rule could ask.
+func TestMobiusDeploymentsAnswerWhatTheCatalogLists(t *testing.T) {
+	for _, artifact := range []string{"vllm-sr/mobius-1"} {
+		cfg := &RouterConfig{}
+		cfg.ModelDeployments = map[string]ModelDeployment{"mobius": {Provider: ModelRuntimeProvider, Artifact: artifact}}
+		if types := cfg.DeploymentQuestionTypes("mobius"); !slices.Equal(types, []string{"choice", "noul", "score", "set"}) {
+			t.Fatalf("%s answers %v", artifact, types)
+		}
+		if modalities := cfg.DeploymentModalities("mobius"); !slices.Equal(modalities, []string{"text", "image", "video"}) {
+			t.Fatalf("%s reads %v", artifact, modalities)
+		}
+		if heads := cfg.deploymentSpanHeads("mobius"); heads != nil {
+			t.Fatalf("%s has span heads %v", artifact, heads)
+		}
+	}
+}

@@ -37,26 +37,197 @@ GRANULARITIES = ("session", "prompt", "request")
 DEFAULT_DUPLICATE_WARN_PCT = 50.0
 USER_TURN_PHASE = "user_turn"
 TOOL_LOOP_PHASE = "tool_loop"
+PROVIDER_STATE_PHASE = "provider_state"
+_VALID_PHASES = frozenset({USER_TURN_PHASE, TOOL_LOOP_PHASE, PROVIDER_STATE_PHASE})
+_INSTRUCTION_ROLES = frozenset({"system", "developer"})
 
 
 def _short_hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
 
-def _request_body_messages(record: Mapping[str, Any]) -> list[Any] | None:
-    """The recorded request's chat messages, or None when unreadable."""
-    body = record.get("request_body")
+def _go_text_content(blocks: Any) -> str:
+    if not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
+        return ""
+    parts = [
+        block["Text"]
+        for block in blocks
+        if isinstance(block, Mapping)
+        and block.get("Kind") == "text"
+        and isinstance(block.get("Text"), str)
+        and block["Text"]
+    ]
+    return "\n".join(parts)
+
+
+def _normalize_go_instruction(raw: Any) -> tuple[int, dict[str, Any]] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    role = str(raw.get("Role") or "").strip().lower() or "system"
+    if role not in _INSTRUCTION_ROLES:
+        return None
+    message: dict[str, Any] = {
+        "role": role,
+        "content": _go_text_content(raw.get("Content")),
+    }
+    name = raw.get("Name")
+    if isinstance(name, str) and name.strip():
+        message["name"] = name
+    pos = raw.get("Position")
+    position = (
+        pos if isinstance(pos, int) and not isinstance(pos, bool) and pos > 0 else 0
+    )
+    return position, message
+
+
+def _normalize_go_messages(
+    raw_messages: Sequence[Any], raw_instructions: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
+    """Translate Go `llmprotocol.Request` instructions and messages into OpenAI Chat messages."""
+    instructions_by_pos: dict[int, list[dict[str, Any]]] = {}
+    for raw_instruction in raw_instructions:
+        parsed = _normalize_go_instruction(raw_instruction)
+        if parsed is not None:
+            pos, msg = parsed
+            instructions_by_pos.setdefault(pos, []).append(msg)
+    normalized: list[dict[str, Any]] = []
+    for idx, raw in enumerate(raw_messages):
+        if idx in instructions_by_pos:
+            normalized.extend(instructions_by_pos.pop(idx))
+        if not isinstance(raw, Mapping):
+            continue
+        role = str(raw.get("Role") or "").strip().lower()
+        blocks = raw.get("Content")
+        if not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
+            blocks = ()
+        text_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        tool_messages: list[dict[str, Any]] = []
+        for block in blocks:
+            if not isinstance(block, Mapping):
+                continue
+            kind = block.get("Kind")
+            if kind == "text":
+                text = block.get("Text")
+                if isinstance(text, str) and text:
+                    text_parts.append(text)
+            elif kind == "tool_call":
+                call = block.get("ToolCall")
+                if isinstance(call, Mapping):
+                    if call.get("Kind") == "custom":
+                        tool_calls.append(
+                            {
+                                "id": str(call.get("ID") or ""),
+                                "type": "custom",
+                                "custom": {
+                                    "name": str(call.get("Name") or ""),
+                                    "input": str(call.get("Arguments") or ""),
+                                },
+                            }
+                        )
+                    else:
+                        tool_calls.append(
+                            {
+                                "id": str(call.get("ID") or ""),
+                                "type": "function",
+                                "function": {
+                                    "name": str(call.get("Name") or ""),
+                                    "arguments": str(call.get("Arguments") or ""),
+                                },
+                            }
+                        )
+            elif kind == "tool_result":
+                result = block.get("ToolResult")
+                if isinstance(result, Mapping):
+                    tool_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(result.get("CallID") or ""),
+                            "content": _go_text_content(result.get("Content")),
+                        }
+                    )
+        if tool_messages:
+            normalized.extend(tool_messages)
+        if not role:
+            continue
+        if tool_messages and (role == "tool" or (not text_parts and not tool_calls)):
+            continue
+        message: dict[str, Any] = {"role": role}
+        if text_parts:
+            message["content"] = "\n".join(text_parts)
+        elif not tool_calls:
+            message["content"] = ""
+        if tool_calls:
+            message["tool_calls"] = tool_calls
+        normalized.append(message)
+    for pos in sorted(instructions_by_pos):
+        normalized.extend(instructions_by_pos[pos])
+    return normalized
+
+
+def _extract_request_body(
+    record: Mapping[str, Any],
+) -> tuple[list[Any] | None, bool]:
+    """Return `(chat_messages, has_trailing_with_tool_results)` in one parse."""
+    body = record.get("request_body") or record.get("RequestBody")
     if isinstance(body, str):
         try:
             body = json.loads(body)
         except json.JSONDecodeError:
-            return None
+            return None, False
     if not isinstance(body, Mapping):
-        return None
+        return None, False
     messages = body.get("messages")
-    if not isinstance(messages, list) or not messages:
+    if isinstance(messages, list) and messages:
+        return messages, False
+    go_messages = body.get("Messages")
+    if isinstance(go_messages, list) and go_messages:
+        go_instructions = body.get("Instructions")
+        instructions = go_instructions if isinstance(go_instructions, list) else ()
+        normalized = _normalize_go_messages(go_messages, instructions)
+        if not normalized:
+            return None, False
+        last = next(
+            (
+                msg
+                for msg in reversed(go_messages)
+                if not (
+                    isinstance(msg, Mapping)
+                    and str(msg.get("Role") or "").strip().lower() in _INSTRUCTION_ROLES
+                )
+            ),
+            None,
+        )
+        trailing = isinstance(last, Mapping) and last.get("WithToolResults") is True
+        return normalized, trailing
+    return None, False
+
+
+def _recorded_session_phase(record: Mapping[str, Any]) -> str | None:
+    """Return the router's recorded session phase when present and recognized."""
+    diagnostics = record.get("route_diagnostics")
+    if isinstance(diagnostics, Mapping):
+        phase = diagnostics.get("session_phase")
+        if isinstance(phase, str) and phase in _VALID_PHASES:
+            return phase
+    policy = record.get("session_policy")
+    if isinstance(policy, Mapping):
+        phase = policy.get("phase")
+        if isinstance(phase, str) and phase in _VALID_PHASES:
+            return phase
+    return None
+
+
+def record_phase_of(record: Mapping[str, Any]) -> str | None:
+    """Session phase of a replay record: recorded phase or body-derived."""
+    recorded = _recorded_session_phase(record)
+    if recorded is not None:
+        return recorded
+    messages, trailing = _extract_request_body(record)
+    if not messages:
         return None
-    return messages
+    phase = request_phase_of(messages)
+    return TOOL_LOOP_PHASE if phase == USER_TURN_PHASE and trailing else phase
 
 
 def _user_text(messages: Sequence[Any]) -> str:
@@ -75,17 +246,29 @@ def request_phase_of(messages: Sequence[Any]) -> str:
     The replay record itself carries no phase; the phase of a replayed
     request is a property of its own messages (a tool result last, an
     assistant message carrying tool calls, or a user message right after a
-    tool result means the conversation sits inside a tool loop).
+    tool result means the conversation sits inside a tool loop; system and
+    developer instructions do not open or close a turn).
     """
-    if not messages or not isinstance(messages[-1], Mapping):
+    turns = [
+        msg
+        for msg in messages
+        if not (
+            isinstance(msg, Mapping)
+            and str(msg.get("role") or "").strip().lower() in _INSTRUCTION_ROLES
+        )
+    ]
+    if not turns or not isinstance(turns[-1], Mapping):
         return USER_TURN_PHASE
-    latest = messages[-1]
-    role = latest.get("role")
+    latest = turns[-1]
+    role = str(latest.get("role") or "").strip().lower()
     if role == "tool" or (role == "assistant" and latest.get("tool_calls")):
         return TOOL_LOOP_PHASE
-    if role == "user" and len(messages) > 1:
-        previous = messages[-2]
-        if isinstance(previous, Mapping) and previous.get("role") == "tool":
+    if role == "user" and len(turns) > 1:
+        previous = turns[-2]
+        if (
+            isinstance(previous, Mapping)
+            and str(previous.get("role") or "").strip().lower() == "tool"
+        ):
             return TOOL_LOOP_PHASE
     return USER_TURN_PHASE
 
@@ -131,9 +314,10 @@ def cases_from_replays(
             )
             requests = []
             for record in ordered:
-                messages = _request_body_messages(record)
+                messages, trailing = _extract_request_body(record)
                 prompt = record.get("prompt")
                 prompt = prompt if isinstance(prompt, str) else ""
+                recorded_phase = _recorded_session_phase(record)
                 if messages is None:
                     if not prompt.strip():
                         skipped["no_messages"] += 1
@@ -141,11 +325,19 @@ def cases_from_replays(
                     # a record trimmed of its request body still rebuilds: the
                     # recorded prompt replays as the single user message
                     messages = [{"role": "user", "content": prompt}]
+                    phase = recorded_phase or USER_TURN_PHASE
+                else:
+                    phase = request_phase_of(messages)
+                    if phase == USER_TURN_PHASE:
+                        if trailing:
+                            phase = TOOL_LOOP_PHASE
+                        elif recorded_phase is not None:
+                            phase = recorded_phase
                 requests.append(
                     {
                         "prompt": _user_text(messages) or prompt,
                         "messages": messages,
-                        "phase": request_phase_of(messages),
+                        "phase": phase,
                     }
                 )
             if not requests:
