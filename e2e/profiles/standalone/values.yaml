@@ -63,6 +63,11 @@ configOverride:
     - model_names: [vllm-sr/auto]
       recipe: default
       default: true
+    - model_names: [e2e-private]
+      recipe: default
+      client_auth:
+        type: bearer_api_key
+        api_key_envs: [VSR_E2E_STANDALONE_CLIENT_KEY]
     - model_names: [e2e-no-route]
       recipe: no-route
   recipes:
@@ -165,3 +170,5 @@ configOverride:
 extraEnv:
   - name: VSR_E2E_STANDALONE_MANAGEMENT_TOKEN
     value: standalone-e2e-management-token
+  - name: VSR_E2E_STANDALONE_CLIENT_KEY
+    value: standalone-e2e-client-key

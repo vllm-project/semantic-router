@@ -34,7 +34,11 @@ const (
 	standaloneFailoverQuery = "standalonefailover: which model answers?"
 )
 
-const standaloneManagementToken = "standalone-e2e-management-token" // #nosec G101 -- E2E fixture token
+const (
+	standaloneManagementToken = "standalone-e2e-management-token" // #nosec G101 -- E2E fixture token
+	standaloneClientKey       = "standalone-e2e-client-key"       // #nosec G101 -- E2E fixture key
+	standalonePrivateModel    = "e2e-private"
+)
 
 func init() {
 	pkgtestcases.Register("standalone-chart-defaults", pkgtestcases.TestCase{
@@ -48,7 +52,7 @@ func init() {
 		Fn:          testStandaloneChatCompletions,
 	})
 	pkgtestcases.Register("standalone-models", pkgtestcases.TestCase{
-		Description: "Both Router ports serve uncached model discovery, and the management port requires a management token",
+		Description: "Both Router ports serve uncached model lists and show the protected entrypoint only with its client key",
 		Tags:        []string{"standalone", "gateway", "kubernetes"},
 		Priority:    pkgtestcases.P0,
 		Fn:          testStandaloneModels,
@@ -186,40 +190,35 @@ func testStandaloneModels(ctx context.Context, client *kubernetes.Clientset, opt
 		return err
 	}
 	defer session.Close()
-	if err = assertStandaloneModelListing(ctx, session, nil); err != nil {
-		return fmt.Errorf("standalone listener: %w", err)
-	}
 	management, err := fixtures.OpenRouterAPISession(ctx, client, opts)
 	if err != nil {
 		return err
 	}
 	defer management.Close()
-	response, err := fixtures.DoGETRequest(ctx, management.HTTPClient(30*time.Second), management.URL("/v1/models"))
-	if err != nil {
-		return err
-	}
-	if response.StatusCode != http.StatusUnauthorized {
-		return fmt.Errorf("anonymous management GET /v1/models status %d, want 401", response.StatusCode)
-	}
-	var denial struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if err = response.DecodeJSON(&denial); err != nil {
-		return fmt.Errorf("decode anonymous management GET /v1/models response: %w", err)
-	}
-	if denial.Error.Code != "UNAUTHORIZED" {
-		return fmt.Errorf("anonymous management GET /v1/models error code %q, want UNAUTHORIZED", denial.Error.Code)
-	}
-	headers := map[string]string{"Authorization": "Bearer " + standaloneManagementToken}
-	if err = assertStandaloneModelListing(ctx, management, headers); err != nil {
-		return fmt.Errorf("authenticated management port: %w", err)
+	for _, tc := range []struct {
+		caller      string
+		token       string
+		wantPrivate bool
+	}{
+		{"anonymous", "", false},
+		{"management token", standaloneManagementToken, false},
+		{"entrypoint key", standaloneClientKey, true},
+	} {
+		var headers map[string]string
+		if tc.token != "" {
+			headers = map[string]string{"Authorization": "Bearer " + tc.token}
+		}
+		if err := assertStandaloneModelListing(ctx, session, headers, tc.wantPrivate); err != nil {
+			return fmt.Errorf("standalone listener (%s): %w", tc.caller, err)
+		}
+		if err := assertStandaloneModelListing(ctx, management, headers, tc.wantPrivate); err != nil {
+			return fmt.Errorf("management port (%s): %w", tc.caller, err)
+		}
 	}
 	return nil
 }
 
-func assertStandaloneModelListing(ctx context.Context, session *fixtures.ServiceSession, headers map[string]string) error {
+func assertStandaloneModelListing(ctx context.Context, session *fixtures.ServiceSession, headers map[string]string, wantPrivate bool) error {
 	response, err := fixtures.DoGETRequestWithHeaders(ctx, session.HTTPClient(30*time.Second), session.URL("/v1/models"), headers)
 	if err != nil {
 		return err
@@ -246,10 +245,13 @@ func assertStandaloneModelListing(ctx context.Context, session *fixtures.Service
 	for _, model := range list.Data {
 		ids = append(ids, model.ID)
 	}
-	for _, want := range []string{standalonePrimaryModel, standaloneFallbackModel} {
+	for _, want := range []string{"vllm-sr/auto", standalonePrimaryModel, standaloneFallbackModel} {
 		if !slices.Contains(ids, want) {
 			return fmt.Errorf("/v1/models lists %v, want %q among them", ids, want)
 		}
+	}
+	if slices.Contains(ids, standalonePrivateModel) != wantPrivate {
+		return fmt.Errorf("/v1/models lists %v, want %q visible: %t", ids, standalonePrivateModel, wantPrivate)
 	}
 	return nil
 }
