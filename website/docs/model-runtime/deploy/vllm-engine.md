@@ -64,27 +64,46 @@ used vLLM 0.35.0+rocm101 and PyTorch 2.13.0+rocm10.1.0. Eos-0.8B also needs FLA
 - **Shared context:** off. The engine runs padded rows only, and
   `--enable-shared-context` fails at startup.
 
-## MOBIUS-1 Flash with `vllm serve`
+## MOBIUS-1 with `vllm serve`
 
-`vllm serve` can also run
-[MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash.md) itself, without
-the model runtime's server. Install this package in the environment of vLLM 0.36
-or later. vLLM finds the plugin in it and answers on its own `/v1/systemone`:
+`vllm serve` can also run [MOBIUS-1](../supported-models/mobius/mobius-1.md) and
+[MOBIUS-1 Flash](../supported-models/mobius/mobius-1-flash.md) themselves, without
+the model runtime's server. Install this package in the environment of vLLM
+0.36.0. vLLM finds the plugin in it and answers on its own `/v1/systemone` and
+`/v1/decisions`:
 
 ```bash
 pip install ./src/model-runtime
 vllm serve vllm-sr/mobius-1-flash
 ```
 
-The FP8 and INT4 packages are served the same way.
+| | MOBIUS-1 | MOBIUS-1 Flash |
+| --- | --- | --- |
+| Packages | BF16 | BF16, FP8 and INT4 |
+| vLLM | 0.36.0 | 0.36 or later |
+| Checked on | one NVIDIA GB10 and one MI300X, with vLLM's Triton attention | one MI300X, and BF16 and FP8 on one NVIDIA GB10 |
 
-- **Questions:** `choice`, `noul` and `score`, up to 64 a request. It has no
-  images, videos or extension types such as `box` and `span`; ask the model
-  runtime for those.
-- **GPU:** one. Its record is from one MI300X.
-- **Speed:** on AMD GPUs vLLM keeps no prefix cache for this model, so every
-  question reads the state again. The model runtime reads it once a request and
-  was faster on one MI300X.
+- **Questions:** `choice`, `noul` and `score`. `/v1/systemone` takes up to 4,096 a
+  request, as the model runtime does, and `/v1/decisions` up to 200, vLLM's own
+  limit; a [long list can cost accuracy](../supported-models/mobius/many-questions.md).
+  It has no images, videos or extension types such as `box` and `span`; ask the model
+  runtime for those. One question that is not valid refuses the whole request.
+- **Confidence:** an answer's `confidence` is the chosen option's probability, vLLM's
+  rule for its decision models. The model runtime rescales it so that an even split is
+  0, so a threshold does not carry over.
+- **Length:** up to 65,536 tokens, one of them for the answer. vLLM reserves memory
+  for the longest prompt, so set `--max-model-len` no higher than you need; MOBIUS-1's
+  weights alone take 50 GiB. If a request has at most 128 questions
+  (MOBIUS-1) or 64 (Flash), the prompt also lists them. A list that would not fit is
+  left out, so with a low limit the answers to a long request can differ from the
+  runtime's.
+- **GPU:** one.
+- **Speed:** vLLM 0.36.0 turns its prefix cache off for MOBIUS-1 Flash without
+  FlashInfer's kernels, so on AMD GPUs every question reads the state again. The model
+  runtime shares one reading among many questions and was faster on one MI300X. A Flash
+  request of 4,096 questions behind about 7,000 tokens took 10 minutes on one NVIDIA
+  GB10. It would take longer on an MI300X, so use the model runtime for long lists on AMD
+  GPUs.
 
 ## Records
 
@@ -93,4 +112,6 @@ The FP8 and INT4 packages are served the same way.
 - [Speed against native](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-decision2-vllm-performance.md): on
   one H200, one request, many questions per request, and 1 to 64 concurrent clients.
 - [MOBIUS-1 Flash with `vllm serve`](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-flash-vllm.md):
-  answers and speed against the model runtime on one MI300X.
+  answers and speed against the model runtime on one MI300X, and [answers on one NVIDIA GB10](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-mobius-1-flash-vllm.md).
+- [MOBIUS-1 with `vllm serve`](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/cuda-mobius-1-vllm.md):
+  answers and speed against the model runtime on one NVIDIA GB10.

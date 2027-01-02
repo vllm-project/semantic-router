@@ -174,7 +174,7 @@ src/model-runtime/
                             #   whisper.py, clap.py, lora.py, tree.py
       onnxruntime/          # ONNX Runtime sessions, execution providers, graph outputs
       vllm/                 # vLLM pooling runner in process; gathered hidden states
-    vllm_plugin/            # the reverse: MOBIUS-1 Flash in a `vllm serve` process, loaded by vLLM
+    vllm_plugin/            # the reverse: MOBIUS-1 and Flash in a `vllm serve` process, loaded by vLLM
     accel/                  # cpu, cuda, rocm, xpu, mps; kernels.py
     testing/
       fixtures.py           # tiny random-weight packages through each family's writer, and a tiny tokenizer
