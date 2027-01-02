@@ -21,6 +21,7 @@ func createSemanticCache(cfg *config.RouterConfig, sets ...*embedding.Set) (cach
 		MaxEntries:          semanticCacheCfg.MaxEntries,
 		TTLSeconds:          semanticCacheCfg.TTLSeconds,
 		EvictionPolicy:      cache.EvictionPolicyType(semanticCacheCfg.EvictionPolicy),
+		ShadowCache:         shadowCacheOptionsFromConfig(semanticCacheCfg.ShadowCache),
 		Redis:               semanticCacheCfg.Redis,
 		Valkey:              semanticCacheCfg.Valkey,
 		Milvus:              semanticCacheCfg.Milvus,
@@ -76,6 +77,28 @@ func createSemanticCache(cfg *config.RouterConfig, sets ...*embedding.Set) (cach
 	}
 
 	return semanticCache, identity, nil
+}
+
+func shadowCacheOptionsFromConfig(cfg *config.ShadowCacheConfig) *cache.ShadowCacheOptions {
+	if cfg == nil {
+		return nil
+	}
+	var autoCalibratePR *bool
+	if cfg.AutoCalibratePR != nil {
+		v := *cfg.AutoCalibratePR
+		autoCalibratePR = &v
+	}
+	return &cache.ShadowCacheOptions{
+		PrefixCap:            cfg.PrefixCap,
+		WindowSize:           cfg.WindowSize,
+		SampleK:              cfg.SampleK,
+		EvalInterval:         cfg.EvalInterval,
+		MarginPMult:          cfg.MarginPMult,
+		DefaultPPer1K:        cfg.DefaultPPer1K,
+		DefaultR:             cfg.DefaultR,
+		AutoCalibratePR:      autoCalibratePR,
+		RequireRecentNonHarm: cfg.RequireRecentNonHarm,
+	}
 }
 
 func createResponseAPIFilter(cfg *config.RouterConfig) *ResponseAPIFilter {

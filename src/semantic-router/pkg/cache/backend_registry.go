@@ -33,6 +33,7 @@ var cacheBackendRegistry = map[CacheBackendType]cacheBackendRegistration{
 				MaxEntries:          config.MaxEntries,
 				TTLSeconds:          config.TTLSeconds,
 				EvictionPolicy:      config.EvictionPolicy,
+				ShadowCache:         config.ShadowCache,
 				UseHNSW:             config.UseHNSW,
 				HNSWM:               config.HNSWM,
 				HNSWEfConstruction:  config.HNSWEfConstruction,

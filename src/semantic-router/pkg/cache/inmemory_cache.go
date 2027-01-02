@@ -40,10 +40,12 @@ type InMemoryCache struct {
 	evictionPolicyType  EvictionPolicyType // Track the policy type for optimized eviction
 
 	// O(1) eviction tracking
-	optimizedLRU   *LRUPolicy
-	optimizedLFU   *LFUPolicy
-	optimizedFIFO  *FIFOPolicy
-	expirationHeap *ExpirationHeap
+	optimizedLRU    *LRUPolicy
+	optimizedLFU    *LFUPolicy
+	optimizedFIFO   *FIFOPolicy
+	optimizedShadow *ShadowCachePolicy
+	shadowPending   map[string]shadowPendingEntry
+	expirationHeap  *ExpirationHeap
 
 	hnswIndex        *HNSWIndex
 	useHNSW          bool
@@ -78,6 +80,7 @@ type InMemoryCacheOptions struct {
 	TTLSeconds          int
 	Enabled             bool
 	EvictionPolicy      EvictionPolicyType
+	ShadowCache         *ShadowCacheOptions
 	UseHNSW             bool // Enable HNSW index for faster search
 	HNSWM               int  // Number of bi-directional links (default: 16)
 	HNSWEfConstruction  int  // Size of dynamic candidate list during construction (default: 200)
@@ -90,7 +93,16 @@ type InMemoryCacheOptions struct {
 	EmbeddingLayer      int
 }
 
-func attachInMemoryEvictionPolicy(cache *InMemoryCache, policy EvictionPolicyType) {
+const maxShadowPendingEntries = 1024
+
+type shadowPendingEntry struct {
+	entry        CacheEntry
+	prefixKey    string
+	promptTokens int
+	stagedAt     time.Time
+}
+
+func attachInMemoryEvictionPolicy(cache *InMemoryCache, policy EvictionPolicyType, shadowOpts *ShadowCacheOptions) {
 	switch policy {
 	case LRUEvictionPolicyType:
 		cache.optimizedLRU = NewLRUPolicy()
@@ -103,6 +115,13 @@ func attachInMemoryEvictionPolicy(cache *InMemoryCache, policy EvictionPolicyTyp
 		cache.evictionPolicy = cache.optimizedLFU
 		logging.ComponentDebugEvent("cache", "inmemory_cache_eviction_policy_initialized", map[string]interface{}{
 			"policy": "lfu",
+		})
+	case ShadowCacheEvictionPolicyType:
+		cache.optimizedShadow = NewShadowCachePolicy(shadowOpts)
+		cache.shadowPending = make(map[string]shadowPendingEntry)
+		cache.evictionPolicy = cache.optimizedShadow
+		logging.ComponentDebugEvent("cache", "inmemory_cache_eviction_policy_initialized", map[string]interface{}{
+			"policy": "shadowcache",
 		})
 	default: // FIFO
 		cache.optimizedFIFO = NewFIFOPolicy()
@@ -199,7 +218,7 @@ func NewInMemoryCache(options InMemoryCacheOptions) *InMemoryCache {
 		"embedding_deployment": options.EmbeddingDeployment,
 	})
 
-	attachInMemoryEvictionPolicy(cache, options.EvictionPolicy)
+	attachInMemoryEvictionPolicy(cache, options.EvictionPolicy, options.ShadowCache)
 	attachInMemoryHNSW(cache, options, efSearch)
 	startInMemoryTTLCleanup(cache, options)
 
@@ -274,16 +293,16 @@ func (c *InMemoryCache) AddPendingRequest(
 	}
 
 	polarityTokens := tokenizeForPolarity(query, nil)
+	var shadowPfx string
+	var shadowToks int
+	if c.evictionPolicyType == ShadowCacheEvictionPolicyType && c.optimizedShadow != nil {
+		shadowPfx, shadowToks = extractPrefixKey(model, requestBody)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Remove expired entries to maintain cache hygiene, but defer the HNSW rebuild to the insertion below if HNSW is enabled.
 	c.cleanupExpiredEntriesDeferred()
-
-	// Check if eviction is needed before adding the new entry
-	if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
-		c.evictOne()
-	}
 
 	// Create cache entry for the pending request
 	now := time.Now()
@@ -305,12 +324,30 @@ func (c *InMemoryCache) AddPendingRequest(
 		entry.ExpiresAt = now.Add(time.Duration(effectiveTTL) * time.Second)
 	}
 
+	// Under ShadowCache on a full cache, stage pending requests outside the
+	// resident set until UpdateWithResponse completes so we never evict a usable
+	// resident entry before a replacement response exists or fail completion on
+	// admission rejection.
+	if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+		if c.evictionPolicyType == ShadowCacheEvictionPolicyType && c.optimizedShadow != nil {
+			c.stageShadowPendingLocked(requestID, shadowPendingEntry{
+				entry:        entry,
+				prefixKey:    shadowPfx,
+				promptTokens: shadowToks,
+				stagedAt:     now,
+			})
+			metrics.RecordCacheOperation("memory", "add_pending", "staged", time.Since(start).Seconds())
+			return nil
+		}
+		c.evictOne()
+	}
+
 	c.entries = append(c.entries, entry)
 	entryIndex := len(c.entries) - 1
 	c.entryMap[requestID] = entryIndex
 
 	// Register with optimized eviction policy for O(1) eviction
-	c.registerEntryWithEvictionPolicy(entryIndex, requestID)
+	c.registerEntryWithEvictionPolicyShadow(entryIndex, requestID, shadowPfx, query, shadowToks, true)
 
 	// Register with expiration heap for efficient TTL cleanup
 	if effectiveTTL > 0 {
@@ -340,6 +377,13 @@ func (c *InMemoryCache) UpdateWithResponse(requestID string, responseBody []byte
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if c.shadowPending != nil {
+		if pending, ok := c.shadowPending[requestID]; ok {
+			delete(c.shadowPending, requestID)
+			return c.completeShadowPendingLocked(requestID, pending, responseBody, ttlSeconds, start)
+		}
+	}
 
 	// Clean up expired entries during the update
 	c.cleanupExpiredEntries()
@@ -424,6 +468,11 @@ func (c *InMemoryCache) AddEntry(
 	}
 
 	polarityTokens := tokenizeForPolarity(query, nil)
+	var shadowPfx string
+	var shadowToks int
+	if c.evictionPolicyType == ShadowCacheEvictionPolicyType && c.optimizedShadow != nil {
+		shadowPfx, shadowToks = extractPrefixKey(model, requestBody)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -437,8 +486,19 @@ func (c *InMemoryCache) AddEntry(
 	c.cleanupExpiredEntriesDeferred()
 
 	// Check if eviction is needed before adding the new entry
+	shadowRecorded := false
 	if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
-		c.evictOne()
+		if c.evictionPolicyType == ShadowCacheEvictionPolicyType && c.optimizedShadow != nil {
+			victimIdx, admit := c.optimizedShadow.EvaluateCandidateSwapWithQuery(requestID, shadowPfx, query, shadowToks)
+			if !admit || victimIdx < 0 || victimIdx >= len(c.entries) {
+				metrics.RecordCacheOperation("memory", "add_entry", "rejected", time.Since(start).Seconds())
+				return nil
+			}
+			shadowRecorded = true
+			c.evictAtIndex(victimIdx)
+		} else {
+			c.evictOne()
+		}
 	}
 
 	now := time.Now()
@@ -466,7 +526,7 @@ func (c *InMemoryCache) AddEntry(
 	c.entryMap[requestID] = entryIndex
 
 	// Register with optimized eviction policy for O(1) eviction
-	c.registerEntryWithEvictionPolicy(entryIndex, requestID)
+	c.registerEntryWithEvictionPolicyShadow(entryIndex, requestID, shadowPfx, query, shadowToks, !shadowRecorded)
 
 	// Register with expiration heap for efficient TTL cleanup
 	if effectiveTTL > 0 {
@@ -519,4 +579,96 @@ func (c *InMemoryCache) rebuildHNSWIndex() {
 
 	logging.Debugf("InMemoryCache: HNSW index rebuilt with %d nodes", len(c.hnswIndex.nodes))
 	c.hnswNeedsRebuild = false
+}
+
+// ObserveUpstreamLatency feeds measured upstream latency and prompt-prefix hit
+// status into ShadowCache's online (P, R) physics calibrator when enabled.
+func (c *InMemoryCache) ObserveUpstreamLatency(latencySec float64, promptTokens int, prefixHit bool) {
+	if c.optimizedShadow != nil {
+		c.optimizedShadow.ObserveLatency(latencySec, promptTokens, prefixHit)
+	}
+}
+
+func (c *InMemoryCache) stageShadowPendingLocked(requestID string, staged shadowPendingEntry) {
+	if c.shadowPending == nil {
+		c.shadowPending = make(map[string]shadowPendingEntry)
+	}
+	if _, exists := c.shadowPending[requestID]; !exists && len(c.shadowPending) >= maxShadowPendingEntries {
+		var oldestID string
+		var oldestTime time.Time
+		for id, p := range c.shadowPending {
+			if oldestID == "" || p.stagedAt.Before(oldestTime) {
+				oldestID = id
+				oldestTime = p.stagedAt
+			}
+		}
+		if oldestID != "" {
+			delete(c.shadowPending, oldestID)
+		}
+	}
+	c.shadowPending[requestID] = staged
+}
+
+func (c *InMemoryCache) completeShadowPendingLocked(
+	requestID string,
+	pending shadowPendingEntry,
+	responseBody []byte,
+	ttlSeconds int,
+	start time.Time,
+) error {
+	c.cleanupExpiredEntriesDeferred()
+
+	if ttlSeconds == 0 {
+		metrics.RecordCacheOperation("memory", "update_response", "skipped", time.Since(start).Seconds())
+		return nil
+	}
+
+	shadowRecorded := false
+	if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+		if c.optimizedShadow != nil {
+			victimIdx, admit := c.optimizedShadow.EvaluateCandidateSwapWithQuery(
+				requestID, pending.prefixKey, pending.entry.Query, pending.promptTokens,
+			)
+			if !admit || victimIdx < 0 || victimIdx >= len(c.entries) {
+				metrics.RecordCacheOperation("memory", "update_response", "rejected", time.Since(start).Seconds())
+				return nil
+			}
+			shadowRecorded = true
+			c.evictAtIndex(victimIdx)
+		} else {
+			c.evictOne()
+		}
+	}
+
+	now := time.Now()
+	entry := pending.entry
+	entry.ResponseBody = responseBody
+	entry.Timestamp = now
+	entry.LastAccessAt = now
+	effectiveTTL := entry.TTLSeconds
+	if effectiveTTL == -1 {
+		effectiveTTL = c.ttlSeconds
+	}
+	if ttlSeconds != -1 {
+		entry.TTLSeconds = ttlSeconds
+		effectiveTTL = ttlSeconds
+	}
+	if effectiveTTL > 0 {
+		entry.ExpiresAt = now.Add(time.Duration(effectiveTTL) * time.Second)
+	} else {
+		entry.ExpiresAt = time.Time{}
+	}
+
+	c.entries = append(c.entries, entry)
+	entryIndex := len(c.entries) - 1
+	c.entryMap[requestID] = entryIndex
+	c.registerEntryWithEvictionPolicyShadow(entryIndex, requestID, pending.prefixKey, entry.Query, pending.promptTokens, !shadowRecorded)
+	if effectiveTTL > 0 {
+		c.expirationHeap.Add(requestID, entryIndex, entry.ExpiresAt)
+	}
+	c.addEntryToHNSWIndex(entryIndex, entry.Embedding)
+
+	metrics.RecordCacheOperation("memory", "update_response", "success", time.Since(start).Seconds())
+	metrics.UpdateCacheEntries("memory", len(c.entries))
+	return nil
 }

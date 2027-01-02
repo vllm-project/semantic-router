@@ -203,3 +203,11 @@ func (a *LegacyBackendAdapter) Stats(_ context.Context) (CacheStats, error) {
 func (a *LegacyBackendAdapter) Capabilities() BackendCapabilities {
 	return a.capabilities
 }
+
+// ObserveUpstreamLatency forwards upstream latency telemetry when the underlying
+// backend implements UpstreamLatencyObserver.
+func (a *LegacyBackendAdapter) ObserveUpstreamLatency(latencySec float64, promptTokens int, prefixHit bool) {
+	if obs, ok := a.backend.(UpstreamLatencyObserver); ok {
+		obs.ObserveUpstreamLatency(latencySec, promptTokens, prefixHit)
+	}
+}

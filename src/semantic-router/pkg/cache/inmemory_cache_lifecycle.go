@@ -248,17 +248,18 @@ func (c *InMemoryCache) evictOne() {
 	if len(c.entries) == 0 {
 		return
 	}
-	start := time.Now()
-
-	// Use optimized O(1) eviction
 	victimIdx := c.evictUsingOptimizedPolicy()
 	if victimIdx < 0 || victimIdx >= len(c.entries) {
-		// Fallback to legacy O(n) eviction if optimized policy is not available
 		victimIdx = c.evictionPolicy.SelectVictim(c.entries)
-		if victimIdx < 0 || victimIdx >= len(c.entries) {
-			return
-		}
 	}
+	c.evictAtIndex(victimIdx)
+}
+
+func (c *InMemoryCache) evictAtIndex(victimIdx int) {
+	if victimIdx < 0 || victimIdx >= len(c.entries) {
+		return
+	}
+	start := time.Now()
 
 	evictedRequestID := c.entries[victimIdx].RequestID
 
@@ -302,6 +303,10 @@ func (c *InMemoryCache) evictOne() {
 // registerEntryWithEvictionPolicy registers a new entry with the appropriate optimized eviction policy.
 // Caller must hold a write lock.
 func (c *InMemoryCache) registerEntryWithEvictionPolicy(entryIndex int, requestID string) {
+	c.registerEntryWithEvictionPolicyShadow(entryIndex, requestID, "", "", 1, true)
+}
+
+func (c *InMemoryCache) registerEntryWithEvictionPolicyShadow(entryIndex int, requestID, prefixKey, query string, promptTokens int, recordWindow bool) {
 	switch c.evictionPolicyType {
 	case LRUEvictionPolicyType:
 		if c.optimizedLRU != nil {
@@ -310,6 +315,10 @@ func (c *InMemoryCache) registerEntryWithEvictionPolicy(entryIndex int, requestI
 	case LFUEvictionPolicyType:
 		if c.optimizedLFU != nil {
 			c.optimizedLFU.OnInsert(entryIndex, requestID)
+		}
+	case ShadowCacheEvictionPolicyType:
+		if c.optimizedShadow != nil {
+			c.optimizedShadow.OnInsertWithContext(entryIndex, requestID, prefixKey, query, promptTokens, recordWindow)
 		}
 	default: // FIFO
 		if c.optimizedFIFO != nil {
@@ -330,6 +339,10 @@ func (c *InMemoryCache) evictUsingOptimizedPolicy() int {
 	case LFUEvictionPolicyType:
 		if c.optimizedLFU != nil {
 			return c.optimizedLFU.Evict()
+		}
+	case ShadowCacheEvictionPolicyType:
+		if c.optimizedShadow != nil {
+			return c.optimizedShadow.Evict()
 		}
 	default: // FIFO
 		if c.optimizedFIFO != nil {
@@ -359,6 +372,10 @@ func (c *InMemoryCache) removeEntryFromTracking(entryIndex int, requestID string
 		if c.optimizedLFU != nil {
 			c.optimizedLFU.OnRemove(entryIndex, requestID)
 		}
+	case ShadowCacheEvictionPolicyType:
+		if c.optimizedShadow != nil {
+			c.optimizedShadow.OnRemove(entryIndex, requestID)
+		}
 	default: // FIFO
 		if c.optimizedFIFO != nil {
 			c.optimizedFIFO.OnRemove(entryIndex, requestID)
@@ -386,6 +403,10 @@ func (c *InMemoryCache) updateMovedEntryIndex(requestID string, oldIdx, newIdx i
 		if c.optimizedLFU != nil {
 			c.optimizedLFU.UpdateIndex(requestID, oldIdx, newIdx)
 		}
+	case ShadowCacheEvictionPolicyType:
+		if c.optimizedShadow != nil {
+			c.optimizedShadow.UpdateIndex(requestID, oldIdx, newIdx)
+		}
 	default: // FIFO
 		if c.optimizedFIFO != nil {
 			c.optimizedFIFO.UpdateIndex(requestID, oldIdx, newIdx)
@@ -404,6 +425,10 @@ func (c *InMemoryCache) notifyAccessToEvictionPolicy(entryIndex int, requestID s
 	case LFUEvictionPolicyType:
 		if c.optimizedLFU != nil {
 			c.optimizedLFU.OnAccess(entryIndex, requestID)
+		}
+	case ShadowCacheEvictionPolicyType:
+		if c.optimizedShadow != nil {
+			c.optimizedShadow.OnAccess(entryIndex, requestID)
 		}
 		// FIFO doesn't need access tracking
 	}

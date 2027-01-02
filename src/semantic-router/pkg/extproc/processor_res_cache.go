@@ -2,6 +2,8 @@ package extproc
 
 import (
 	"context"
+	"math"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -78,6 +80,10 @@ func (r *OpenAIRouter) updateResponseCache(ctx *RequestContext, responseBody []b
 		}
 		return
 	}
+
+	// Only observe upstream latency after confirming a normal, non-aborted 2xx
+	// completion so errored/aborted responses never poison (P, R) calibration.
+	r.observeUpstreamCacheLatency(ctx)
 
 	if skip, reason := ShouldSkipCacheWrite(ctx); skip {
 		metrics.RecordCacheWriteSkipped(reason)
@@ -217,4 +223,78 @@ func nonCacheableStopReason(stop llmprotocol.StopReason, sourceStop string) bool
 	default:
 		return false
 	}
+}
+
+func trustedUsageCount(field llmprotocol.TokenCount) (int64, bool) {
+	if field.Value == nil || *field.Value < 0 {
+		return 0, false
+	}
+	if field.Provenance != llmprotocol.UsageAuthoritative &&
+		field.Provenance != llmprotocol.UsageDerived {
+		return 0, false
+	}
+	return *field.Value, true
+}
+
+// observeUpstreamCacheLatency reports measured upstream latency and prompt-prefix
+// cache hit telemetry to eviction policies that implement cache.UpstreamLatencyObserver.
+func (r *OpenAIRouter) observeUpstreamCacheLatency(ctx *RequestContext) {
+	if ctx == nil || ctx.SemanticResponse == nil || ctx.StartTime.IsZero() || ctx.StreamingAborted {
+		return
+	}
+	// Multi-attempt fallback responses combine primary failure + retry latency
+	// with the winning attempt's usage; skip them to avoid biasing (P, R).
+	if ctx.FallbackRecord != nil && len(ctx.FallbackRecord.Attempts) > 1 {
+		return
+	}
+	observer, ok := r.Cache.(cache.UpstreamLatencyObserver)
+	if !ok || observer == nil {
+		return
+	}
+	usage := ctx.SemanticResponse.Usage
+	cachedTokens, ok := trustedUsageCount(usage.InputCacheRead)
+	if !ok {
+		return
+	}
+
+	var promptTokens int64
+	if total, hasTotal := trustedUsageCount(usage.InputTotal); hasTotal && total > 0 {
+		promptTokens = total
+	} else if uncached, hasUncached := trustedUsageCount(usage.InputUncached); hasUncached {
+		if cachedTokens > math.MaxInt64-uncached {
+			return
+		}
+		promptTokens = uncached + cachedTokens
+		if cacheWrite, hasWrite := trustedUsageCount(usage.InputCacheWrite); hasWrite {
+			if cacheWrite > math.MaxInt64-promptTokens {
+				return
+			}
+			promptTokens += cacheWrite
+		}
+	}
+	if promptTokens <= 0 || promptTokens > math.MaxInt32 || cachedTokens > promptTokens {
+		return
+	}
+
+	// Separate clean warm (>=80% cached) and cold (<=20% cached) cohorts so
+	// partial-prefix reads do not bias prefill/decode cost calibration.
+	var prefixHit bool
+	switch {
+	case cachedTokens > 0 && cachedTokens >= promptTokens-promptTokens/5:
+		prefixHit = true
+	case cachedTokens <= promptTokens/5:
+		prefixHit = false
+	default:
+		return
+	}
+
+	elapsed := time.Since(ctx.StartTime)
+	if ctx.RoutingLatency > 0 && ctx.RoutingLatency < elapsed {
+		elapsed -= ctx.RoutingLatency
+	}
+	latencySec := elapsed.Seconds()
+	if latencySec <= 0 {
+		return
+	}
+	observer.ObserveUpstreamLatency(latencySec, int(promptTokens), prefixHit)
 }

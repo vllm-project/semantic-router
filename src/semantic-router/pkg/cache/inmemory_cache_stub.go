@@ -21,6 +21,7 @@ type InMemoryCacheOptions struct {
 	MaxEntries          int
 	TTLSeconds          int
 	EvictionPolicy      EvictionPolicyType
+	ShadowCache         *ShadowCacheOptions
 	UseHNSW             bool
 	HNSWM               int
 	HNSWEfConstruction  int
@@ -107,4 +108,8 @@ func (c *InMemoryCache) GetStats() CacheStats {
 // CheckConnection checks if the cache backend is reachable
 func (c *InMemoryCache) CheckConnection(_ context.Context) error {
 	return nil
+}
+
+// ObserveUpstreamLatency is a no-op in Windows stub builds.
+func (c *InMemoryCache) ObserveUpstreamLatency(latencySec float64, promptTokens int, prefixHit bool) {
 }

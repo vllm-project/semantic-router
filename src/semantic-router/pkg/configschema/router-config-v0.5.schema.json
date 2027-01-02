@@ -6405,6 +6405,9 @@
         "eviction_policy": {
           "type": "string"
         },
+        "shadow_cache": {
+          "$ref": "#/$defs/ShadowCacheConfig"
+        },
         "redis": {
           "$ref": "#/$defs/RedisConfig"
         },
@@ -7542,6 +7545,39 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ShadowCacheConfig": {
+      "properties": {
+        "prefix_cap": {
+          "type": "integer"
+        },
+        "window_size": {
+          "type": "integer"
+        },
+        "sample_k": {
+          "type": "integer"
+        },
+        "eval_interval": {
+          "type": "integer"
+        },
+        "margin_p_mult": {
+          "type": "number"
+        },
+        "default_p_per_1k": {
+          "type": "number"
+        },
+        "default_r": {
+          "type": "number"
+        },
+        "auto_calibrate_pr": {
+          "type": "boolean"
+        },
+        "require_recent_non_harm": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

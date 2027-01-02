@@ -3310,6 +3310,7 @@ func TestEvictionPolicySelection(t *testing.T) {
 	}{
 		{"lru", "*cache.LRUPolicy"},
 		{"lfu", "*cache.LFUPolicy"},
+		{"shadowcache", "*cache.ShadowCachePolicy"},
 		{"fifo", "*cache.FIFOPolicy"},
 		{"", "*cache.FIFOPolicy"},        // Default
 		{"invalid", "*cache.FIFOPolicy"}, // Default fallback

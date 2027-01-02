@@ -168,6 +168,12 @@ type CacheStats struct {
 	FailOpenCount       int64      `json:"fail_open_count"`
 }
 
+// UpstreamLatencyObserver is optionally implemented by cache backends whose
+// eviction policy calibrates prefill/decode cost from measured upstream latency.
+type UpstreamLatencyObserver interface {
+	ObserveUpstreamLatency(latencySec float64, promptTokens int, prefixHit bool)
+}
+
 // CacheBackendType defines the available cache backend implementations
 type CacheBackendType string
 
@@ -203,6 +209,9 @@ const (
 
 	// LFUEvictionPolicyType specifies the LFU eviction policy
 	LFUEvictionPolicyType EvictionPolicyType = "lfu"
+
+	// ShadowCacheEvictionPolicyType specifies coordinated counterfactual eviction (ShadowCache)
+	ShadowCacheEvictionPolicyType EvictionPolicyType = "shadowcache"
 )
 
 // CacheConfig contains configuration settings shared across all cache backends
@@ -225,8 +234,11 @@ type CacheConfig struct {
 	// TTLSeconds sets cache entry expiration time (0 disables expiration)
 	TTLSeconds int `yaml:"ttl_seconds,omitempty"`
 
-	// EvictionPolicy defines the eviction policy for in-memory cache ("fifo", "lru", "lfu")
+	// EvictionPolicy defines the eviction policy for in-memory cache ("fifo", "lru", "lfu", "shadowcache")
 	EvictionPolicy EvictionPolicyType `yaml:"eviction_policy,omitempty"`
+
+	// ShadowCache configures optional counterfactual eviction parameters when EvictionPolicy is "shadowcache"
+	ShadowCache *ShadowCacheOptions `yaml:"shadow_cache,omitempty"`
 
 	// Redis specific settings
 	Redis *config.RedisConfig `yaml:"redis,omitempty"`
