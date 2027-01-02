@@ -53,6 +53,43 @@ Vela 3.1 可回答纯文本问题并返回 span，其中包括
 Decision 1.0、2.0 和 3.0 不回答 span 问题。当其中一个作为默认判断部署时，把 `pii` 和 `hallucination` 绑定到支持 span 的部署；参见 [Span 能力](../../system-one/get-started/concepts.md#span-capability)。
 :::
 
+## 使用 llama.cpp 运行 d3-nano Q8_0 {#llamacpp}
+
+在仓库根目录构建包含可选依赖的 CPU 镜像。首次启动请使用全新的工作目录。
+`--engine` 启动引擎模式，`--model-engine llamacpp` 选择插件。自动选择会跳过此插件。
+
+```bash
+docker build -f tools/docker/Dockerfile.extproc -t sr-base:local .
+docker build -t sr-llamacpp:local - <<'DOCKER'
+FROM sr-base:local
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake && pip install llama-cpp-python==0.3.38
+DOCKER
+vllm-sr serve vllm-sr/d3-nano-GGUF --engine --platform cpu \
+  --revision 56a4b83f62b792430b36cfb3a02d47fe328068de \
+  --model-engine llamacpp --image sr-llamacpp:local --image-pull-policy ifnotpresent
+```
+
+在另一个终端检查模型列表，确认问题的答案是 `code`。
+
+```bash
+curl -s localhost:8899/v1/systemone/models
+curl -s localhost:8899/v1/systemone -H 'content-type: application/json' -d '{
+  "model": "vllm-sr/d3-nano-GGUF",
+  "state": "Write a Python function that merges two sorted lists.",
+  "questions": {
+    "kind": {"type": "choice", "instructions": "What kind of work is this?",
+             "criteria": {"code": "Writing code", "math": "Mathematics"}}
+  }
+}'
+```
+
+本地运行时可用 `pip install 'src/model-runtime[llamacpp]'` 安装。运行
+`vllm-srun serve` 时使用相同的模型和修订版本，指定 `--engine llamacpp` 和
+`--device cpu`。在 Mac 上使用支持 Metal 的构建时可指定 `--device mps`。
+macOS 上的 Docker 使用 CPU。本地目录只含一个受支持的 GGUF 文件时也可使用
+BF16 和 Q4_K_M。参见[答案对比](https://github.com/vllm-project/semantic-router/pull/9333)
+和[延迟与内存测量](https://github.com/vllm-project/semantic-router/pull/9339)。
+
 ## 内置信号运行在 vela3-fast 上 {#built-in-signals}
 
 每个应用信号默认使用 `vllm-sr/vela3-fast`（[合集](https://huggingface.co/collections/vllm-sr/vela-30-6ad1c430eb1718eb4754edcd)）。它们共享一个部署 `primary`，该部署合并来自同一路由阶段的兼容问题。它们跟随决策模型；[为信号选择模型](../../installation/choose-a-model-for-a-signal.md)展示了如何为某个信号、某个 recipe 或某条规则指定另一个部署。
