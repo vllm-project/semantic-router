@@ -11,7 +11,13 @@ from cli.sr_bench.store import Store
 
 @contextmanager
 def service(path, **kwargs):
-    server = Server(("127.0.0.1", 0), Store(path), "test-service-token", **kwargs)
+    server = Server(
+        ("127.0.0.1", 0),
+        Store(path),
+        "test-service-token",
+        enable_workload_execution=False,
+        **kwargs,
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
