@@ -15,9 +15,9 @@ import (
 
 func init() {
 	pkgtestcases.Register("protocol-codec-anthropic-cache-tool-loop-chat", pkgtestcases.TestCase{
-		Description: "Anthropic tool loops keep Chat's cache boundaries and drop a tool_use one with a warning through a Chat backend",
+		Description: "Anthropic tool loops keep Chat's cache boundaries and drop a tool_use one with a warning through a Chat backend that reads them",
 		Tags:        []string{"protocol-codec", "anthropic", "cache", "agents", "tools", "streaming"},
-		Fn:          anthropicCacheToolLoopTest(chatBackendModel, "openai.chat.v1"),
+		Fn:          anthropicCacheToolLoopTest("mock/cache-directives-chat", "openai.chat.v1"),
 	})
 	pkgtestcases.Register("protocol-codec-anthropic-cache-tool-loop-responses", pkgtestcases.TestCase{
 		Description: "Anthropic tool loops drop unsupported cache boundaries with a warning through a Responses backend",

@@ -80,12 +80,24 @@ python -m recipe_lab.rsi.cli autotune \
   --workdir .vllm-sr/rsi \
   --rounds 1
 
-# 3. Start the continuous live loop (shadow -> canary -> auto)
+# 3. Start the continuous live loop. In canary or auto mode, candidates are
+#    tried on live traffic only after graduation (shadow days and canary
+#    successes); until then they are tracked as shadow.
 python -m recipe_lab.rsi.cli autotune \
   --intent .vllm-sr/rsi/intent.yaml \
   --workdir .vllm-sr/rsi \
   --every 300 \
   --forever
+
+# A running loop reads the intent file again when it changes, so a saved
+# intent or `set-autonomy` (which writes its mode into the file, dropping YAML
+# comments) applies on the next round. Runtime bindings, the inventory,
+# redlines and proposers apply on a restart, which the loop says, and a file
+# that is missing or broken leaves the running intent as it was. Shadow days
+# count the time since shadowing first passed, and the daily promotion limit
+# counts the UTC day's promotions in the ledger, from every process. One
+# process works in a workdir at a time: a second, such as Run Once beside the
+# loop, gets status busy.
 
 # 4. Roll back to the previous active version at any time
 python -m recipe_lab.rsi.cli rollback \
@@ -93,12 +105,14 @@ python -m recipe_lab.rsi.cli rollback \
   --workdir .vllm-sr/rsi
 ```
 
+A version becomes active only once the actuator reports its document deployed. A Router that refuses a config, or a reload command that fails (the previous file is put back), leaves the previous version active: the round ends `apply_failed`, the ledger records `promotion.failed`, and `run` and `autotune --rounds` exit 1. A live canary the Router refuses to start or to end fails the round the same way, and the detail says when the canary is still taking traffic. `rollback` deploys the target version's document through the same actuator as the loop for any intent with runtime bindings, and exits 1 when there is no version to roll back to or the Router does not take it. `status`, `plan` and `ledger` read the workdir and never change the Router's config. An auto intent that has not met its canary successes runs as canary once it may, which is how it collects them.
+
 ## Quick Start (Dashboard)
 
 Open the **Self-Evolution** page (`/routing/self-evolution`, or `/self-evolution`) in the Semantic Router Dashboard to manage RSI visually:
 
 1. Pick a strategy preset (`cost_saver`, `balanced`, `quality_first`, or `latency_first`) and set optional hard constraints.
-2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`).
+2. Choose the autonomy mode (`shadow`, `canary`, or `auto`) and decision model backend (`auto`, `hosted_d3`, `local_d3`, `router_llm`, `openai_chat`, or `none`). Turning the live canary off keeps the graduation requirements.
 3. Save the intent, run a single validation round (**Run Once**), start/stop the continuous background loop, or roll back to the previous config version.
 4. Inspect the append-only evolution ledger (verdicts, promotions, quality, cost, and P95 latency per round).
 

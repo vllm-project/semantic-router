@@ -573,7 +573,8 @@ def test_approximate_text_passes_pad_to_a_bucket_only_when_a_graph_admits_it(
     graphs = fast.Graphs(None, None, max_graphs=1)
     asked = []
 
-    def replays_shape(rows, width, padded):
+    def replays_shape(rows, width, padded, adapter):
+        assert adapter is None
         asked.append((rows, width, padded))
         return graphs.admits((rows, width, padded), rows * width)
 
@@ -765,6 +766,14 @@ def test_every_model_records_goldens_and_kernel_choices(model):
         expected.add("rocm:gfx942")
     elif model.repo_id == "vllm-sr/d3-mini":
         expected.update({"npu", "npu:Ascend950DT"})
+    if model.repo_id in {
+        "vllm-sr/d3-lite",
+        "vllm-sr/d3-mini",
+        "vllm-sr/d3-flash",
+        "vllm-sr/d3-nano",
+        "vllm-sr/d3.1-nano",
+    }:
+        expected.add("cuda:sm_121")
     assert set(model.golden_answers) == expected
     for answers in model.golden_answers.values():
         assert set(answers) == {

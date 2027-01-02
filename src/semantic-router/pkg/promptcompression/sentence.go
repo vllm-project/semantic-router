@@ -189,18 +189,24 @@ func isCJK(r rune) bool {
 // on average in multilingual BERT/GPT tokenizers, because common characters are
 // single tokens while rare ones get split into byte-level pieces.
 func CountTokensApprox(text string) int {
-	if text == "" {
-		return 0
-	}
+	return CountTokenParts(text).Tokens()
+}
 
-	var cjkRunes int
-	var nonCJKWords int
-	var runTokens int
-	hasFields := false
+// TokenParts is what CountTokensApprox counts in a text before it rounds. The
+// parts of texts that whitespace separates add up to the parts of the joined
+// text, so a join can be counted without building it.
+type TokenParts struct {
+	cjkRunes, words, runs int
+	hasFields             bool
+}
+
+// CountTokenParts counts the parts of text.
+func CountTokenParts(text string) TokenParts {
+	var parts TokenParts
 
 	// Split on whitespace lazily; within each field count CJK runes separately.
 	for field := range strings.FieldsSeq(text) {
-		hasFields = true
+		parts.hasFields = true
 		fieldCJKRunes := 0
 		hasNonCJK := false
 		for _, r := range field {
@@ -211,22 +217,35 @@ func CountTokensApprox(text string) int {
 			}
 		}
 
-		cjkRunes += fieldCJKRunes
+		parts.cjkRunes += fieldCJKRunes
 		if runs := characterRuns(trimTokenField(field)); runs > 1 {
-			runTokens += runs
+			parts.runs += runs
 			continue
 		}
 		// Plain non-CJK words and simple mixed fields (e.g. "Python函数") add one word.
 		if fieldCJKRunes == 0 || hasNonCJK {
-			nonCJKWords++
+			parts.words++
 		}
 	}
+	return parts
+}
 
-	cjkTokens := float64(cjkRunes) * 1.5
-	wordTokens := float64(nonCJKWords) * 1.3
-	total := int(cjkTokens+wordTokens) + runTokens
-	if total == 0 && hasFields {
-		total = 1
+// Add is the parts of p's text and n copies of other's, with whitespace
+// between them.
+func (p TokenParts) Add(other TokenParts, n int) TokenParts {
+	return TokenParts{
+		cjkRunes:  p.cjkRunes + n*other.cjkRunes,
+		words:     p.words + n*other.words,
+		runs:      p.runs + n*other.runs,
+		hasFields: p.hasFields || (n > 0 && other.hasFields),
+	}
+}
+
+// Tokens is the token estimate of the text the parts were counted in.
+func (p TokenParts) Tokens() int {
+	total := int(float64(p.cjkRunes)*1.5+float64(p.words)*1.3) + p.runs
+	if total == 0 && p.hasFields {
+		return 1
 	}
 	return total
 }

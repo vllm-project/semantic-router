@@ -180,9 +180,14 @@ def answers_alike(
     together: Callable[[list[Any]], list[Any]],
 ) -> bool:
     """Whether ``alone`` answers each item by itself as ``together`` does inside one mixed batch of them all."""
-    first = [alone([item])[0] for item in items]
+    first = []
+    for item in items:
+        single = alone([item])
+        if len(single) != 1:
+            return False
+        first.append(single[0])
     batched = together(list(items)[::-1])[::-1]
-    return all(map(identical, first, batched))
+    return len(first) == len(batched) and all(map(identical, first, batched))
 
 
 def cache_key(identity: str, head: str, layer: int, ids: Sequence[int]) -> str:
