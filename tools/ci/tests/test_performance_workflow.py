@@ -211,6 +211,33 @@ class PerformanceWorkflowTests(unittest.TestCase):
         self.assertFalse(receipt_upload.get("continue-on-error", False))
         self.assertEqual(receipt_upload["with"]["if-no-files-found"], "error")
 
+    def test_perf_module_runs_full_golangci_lint_with_shared_config(self) -> None:
+        resolve_step = self.by_id["golangci_lint"]
+        self.assertIn("tools/linter/go/golangci-lint.version", resolve_step["run"])
+        lint_step = next(
+            (
+                step
+                for step in self.steps
+                if step.get("uses", "").startswith("golangci/golangci-lint-action@")
+            ),
+            None,
+        )
+        self.assertIsNotNone(lint_step)
+        self.assertFalse(lint_step.get("continue-on-error", False))
+        self.assertEqual(
+            lint_step["with"]["version"],
+            "${{ steps.golangci_lint.outputs.version }}",
+        )
+        self.assertEqual(lint_step["with"]["working-directory"], "perf")
+        self.assertIn(
+            "tools/linter/go/.golangci.yml",
+            lint_step["with"]["args"],
+        )
+        self.assertLess(
+            self.steps.index(lint_step),
+            self.steps.index(self.by_id["bench"]),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

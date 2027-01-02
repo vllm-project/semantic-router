@@ -51,7 +51,11 @@ func (r *Runner) RunBenchmarks(ctx context.Context, suites []string) (*Benchmark
 		if err := r.profiler.StartCPU(); err != nil {
 			return nil, fmt.Errorf("failed to start CPU profiling: %w", err)
 		}
-		defer r.profiler.StopCPU()
+		defer func() {
+			if err := r.profiler.StopCPU(); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: failed to stop CPU profiling: %v\n", err)
+			}
+		}()
 	}
 
 	// Collect baseline metrics

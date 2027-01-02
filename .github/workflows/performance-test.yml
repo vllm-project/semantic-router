@@ -40,6 +40,18 @@ jobs:
           go-version: "1.25"
           cache-dependency-path: '**/go.sum'
 
+      - name: Resolve golangci-lint version
+        id: golangci_lint
+        run: echo "version=v$(cat tools/linter/go/golangci-lint.version)" >> "$GITHUB_OUTPUT"
+
+      - name: Lint Performance Code
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: ${{ steps.golangci_lint.outputs.version }}
+          install-mode: goinstall
+          working-directory: perf
+          args: --timeout=5m --config=${{ github.workspace }}/tools/linter/go/.golangci.yml
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
