@@ -331,9 +331,10 @@ uv run --locked --project src/training/model_embeddings/mmbert_32k \
 ```
 
 The training config applies official YaRN position scaling before model
-construction, validates each rotary layer, uses SDPA attention, and continues
-masked-language modeling for one epoch. It also flushes and correctly scales
-the final partial gradient-accumulation window.
+construction, validates the shared Transformers 5 rotary module for both
+ModernBERT attention types, uses SDPA attention, and continues masked-language
+modeling for one epoch. It also flushes and correctly scales the final partial
+gradient-accumulation window.
 
 CC-100's dataset card does not declare a license and its content is derived
 from Common Crawl. Preparation requires the explicit acknowledgement recorded

@@ -20,6 +20,9 @@ try:
     from src.training.model_embeddings.mmbert_32k.representation_contract import (
         set_vela_representation_contract,
     )
+    from src.training.model_embeddings.mmbert_32k.representation_outputs import (
+        preserve_modernbert_pre_norm_hidden_states,
+    )
 except ImportError:
     torch = None
 
@@ -121,6 +124,7 @@ class RepresentationExportTest(unittest.TestCase):
             local_attention=4,
             reference_compile=False,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         torch.manual_seed(7)
         encoder = ModernBertModel(config).eval()
         with tempfile.TemporaryDirectory() as directory:

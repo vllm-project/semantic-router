@@ -9,6 +9,17 @@ from torch.nn import functional
 from .representation_contract import NORMALIZATION_FINAL, read_representation_contract
 
 
+def preserve_modernbert_pre_norm_hidden_states(config):
+    """Keep ``hidden_states[-1]`` before ``final_norm`` under Transformers 5.
+
+    Transformers 5 ties the last captured hidden state to ``last_hidden_state``
+    unless ``tie_last_hidden_states`` is false. The representation contract
+    still expects the pre-norm residual stream at every recorded layer.
+    """
+    config.tie_last_hidden_states = False
+    return config
+
+
 def select_hidden_state(encoder, outputs, layer: int, contract: dict, *, task: str):
     """Select raw or once-normalized states without assuming HF tuple semantics."""
     if encoder.config.model_type != "modernbert":
@@ -26,7 +37,8 @@ def select_hidden_state(encoder, outputs, layer: int, contract: dict, *, task: s
         # Reuse the encoder's result rather than running final_norm again after
         # a caller has left its autocast context.
         return outputs.last_hidden_state
-    # HF 4.57.6 stores even hidden_states[-1] BEFORE final_norm.
+    # Transformers 5 matches the 4.57.6 contract only when last-state tying is
+    # disabled: every hidden_states entry, including [-1], is still pre-norm.
     raw = outputs.hidden_states[layer]
     return encoder.final_norm(raw) if mode == NORMALIZATION_FINAL else raw
 

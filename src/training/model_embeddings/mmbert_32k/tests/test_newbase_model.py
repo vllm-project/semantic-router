@@ -17,6 +17,9 @@ try:
         NewBaseTask,
         state_digest,
     )
+    from src.training.model_embeddings.mmbert_32k.representation_outputs import (
+        preserve_modernbert_pre_norm_hidden_states,
+    )
 except ImportError:
     torch = None
 
@@ -123,6 +126,7 @@ class NewBaseModelTest(unittest.TestCase):
             bos_token_id=1,
             eos_token_id=2,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         config._attn_implementation = "sdpa"
         return NewBaseTask(
             ModernBertModel(config),

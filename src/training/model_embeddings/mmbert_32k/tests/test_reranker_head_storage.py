@@ -17,6 +17,9 @@ try:
     from src.training.model_embeddings.mmbert_32k.representation_contract import (
         set_vela_representation_contract,
     )
+    from src.training.model_embeddings.mmbert_32k.representation_outputs import (
+        preserve_modernbert_pre_norm_hidden_states,
+    )
     from src.training.model_embeddings.mmbert_32k.reranker_model import (
         Matryoshka2DReranker,
     )
@@ -46,6 +49,7 @@ class RerankerHeadStorageTest(unittest.TestCase):
             bos_token_id=1,
             eos_token_id=2,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         set_vela_representation_contract(config, "reranker")
         ModernBertModel(config).save_pretrained(backbone)
         self.model = Matryoshka2DReranker(

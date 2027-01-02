@@ -24,6 +24,7 @@ from .representation_contract import (
 )
 from .representation_outputs import (
     masked_mean,
+    preserve_modernbert_pre_norm_hidden_states,
     select_hidden_state,
     truncate_and_normalize,
 )
@@ -149,6 +150,7 @@ def _load_encoder(directory: Path):
     # reference_compile is a supported HF execution option, not model geometry.
     if hasattr(config, "reference_compile"):
         config.reference_compile = False
+    preserve_modernbert_pre_norm_hidden_states(config)
     encoder, info = AutoModel.from_pretrained(
         directory,
         config=config,
@@ -170,6 +172,11 @@ def _load_encoder(directory: Path):
         or unexpected
     ):
         raise ValueError("Base encoder was not completely and exactly loaded")
+    # Transformers 5 reports loading-info keys as sets; lineage receipts need lists.
+    info = {
+        key: sorted(value) if isinstance(value, set) else value
+        for key, value in info.items()
+    }
     return encoder, info
 
 

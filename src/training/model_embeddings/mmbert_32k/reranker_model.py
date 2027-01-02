@@ -16,7 +16,10 @@ from torch.nn import functional
 from transformers import AutoConfig, AutoModel
 
 from .representation_contract import read_representation_contract
-from .representation_outputs import select_hidden_state
+from .representation_outputs import (
+    preserve_modernbert_pre_norm_hidden_states,
+    select_hidden_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +115,7 @@ class Matryoshka2DReranker(nn.Module):
         config = AutoConfig.from_pretrained(
             model_name_or_path, revision=model_revision, trust_remote_code=False
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         # The checkpoint may publish an AutoModel task wrapper for convenient
         # inference. Training and export restore the native backbone and its
         # separately stored heads, so that wrapper must not become the encoder.

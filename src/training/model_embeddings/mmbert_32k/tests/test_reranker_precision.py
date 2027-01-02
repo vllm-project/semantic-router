@@ -14,6 +14,7 @@ try:
         set_vela_representation_contract,
     )
     from src.training.model_embeddings.mmbert_32k.representation_outputs import (
+        preserve_modernbert_pre_norm_hidden_states,
         select_hidden_state,
     )
     from src.training.model_embeddings.mmbert_32k.reranker_model import (
@@ -29,22 +30,22 @@ class RerankerPrecisionTest(unittest.TestCase):
         torch.manual_seed(11)
         model = Matryoshka2DReranker.__new__(Matryoshka2DReranker)
         torch.nn.Module.__init__(model)
-        model.encoder = ModernBertModel(
-            ModernBertConfig(
-                vocab_size=32,
-                hidden_size=8,
-                intermediate_size=16,
-                num_hidden_layers=2,
-                num_attention_heads=2,
-                max_position_embeddings=128,
-                local_attention=4,
-                reference_compile=False,
-                attention_dropout=0.0,
-                pad_token_id=0,
-                bos_token_id=1,
-                eos_token_id=2,
-            )
+        config = ModernBertConfig(
+            vocab_size=32,
+            hidden_size=8,
+            intermediate_size=16,
+            num_hidden_layers=2,
+            num_attention_heads=2,
+            max_position_embeddings=128,
+            local_attention=4,
+            reference_compile=False,
+            attention_dropout=0.0,
+            pad_token_id=0,
+            bos_token_id=1,
+            eos_token_id=2,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
+        model.encoder = ModernBertModel(config)
         model.final_norm = model.encoder.final_norm
         model.num_layers = 2
         model.layer_indices = [1, 2]

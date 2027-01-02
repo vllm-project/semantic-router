@@ -19,7 +19,6 @@ from transformers import (
     get_cosine_schedule_with_warmup,
     get_linear_schedule_with_warmup,
 )
-from transformers.modeling_rope_utils import rope_config_validation
 
 from .foundation_collators import RetrievalMaskingCollator, StandardMLMCollator
 from .foundation_ewc import EWCRegularizer
@@ -127,7 +126,7 @@ def _configure_model(args):
     if args.rope_scaling_type == "yarn":
         if args.yarn_extrapolation_factor != 1.0:
             raise ValueError(
-                "Transformers 4.57.6 official YaRN has no extrapolation_factor; "
+                "Transformers 5.25.0 official YaRN has no extrapolation_factor; "
                 "remove the override or set it to 1.0"
             )
         configure_modernbert_yarn(
@@ -138,7 +137,7 @@ def _configure_model(args):
             beta_slow=args.yarn_beta_slow,
             attention_implementation=args.attn_implementation,
         )
-        rope_config_validation(model_config)
+        model_config.validate_rope()
     elif args.model_max_length > model_config.max_position_embeddings:
         raise ValueError(
             "refusing to extend context without an explicit supported RoPE scaling"
