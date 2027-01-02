@@ -69,6 +69,43 @@ func TestProjectionInputsReadOneOptionOfASystemOneQuestion(t *testing.T) {
 	}
 }
 
+func TestProjectionInputsReadEveryImageFeature(t *testing.T) {
+	imageFeatureYAML := func(name, source string) []byte {
+		return []byte(`
+recipes:
+  - name: default
+    projections:
+      scores:
+        - name: image
+          method: weighted_sum
+          inputs: [{type: image_features, name: ` + name + `, weight: 1, value_source: ` + source + `}]
+      mappings:
+        - name: image_band
+          source: image
+          outputs: [{name: image_high, gte: 0.5}]
+    decisions:
+      - name: image
+        rules: {type: projection, name: image_high}
+        modelRefs: [{model: qwen3-8b}]
+`)
+	}
+	names := ImageFeatureNames()
+	if len(names) != 13 {
+		t.Fatalf("image feature names = %v", names)
+	}
+	for _, name := range names {
+		if _, err := ParseRoutingYAMLBytes(imageFeatureYAML(name, "raw")); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for _, input := range [][2]string{{"sharpness", "raw"}, {"low_contrast", "confidence"}} {
+		_, err := ParseRoutingYAMLBytes(imageFeatureYAML(input[0], input[1]))
+		if err == nil || !strings.Contains(err.Error(), "image_features requires value_source raw and one of blur, edge_density, skew,") {
+			t.Fatalf("%v: got %v", input, err)
+		}
+	}
+}
+
 func TestParseRoutingYAMLBytesRejectsUnknownProjectionDecisionReference(t *testing.T) {
 	yaml := []byte(`
 recipes:

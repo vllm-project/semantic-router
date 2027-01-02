@@ -24,7 +24,7 @@ func BenchmarkImageFeaturesAtLimit(b *testing.B) {
 			urls := featureBenchmarkURLs(b, fixture.format, fixture.encode)
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, ok := aggregateImageFeatures(b.Context(), urls); !ok {
+				if !aggregateImageFeatures(b.Context(), urls).known[featureBlur] {
 					b.Fatal("benchmark images were not scored")
 				}
 			}

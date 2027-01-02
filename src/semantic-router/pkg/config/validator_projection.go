@@ -266,7 +266,7 @@ func validateProjectionScoreInput(
 		if IsImageFeatureProjectionInput(input.Name, input.ValueSource) {
 			return nil
 		}
-		return fmt.Errorf("projections.scores[%q]: image_features requires blur or edge_density and value_source raw", scoreName)
+		return fmt.Errorf("projections.scores[%q]: image_features requires value_source raw and one of %s", scoreName, strings.Join(imageFeatureNames, ", "))
 	}
 	if strings.EqualFold(input.Type, SignalTypeSystemOne) {
 		if err := validateSystemOneProjectionInput(cfg, scoreName, input); err != nil {
