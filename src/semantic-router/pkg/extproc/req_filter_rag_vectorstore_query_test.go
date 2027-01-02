@@ -35,10 +35,13 @@ func recalledTexts(documents []match.Scored) string {
 
 func ragVectorStoreFixture(t *testing.T, embedder vectorstore.Embedder) (*OpenAIRouter, string) {
 	t.Helper()
-	ctx := context.Background()
 	backend := vectorstore.NewMemoryBackend(vectorstore.MemoryBackendConfig{})
-	stores := vectorstore.NewMemoryMetadataRegistry()
-	manager := vectorstore.NewManager(backend, stores, 3, vectorstore.BackendTypeMemory)
+	return ragVectorStoreOver(t, vectorstore.NewManager(backend, vectorstore.NewMemoryMetadataRegistry(), 3, vectorstore.BackendTypeMemory), embedder)
+}
+
+func ragVectorStoreOver(t *testing.T, manager *vectorstore.Manager, embedder vectorstore.Embedder) (*OpenAIRouter, string) {
+	t.Helper()
+	ctx := context.Background()
 	store, err := manager.CreateStore(ctx, vectorstore.CreateStoreRequest{Name: "rag"})
 	if err != nil {
 		t.Fatal(err)

@@ -9,8 +9,7 @@
 #   • The valkey-bundle image ships the module out of the box:
 #       docker run -d --name valkey -p 6379:6379 valkey/valkey-bundle:latest
 #
-# Note: CI and local dev targets use valkey-bundle:unstable because
-# valkey-search 1.2.0-rc3+ (text search support) is only in that tag for now.
+# Note: valkey-search 1.2.0 is the minimum. Recall with `method: bm25` needs 1.3.0 or later.
 
 global:
   stores:

@@ -118,10 +118,11 @@ A written block replaces the default whole:
 
 - **A block with only `recall`** keeps the recalled documents in the
   backend's order.
-- **A local knowledge base**, a `vectorstore` source over the in-memory vector
-  store, can also recall with `method: bm25`, which embeds no query. Or a
-  block with only a `judge` judges it whole: the judge reads its newest
-  chunks, at most `max_candidates` (64 by default).
+- **A local knowledge base**, a `vectorstore` source over the in-memory or
+  Valkey vector store, can also recall with `method: bm25`, which embeds no
+  query. [BM25 on Valkey](#bm25-on-valkey) has its own requirements.
+- **A block with only a `judge`** judges an in-memory vector store whole: the
+  judge reads its newest chunks, at most `max_candidates` (64 by default).
 - **A source over an external vector database** recalls by embedding.
 
 For in-memory vector stores, embedding and BM25 recall both break score ties
@@ -147,6 +148,29 @@ Retrieved documents are sent to the model provider as context. Apply
 collection-level access control, and don't mix tenants in one unrestricted
 search scope. Similarity thresholds are specific to the embedding model.
 :::
+
+#### BM25 on Valkey
+
+BM25 scores chunks as it does for the in-memory vector store, with two
+differences: the newest chunk doesn't come first among ties, and a few letters
+count as equal, such as `ß` and `ss`. It has these requirements and limits:
+
+- **Server.** It needs valkey-search 1.3.0 or later. The
+  `valkey/valkey-bundle:latest` image includes it; the `9.1` tag doesn't.
+- **Older vector stores.** A store created before the Router supported BM25 on
+  Valkey has no BM25 index. Create a new store, attach the same files, and set
+  its ID as `vector_store_id`. Embedding recall keeps working on the old one.
+  Upgrade every Router before you add files to the new store: BM25 doesn't find
+  chunks that an older Router wrote.
+- **Long queries.** Only the first 499 words of a query count. The words and
+  the `file_ids` together also have to fit in 10,240 bytes, and words that
+  don't fit are left out.
+- **Large vector stores.** Valkey ranks the first 100,000 chunks that share a
+  word with the query. For a larger store, raise
+  `search.max-nonvector-search-results-fetched` on the server.
+
+A server or store without BM25 fails the retrieval. Set `on_failure: warn` to
+see the reason in the Router's log.
 
 ### Memory sources
 

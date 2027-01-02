@@ -25,10 +25,7 @@ start-valkey: ## Start Valkey bundle container with search module
 	fi
 	@echo "Valkey with search module available at localhost:6380"
 	@echo ""
-	@echo "Note: valkey-bundle:unstable is required because valkey-search 1.2.0-rc3"
-	@echo "      (included in this bundle) adds text search support needed by this project."
-	@echo "      The search module is GA; the bundle tag will move to :latest once a stable"
-	@echo "      release includes valkey-search >= 1.2.0."
+	@echo "Note: valkey-search 1.2.0 is the minimum. The BM25 recall tests need 1.3.0 or later."
 
 stop-valkey: ## Stop and remove Valkey container
 	@$(LOG_TARGET)

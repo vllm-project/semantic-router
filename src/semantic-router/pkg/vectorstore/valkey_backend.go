@@ -105,11 +105,11 @@ func (v *ValkeyBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 	}
 
 	// Build FT.CREATE command:
-	// FT.CREATE <idx> ON HASH PREFIX 1 <prefix> SCHEMA
+	// FT.CREATE <idx> ON HASH PREFIX 1 <prefix> NOSTOPWORDS NOSTEM SCHEMA
 	//   id TAG
 	//   file_id TAG
 	//   filename TAG
-	//   content TEXT
+	//   terms TEXT
 	//   chunk_index NUMERIC
 	//   created_at NUMERIC
 	//   embedding VECTOR HNSW 10 TYPE FLOAT32 DIM <dim> DISTANCE_METRIC <metric> M <m> EF_CONSTRUCTION <ef>
@@ -117,11 +117,12 @@ func (v *ValkeyBackend) CreateCollection(ctx context.Context, vectorStoreID stri
 		"FT.CREATE", idxName,
 		"ON", "HASH",
 		"PREFIX", "1", prefix,
+		"NOSTOPWORDS", "NOSTEM",
 		"SCHEMA",
 		"id", "TAG",
 		"file_id", "TAG",
 		"filename", "TAG",
-		"content", "TEXT",
+		"terms", "TEXT",
 		"chunk_index", "NUMERIC",
 		"created_at", "NUMERIC",
 		"embedding", "VECTOR", "HNSW", "10",
@@ -173,7 +174,7 @@ func (v *ValkeyBackend) CollectionExists(ctx context.Context, vectorStoreID stri
 
 // InsertChunks inserts embedded chunks into the Valkey collection as hash keys.
 // Each chunk is stored as a hash with fields: id, file_id, filename, content,
-// chunk_index, created_at, and embedding (as raw float32 bytes).
+// terms, chunk_index, created_at, and embedding (as raw float32 bytes).
 func (v *ValkeyBackend) InsertChunks(ctx context.Context, vectorStoreID string, chunks []EmbeddedChunk) error {
 	if len(chunks) == 0 {
 		return nil
@@ -189,6 +190,7 @@ func (v *ValkeyBackend) InsertChunks(ctx context.Context, vectorStoreID string, 
 			"file_id":     chunk.FileID,
 			"filename":    chunk.Filename,
 			"content":     chunk.Content,
+			"terms":       strings.Join(tokenize(chunk.Content), " "),
 			"chunk_index": strconv.Itoa(chunk.ChunkIndex),
 			"created_at":  now,
 			"embedding":   string(float32SliceToBytes(chunk.Embedding)),
@@ -221,7 +223,7 @@ func (v *ValkeyBackend) DeleteByFileID(ctx context.Context, vectorStoreID string
 	for {
 		searchCmd := []string{
 			"FT.SEARCH", idxName,
-			fmt.Sprintf("@file_id:{%s}", escapeTagValue(fileID)),
+			valkeyFileIDFilter([]string{fileID}),
 			"RETURN", "1", "id",
 			"LIMIT", "0", strconv.Itoa(pageSize),
 		}
@@ -262,11 +264,7 @@ func (v *ValkeyBackend) Search(
 		return nil, err
 	}
 	if len(fileIDs) > 0 {
-		tags := make([]string, len(fileIDs))
-		for i, fid := range fileIDs {
-			tags[i] = escapeTagValue(fid)
-		}
-		filterExpr = fmt.Sprintf("@file_id:{%s}", strings.Join(tags, " | "))
+		filterExpr = valkeyFileIDFilter(fileIDs)
 	}
 
 	// Build KNN query with AS alias. The filter expression is wrapped in parentheses

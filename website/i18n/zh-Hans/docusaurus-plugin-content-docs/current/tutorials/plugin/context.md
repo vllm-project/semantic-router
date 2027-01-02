@@ -96,7 +96,8 @@ plugins:
 写出的块整体替换缺省值：
 
 - **只有 `recall` 的块**按后端的顺序保留召回的文档。
-- **本地知识库**（基于内存向量库的 `vectorstore` 源）还可以用 `method: bm25` 召回，不对查询做嵌入；也可以由只有 `judge` 的块整体判断：judge 读取它最新的分块，最多 `max_candidates` 个（缺省 64）。
+- **本地知识库**（基于内存或 Valkey 向量库的 `vectorstore` 源）还可以用 `method: bm25` 召回，不对查询做嵌入。[Valkey 上的 BM25](#bm25-on-valkey) 另有要求。
+- **只有 `judge` 的块**整体判断内存向量库：judge 读取它最新的分块，最多 `max_candidates` 个（缺省 64）。
 - **基于外部向量数据库的源**用 embedding 召回。
 
 External API 的文档带有服务返回的分数（Pinecone `score`、Weaviate `1 - distance`、Elasticsearch `_score`、自定义 `score`）；没有分数的文档按相似度 1 计。
@@ -106,6 +107,17 @@ External API 的文档带有服务返回的分数（Pinecone `score`、Weaviate 
 :::caution
 检索到的文档会作为上下文发给模型提供商。请在 collection 级别做访问控制，不要把多个租户混在一个不受限的检索范围里。相似度阈值与 embedding 模型相关。
 :::
+
+#### Valkey 上的 BM25 {#bm25-on-valkey}
+
+BM25 对分块的评分与内存向量库相同，只有两点差别：同分时最新的分块不一定在前；少数字母会被视为相同，例如 `ß` 和 `ss`。它有以下要求和限制：
+
+- **服务器。**需要 valkey-search 1.3.0 或更高版本。`valkey/valkey-bundle:latest` 镜像自带该版本，`9.1` 标签的镜像没有。
+- **较早的向量库。**在 Router 支持 Valkey BM25 之前创建的向量库没有 BM25 索引。请新建一个向量库，附加同样的文件，并把它的 ID 设为 `vector_store_id`。旧向量库仍可用 embedding 召回。请先升级所有 Router，再向新向量库添加文件：BM25 找不到旧版 Router 写入的分块。
+- **长查询。**只有查询的前 499 个词参与计算。这些词和 `file_ids` 合计还不能超过 10,240 字节，放不下的词会被忽略。
+- **大型向量库。**Valkey 只对前 100,000 个与查询有共同词的分块排序。向量库更大时，请在服务器上调高 `search.max-nonvector-search-results-fetched`。
+
+服务器或向量库不支持 BM25 时，检索失败。设置 `on_failure: warn` 可以在 Router 日志中看到原因。
 
 ### 记忆源 {#memory-sources}
 
