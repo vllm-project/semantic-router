@@ -147,6 +147,32 @@ describe('run result scores', () => {
     expect(matrix).toContain('50%')
   })
 
+  it.each([0, 1])(
+    'marks mixed target quality as not applicable with %i completed observations',
+    (observed) => {
+      const cache = {
+        ...binary,
+        result_kind: 'cache-observation-v1',
+        total: 1,
+        completed: observed,
+        failed: 1 - observed,
+        scored: 0,
+        observed,
+        correct: null,
+        accuracy: null,
+        macro_accuracy: null,
+      }
+      const mixed = { ...cache, result_kind: 'mixed', total: 3, completed: 2 + observed, scored: 2 }
+      const [target, matrix] = renderResults(mixed, [
+        { ...binary, benchmark: 'mmlu-pro' },
+        { ...cache, benchmark: 'cache-token-probe-v1' },
+      ]).split('Accuracy by benchmark')
+      expect(target).toContain('Not applicable')
+      expect(target).not.toContain('Binary accuracy unavailable')
+      expect(matrix).toContain('50%')
+    },
+  )
+
   it('still shows accuracy and the correct count for a binary cohort', () => {
     const text = renderResults(binary, [{ ...binary, benchmark: 'mmlu-pro' }])
     const [target, matrix] = text.split('Accuracy by benchmark')

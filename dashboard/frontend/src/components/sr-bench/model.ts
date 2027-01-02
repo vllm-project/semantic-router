@@ -137,6 +137,10 @@ export const seconds = (value: unknown): string =>
   typeof value === 'number' && Number.isFinite(value) ? `${number(value, 2)} s` : '—'
 export const active = (status: string) => status === 'queued' || status === 'running'
 
+export function binaryAccuracyApplies(target: TargetMetrics): boolean {
+  return target.result_kind === undefined || target.result_kind === 'binary'
+}
+
 export function hasScoredOutcomes(target: TargetMetrics): boolean {
   const { total, completed, scored, failed, pending } = target
   return (

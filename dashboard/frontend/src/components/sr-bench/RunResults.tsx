@@ -3,6 +3,7 @@ import { Button, cn } from '../../ui'
 import { QualityCostChart, RoutingBars } from './EvaluationCharts'
 import {
   active,
+  binaryAccuracyApplies,
   hasScoredOutcomes,
   money,
   number,
@@ -52,7 +53,9 @@ function benchmarkScore(row: TargetMetrics | undefined): number | null {
   if (!row) return null
   const quality = gradedQuality(row)
   if (quality) return quality.score
-  return hasScoredOutcomes(row) && typeof row.accuracy === 'number' ? row.accuracy : null
+  return binaryAccuracyApplies(row) && hasScoredOutcomes(row) && typeof row.accuracy === 'number'
+    ? row.accuracy
+    : null
 }
 
 function QualityScore({ target, running }: { target: TargetMetrics; running: boolean }) {
@@ -89,7 +92,7 @@ export function MetricsTable({
           <tr>
             <th>Target</th>
             <th>
-              {targets.some((target) => gradedQuality(target) || target.result_kind === 'mixed')
+              {targets.some((target) => !binaryAccuracyApplies(target))
                 ? 'Quality'
                 : summary
                   ? 'Macro accuracy'
@@ -112,8 +115,12 @@ export function MetricsTable({
                   'Preview only'
                 ) : gradedQuality(target) ? (
                   <QualityScore target={target} running={running} />
-                ) : target.result_kind === 'mixed' ? (
-                  'Binary accuracy unavailable'
+                ) : !binaryAccuracyApplies(target) ? (
+                  target.result_kind === 'mixed' && target.observed === undefined ? (
+                    'Binary accuracy unavailable'
+                  ) : (
+                    'Not applicable'
+                  )
                 ) : hasScoredOutcomes(target) ? (
                   percent(summary ? target.macro_accuracy : target.accuracy)
                 ) : running ? (
@@ -123,6 +130,7 @@ export function MetricsTable({
                 )}
                 {!preview &&
                   !summary &&
+                  binaryAccuracyApplies(target) &&
                   hasScoredOutcomes(target) &&
                   Array.isArray(target.accuracy_ci95) && (
                     <small>
@@ -131,7 +139,7 @@ export function MetricsTable({
                   )}
               </td>
               <td>
-                {preview || gradedQuality(target) || target.result_kind === 'mixed'
+                {preview || !binaryAccuracyApplies(target)
                   ? '—'
                   : `${number(target.correct)} / ${number(target.total)}`}
               </td>
@@ -205,6 +213,8 @@ function BenchmarkMatrix({
                       '—'
                     ) : gradedQuality(row) ? (
                       <QualityScore target={row} running={running} />
+                    ) : !binaryAccuracyApplies(row) ? (
+                      'Not applicable'
                     ) : typeof score === 'number' ? (
                       percent(score)
                     ) : running ? (
@@ -343,7 +353,9 @@ export default function RunResults({
           ? 'Weighted rubric scores require every planned grade; a missing grade is not zero.'
           : hasCredit
             ? 'Task credit requires every planned grade; a missing grade is not zero.'
-            : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
+            : metrics.some((target) => !binaryAccuracyApplies(target))
+              ? 'Binary accuracy does not apply to non-binary or mixed cohorts.'
+              : 'Scores wait for every planned outcome; failures count as incorrect.'}{' '}
         Unknown usage and cost remain “—”; incomplete evidence cannot establish a cost saving.
       </p>
       {report && benchmarkIDs.length > 0 && run.manifest.mode !== 'preview' && (

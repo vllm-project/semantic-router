@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from cli.runtime_env_names import runtime_env_name_is_allowed
 
-from . import VERSION, workload_routes
+from . import VERSION, cache_probe, workload_routes
 from .accounting import reconcile_usage
 from .candidate_plans import candidate_manifest, validate_candidate_protocol
 from .contracts import (
@@ -246,7 +246,16 @@ class Handler(BaseHTTPRequestHandler):
         options_file = self.server.store.root / "benchmark-options.json"
         options = json.loads(options_file.read_text()) if options_file.exists() else {}
         for key, value in manifest.get("benchmark_options", {}).items():
-            if options.get(key) != value:
+            if (
+                key == cache_probe.BENCHMARK_ID
+                and key in selected
+                and manifest["mode"] == "live"
+            ):
+                configured = cache_probe.normalize_options(options.get(key, {}))
+                matches = cache_probe.normalize_options(value) == configured
+            else:
+                matches = value == options.get(key)
+            if not matches:
                 raise PermissionError(
                     "Benchmark harness options are configured by the server operator"
                 )
@@ -450,11 +459,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"targets": self._registry_targets()})
             if route == ["plans"] and method == "POST":
                 body = self._body()
-                if "manifest" in body and set(body) - {"manifest"}:
+                if "manifest" in body and set(body) - {
+                    "manifest",
+                    "match_options_from_run",
+                }:
                     raise ValueError("Unsupported plan request fields")
-                return self._send(
-                    200, self._plan(body.get("manifest", body), role, actor)
-                )
+                match_options = "match_options_from_run" in body
+                saved_options = None
+                if match_options:
+                    run_id = body["match_options_from_run"]
+                    if (
+                        "manifest" not in body
+                        or not isinstance(run_id, str)
+                        or not run_id
+                    ):
+                        raise ValueError(
+                            "match_options_from_run requires a manifest and a saved run ID"
+                        )
+                    saved_options = self.server.store.get(run_id, owner)[
+                        "manifest"
+                    ].get("benchmark_options", {})
+                review = self._plan(body.get("manifest", body), role, actor)
+                if (
+                    match_options
+                    and review["manifest"].get("benchmark_options", {}) != saved_options
+                ):
+                    raise ValueError(
+                        "Benchmark options differ from the saved run; start a new evaluation "
+                        "to use the current settings"
+                    )
+                return self._send(200, review)
             if route == ["runs"]:
                 if method == "GET":
                     return self._send(

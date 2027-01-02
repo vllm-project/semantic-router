@@ -139,7 +139,11 @@ export const benchApi = {
   targets: (signal?: AbortSignal) => request<{ targets: Target[] }>('/targets', { signal }),
   runs: (signal?: AbortSignal) => request<{ runs: Run[] }>('/runs', { signal }),
   run: (id: string, signal?: AbortSignal) => request<Run>(runPath(id), { signal }),
-  plan: (manifest: Manifest) => post<Plan>('/plans', { manifest }),
+  plan: (manifest: Manifest, matchOptionsFromRun?: string) =>
+    post<Plan>('/plans', {
+      manifest,
+      ...(matchOptionsFromRun ? { match_options_from_run: matchOptionsFromRun } : {}),
+    }),
   candidatePlan: (
     baseline: string,
     body: {

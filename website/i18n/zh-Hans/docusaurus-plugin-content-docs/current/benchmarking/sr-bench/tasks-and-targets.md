@@ -63,3 +63,16 @@ python -m cli.sr_bench.draco \
 Fusion 主体使用 `kind: mom` 和 `cost_policy: capability_only`，不设置 `max_inference_calls`。Router 的计价调用门禁只支持一次直接调用的上限，不能约束 Fusion。不要把组合路由标成单模型来计算价格；缺失的子调用用量或价格必须保持未知。
 
 适配器在可信 CLI 初始化器中注册，因此复制 CLI 源码而不安装发行包元数据的 worker 镜像也能发现它。保留的 grounded-fusion 命令共享该 rubric 内核，需要 Python 3.10+ 和更新后的 CLI；reasoning/Looper 发行包要求保持不变。结果边界见[加权 rubric 诊断](./results.md#weighted-rubric-diagnostics)。
+
+## 重复前缀缓存诊断 {#repeated-prefix-cache-diagnostic}
+
+在 worker 主机上准备一组使用相同提示词前缀的请求：
+
+```bash
+python -m cli.sr_bench.cache_probe \
+  --store ./data/sr-bench --repeats 6 > cache-probe-dataset.json
+```
+
+将返回的 dataset 对象用于 `smoke` 或 `quick` 运行，设置 `seed: 0` 和 `cost_policy: capability_only`。目标使用 `session_mode: session_aware`，并发数设为 1，每个目标的调用预算须能覆盖全部重复请求。
+
+成对测试先运行 Router（`kind: mom`），再运行直连后端（`kind: single`）。如果 Router 序列失败，即使提供方确认注入了预定故障，也不会向直连后端发送基线请求。每次请求的缓存用量和阈值见[缓存探针结果](./cache-probe-results)。
