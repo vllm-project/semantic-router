@@ -46,7 +46,7 @@ request paths.
 
 | Task | Built-in models | Guide |
 | --- | --- | --- |
-| Answer every routing judgment: the application signals, your own questions, the System One selector, guards and judges | Vela 3.0 (vela3-fast by default), Decision 3.0, Decision 2.0 and 1.0, Vela 2.0 | [Supported models](../supported-models/overview.md) |
+| Answer every routing judgment: the application signals, your own questions, the System One selector, guards and judges | Vela 3.0 (vela3-fast by default), Decision 3.0, MOBIUS (MOBIUS-1 and MOBIUS-1 Flash), Decision 2.0 and 1.0, Vela 2.0 | [Supported models](../supported-models/overview.md) |
 | Recall for the response cache, memory and RAG | Vela 1.0 Embedding, Qwen3-Embedding-0.6B | [Embeddings](../guides/embeddings.md) |
 
 [Choose a model](./choose-a-model.md) helps you pick a size and hardware.
