@@ -85,17 +85,17 @@ func (r *Report) SaveMarkdown(path string) error {
 
 	// Header
 	md.WriteString("# Performance Benchmark Report\n\n")
-	md.WriteString(fmt.Sprintf("**Generated:** %s\n\n", r.Metadata.GeneratedAt.Format(time.RFC3339)))
-	md.WriteString(fmt.Sprintf("**Git Commit:** %s\n\n", r.Metadata.GitCommit))
-	md.WriteString(fmt.Sprintf("**Git Branch:** %s\n\n", r.Metadata.GitBranch))
-	md.WriteString(fmt.Sprintf("**Go Version:** %s\n\n", r.Metadata.GoVersion))
+	fmt.Fprintf(&md, "**Generated:** %s\n\n", r.Metadata.GeneratedAt.Format(time.RFC3339))
+	fmt.Fprintf(&md, "**Git Commit:** %s\n\n", r.Metadata.GitCommit)
+	fmt.Fprintf(&md, "**Git Branch:** %s\n\n", r.Metadata.GitBranch)
+	fmt.Fprintf(&md, "**Go Version:** %s\n\n", r.Metadata.GoVersion)
 
 	// Summary
 	md.WriteString("## Summary\n\n")
-	md.WriteString(fmt.Sprintf("- **Total Benchmarks:** %d\n", r.Summary.TotalBenchmarks))
-	md.WriteString(fmt.Sprintf("- **Regressions:** %d\n", r.Summary.RegressionsFound))
-	md.WriteString(fmt.Sprintf("- **Improvements:** %d\n", r.Summary.ImprovementsFound))
-	md.WriteString(fmt.Sprintf("- **No Change:** %d\n\n", r.Summary.NoChangeFound))
+	fmt.Fprintf(&md, "- **Total Benchmarks:** %d\n", r.Summary.TotalBenchmarks)
+	fmt.Fprintf(&md, "- **Regressions:** %d\n", r.Summary.RegressionsFound)
+	fmt.Fprintf(&md, "- **Improvements:** %d\n", r.Summary.ImprovementsFound)
+	fmt.Fprintf(&md, "- **No Change:** %d\n\n", r.Summary.NoChangeFound)
 
 	if r.HasRegressions {
 		md.WriteString("⚠️ **WARNING: Performance regressions detected!**\n\n")
@@ -117,32 +117,32 @@ func (r *Report) SaveMarkdown(path string) error {
 		}
 
 		// ns/op row
-		md.WriteString(fmt.Sprintf("| %s | ns/op | %.1f | %.1f | %+.2f%% | %s |\n",
+		fmt.Fprintf(&md, "| %s | ns/op | %.1f | %.1f | %+.2f%% | %s |\n",
 			comp.BenchmarkName,
 			comp.Baseline.NsPerOp,
 			comp.Current.NsPerOp,
 			comp.NsPerOpChange,
 			status,
-		))
+		)
 
 		// P95 latency row if available
 		if comp.Baseline.P95LatencyMs > 0 {
-			md.WriteString(fmt.Sprintf("| %s | P95 Latency | %.2fms | %.2fms | %+.2f%% | |\n",
+			fmt.Fprintf(&md, "| %s | P95 Latency | %.2fms | %.2fms | %+.2f%% | |\n",
 				"",
 				comp.Baseline.P95LatencyMs,
 				comp.Current.P95LatencyMs,
 				comp.P95LatencyChange,
-			))
+			)
 		}
 
 		// Throughput row if available
 		if comp.Baseline.ThroughputQPS > 0 {
-			md.WriteString(fmt.Sprintf("| %s | Throughput | %.2f qps | %.2f qps | %+.2f%% | |\n",
+			fmt.Fprintf(&md, "| %s | Throughput | %.2f qps | %.2f qps | %+.2f%% | |\n",
 				"",
 				comp.Baseline.ThroughputQPS,
 				comp.Current.ThroughputQPS,
 				comp.ThroughputChange,
-			))
+			)
 		}
 	}
 
@@ -193,18 +193,18 @@ func (r *Report) SaveHTML(path string) error {
 
 	// Metadata
 	html.WriteString(`        <div class="metadata">`)
-	html.WriteString(fmt.Sprintf(`            <p><strong>Generated:</strong> %s</p>`, r.Metadata.GeneratedAt.Format(time.RFC3339)))
-	html.WriteString(fmt.Sprintf(`            <p><strong>Git Commit:</strong> %s</p>`, r.Metadata.GitCommit))
-	html.WriteString(fmt.Sprintf(`            <p><strong>Git Branch:</strong> %s</p>`, r.Metadata.GitBranch))
-	html.WriteString(fmt.Sprintf(`            <p><strong>Go Version:</strong> %s</p>`, r.Metadata.GoVersion))
+	fmt.Fprintf(&html, `            <p><strong>Generated:</strong> %s</p>`, r.Metadata.GeneratedAt.Format(time.RFC3339))
+	fmt.Fprintf(&html, `            <p><strong>Git Commit:</strong> %s</p>`, r.Metadata.GitCommit)
+	fmt.Fprintf(&html, `            <p><strong>Git Branch:</strong> %s</p>`, r.Metadata.GitBranch)
+	fmt.Fprintf(&html, `            <p><strong>Go Version:</strong> %s</p>`, r.Metadata.GoVersion)
 	html.WriteString(`        </div>`)
 
 	// Summary
 	html.WriteString(`        <div class="summary">`)
-	html.WriteString(fmt.Sprintf(`            <div class="summary-card"><h3>%d</h3><p>Total Benchmarks</p></div>`, r.Summary.TotalBenchmarks))
-	html.WriteString(fmt.Sprintf(`            <div class="summary-card regression"><h3>%d</h3><p>Regressions</p></div>`, r.Summary.RegressionsFound))
-	html.WriteString(fmt.Sprintf(`            <div class="summary-card improvement"><h3>%d</h3><p>Improvements</p></div>`, r.Summary.ImprovementsFound))
-	html.WriteString(fmt.Sprintf(`            <div class="summary-card"><h3>%d</h3><p>No Change</p></div>`, r.Summary.NoChangeFound))
+	fmt.Fprintf(&html, `            <div class="summary-card"><h3>%d</h3><p>Total Benchmarks</p></div>`, r.Summary.TotalBenchmarks)
+	fmt.Fprintf(&html, `            <div class="summary-card regression"><h3>%d</h3><p>Regressions</p></div>`, r.Summary.RegressionsFound)
+	fmt.Fprintf(&html, `            <div class="summary-card improvement"><h3>%d</h3><p>Improvements</p></div>`, r.Summary.ImprovementsFound)
+	fmt.Fprintf(&html, `            <div class="summary-card"><h3>%d</h3><p>No Change</p></div>`, r.Summary.NoChangeFound)
 	html.WriteString(`        </div>`)
 
 	// Results table
@@ -222,14 +222,14 @@ func (r *Report) SaveHTML(path string) error {
 			statusText = "IMPROVED"
 		}
 
-		html.WriteString(fmt.Sprintf(`            <tr><td>%s</td><td>ns/op</td><td>%.1f</td><td>%.1f</td><td>%+.2f%%</td><td class="%s">%s</td></tr>`,
+		fmt.Fprintf(&html, `            <tr><td>%s</td><td>ns/op</td><td>%.1f</td><td>%.1f</td><td>%+.2f%%</td><td class="%s">%s</td></tr>`,
 			comp.BenchmarkName,
 			comp.Baseline.NsPerOp,
 			comp.Current.NsPerOp,
 			comp.NsPerOpChange,
 			statusClass,
 			statusText,
-		))
+		)
 	}
 
 	html.WriteString(`        </table>`)

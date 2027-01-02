@@ -29,6 +29,18 @@ perf-test-benchmark-contracts: ## Test benchmark owners and device selection wit
 
 .PHONY: perf-test-benchmark-contracts
 
+perf-lint: ## Run golangci-lint for the perf Go module
+	@$(LOG_TARGET)
+	@echo "Running golangci-lint for perf..."
+	@cd perf && \
+		export GOROOT=$$(dirname $$(dirname $$(readlink -f $$(which go)))) && \
+		export GOPATH=$$(go env GOPATH 2>/dev/null || echo "$$HOME/go") && \
+		export PATH="$$GOPATH/bin:$$PATH" && \
+		golangci-lint run ./... --config $(GOLANGCI_LINT_CONFIG)
+	@echo "perf go module lint passed"
+
+.PHONY: perf-lint
+
 # Create reports directory if it doesn't exist
 .PHONY: ensure-reports-dir
 ensure-reports-dir:
