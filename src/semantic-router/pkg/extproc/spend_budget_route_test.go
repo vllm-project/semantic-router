@@ -28,7 +28,8 @@ import (
 // then big-model), a Looper panel that calls three models at once, a
 // fallback chain whose models both fail, a model whose
 // answer cannot be read, a Looper panel of three Messages models, a Fusion
-// panel of two slow models that needs both, and a plain route. Every other Chat answer reports 2000 input tokens, 1500 of them
+// panel of two slow models that needs both, the same panel with a synthesizer
+// that fails and a fallback, and a plain route. Every other Chat answer reports 2000 input tokens, 1500 of them
 // cache reads and 300 cache writes, and 100 output tokens: far more than a
 // short request's estimate. A Chat answer to a CHEAP question reports 10
 // input and 10 output tokens: less than its estimate. Every Messages answer
@@ -127,6 +128,7 @@ recipes:
         - {name: broken_kw, operator: OR, keywords: ["BROKEN"], case_sensitive: true}
         - {name: tiered_kw, operator: OR, keywords: ["TIERED"], case_sensitive: true}
         - {name: fused_kw, operator: OR, keywords: ["FUSED"], case_sensitive: true}
+        - {name: rescued_kw, operator: OR, keywords: ["RESCUED"], case_sensitive: true}
     decisions:
       - name: looper
         priority: 200
@@ -169,6 +171,15 @@ recipes:
             analysis_mode: separate
             max_concurrent: 2
             min_successful_responses: 2
+      - name: rescued
+        priority: 200
+        rules: {operator: AND, conditions: [{type: keyword, name: rescued_kw}]}
+        modelRefs: [{model: slow-a}, {model: slow-b}]
+        fallback: {enabled: true, max_attempts: 2}
+        algorithm:
+          type: fusion
+          on_error: skip
+          fusion: {model: fail-a, analysis_models: [slow-a, slow-b], analysis_mode: separate, min_successful_responses: 2}
       - name: failover
         priority: 200
         rules: {operator: AND, conditions: [{type: keyword, name: failover_kw}]}
@@ -208,6 +219,7 @@ func spendBackend(t *testing.T) *httptest.Server {
 		var req struct {
 			Model    string          `json:"model"`
 			Logprobs bool            `json:"logprobs"`
+			Stream   bool            `json:"stream"`
 			Messages json.RawMessage `json:"messages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -261,6 +273,18 @@ func spendBackend(t *testing.T) *httptest.Server {
 			answer["usage"] = map[string]any{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 		case strings.Contains(question, "UNCOUNTED"):
 			delete(answer, "usage")
+		}
+		if req.Stream {
+			w.Header().Set("content-type", "text/event-stream")
+			choice["delta"] = choice["message"]
+			delete(choice, "message")
+			for _, chunk := range []map[string]any{{"choices": []any{choice}}, {"choices": []any{}, "usage": answer["usage"]}} {
+				chunk["id"], chunk["object"], chunk["created"], chunk["model"] = "chatcmpl-1", "chat.completion.chunk", 1, req.Model
+				event, _ := json.Marshal(chunk)
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", event)
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
 		}
 		_ = json.NewEncoder(w).Encode(answer)
 	}))

@@ -251,9 +251,9 @@ func (r *OpenAIRouter) settleRequestSpend(ctx *RequestContext, replayUsage *rout
 // settleHopSpend charges a Looper hop's answered call its priced usage, as
 // a client request's call is charged, and returns that price and its
 // currency, which the Looper records as the call's cost. response is the
-// decoded answer, or nil to decode body.
-func (r *OpenAIRouter) settleHopSpend(ctx *RequestContext, response *llmprotocol.Response, body []byte) (float64, string, bool) {
-	cost, currency, priced := r.hopCost(ctx, response, body)
+// decoded answer, nil when it could not be read.
+func (r *OpenAIRouter) settleHopSpend(ctx *RequestContext, response *llmprotocol.Response) (float64, string, bool) {
+	cost, currency, priced := r.hopCost(ctx, response)
 	spend := ctx.spend
 	if spend == nil || spend.hold == nil || !priced || currency != spend.currency {
 		// The hop's end charges the estimate.
@@ -264,23 +264,25 @@ func (r *OpenAIRouter) settleHopSpend(ctx *RequestContext, response *llmprotocol
 	return cost, currency, priced
 }
 
+// decodeHopAnswer reads a Looper hop's answer, nil when it cannot be read.
+func (r *OpenAIRouter) decodeHopAnswer(ctx *RequestContext, body []byte) *llmprotocol.Response {
+	engine, err := r.protocolEngineForBackend(ctx)
+	if err != nil {
+		return nil
+	}
+	source, _ := responseWireFormats(ctx)
+	decoded, _, _, err := engine.DecodeResponse(source, body)
+	if err != nil {
+		return nil
+	}
+	return &decoded
+}
+
 // hopCost prices a Looper hop's answer from its full usage, with the tiers,
 // such as one-hour cache writes, that its Chat projection has no field for.
-func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Response, body []byte) (float64, string, bool) {
-	if r.Config == nil {
+func (r *OpenAIRouter) hopCost(ctx *RequestContext, response *llmprotocol.Response) (float64, string, bool) {
+	if r.Config == nil || response == nil {
 		return 0, "", false
-	}
-	if response == nil {
-		engine, err := r.protocolEngineForBackend(ctx)
-		if err != nil {
-			return 0, "", false
-		}
-		source, _ := responseWireFormats(ctx)
-		decoded, _, _, err := engine.DecodeResponse(source, body)
-		if err != nil {
-			return 0, "", false
-		}
-		response = &decoded
 	}
 	usage := responseUsageFromSemanticUsage(response.Usage)
 	pricing, priced := r.Config.GetFullModelPricing(ctx.RequestModel)

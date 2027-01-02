@@ -76,4 +76,8 @@ type TokenUsage struct {
 	InputTokens  int
 	OutputTokens int
 	TotalTokens  int
+	// Model is the model that used the tokens, for a request that calls
+	// several, as a Looper run does; empty is the model it was admitted for. A
+	// limit on one model counts the calls to that model.
+	Model string
 }

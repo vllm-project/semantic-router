@@ -142,6 +142,7 @@ func (r *OpenAIRouter) handleLooperExecution(
 		return r.respondSessionTokensRefused(reqCtx, request.Model, "", refusal), nil
 	}
 
+	ctx = r.withLooperTokenCharge(ctx, reqCtx)
 	ownership := looper.ResolveFinalStageOwnership(looperReq)
 	if r.shouldStreamLooperFinalStage(ownership, reqCtx, request, decision) {
 		return r.handleLooperStreamingDispatch(ctx, looperReq, decision, request.Model, reqCtx)

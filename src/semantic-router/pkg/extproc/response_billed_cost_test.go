@@ -223,7 +223,7 @@ func TestShadowAndLooperHopChargesUseTheBilledCost(t *testing.T) {
 
 	response := decodeBilledCostReply(t, llmprotocol.OpenAIChatV1, billedCostReplies[0].reply, false)
 	router := billedCostRouter(store.NewMemoryStore(1, 0))
-	cost, currency, ok := router.hopCost(&RequestContext{RequestModel: "gpt"}, &response, nil)
+	cost, currency, ok := router.hopCost(&RequestContext{RequestModel: "gpt"}, &response)
 	if !ok || cost != billed || currency != "USD" {
 		t.Fatalf("hop charge = %v %s, %v", cost, currency, ok)
 	}

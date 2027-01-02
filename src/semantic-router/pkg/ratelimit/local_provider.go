@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"sync"
@@ -149,7 +150,15 @@ func refundQuota(charges []quotaCharge) {
 func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 	for i := range l.rules {
 		rule := &l.rules[i]
-		if rule.TokensPerUnit <= 0 || !l.ruleMatches(rule, ctx) {
+		// Check() charged the rules that match the model it admitted.
+		estimated := l.ruleMatches(rule, ctx)
+		used := estimated
+		if usage.Model != "" && modelRule(rule) {
+			call := ctx
+			call.Model = usage.Model
+			used = l.ruleMatches(rule, call)
+		}
+		if rule.TokensPerUnit <= 0 || !estimated && !used {
 			continue
 		}
 
@@ -161,16 +170,19 @@ func (l *LocalLimiter) Report(ctx Context, usage TokenUsage) error {
 		// and one it counted high is refunded, then add the output tokens
 		// that were unknown at Check() time. A response without a prompt
 		// count leaves the estimate as it was charged.
-		delta := int64(usage.OutputTokens)
-		if usage.InputTokens > 0 {
-			delta += int64(usage.InputTokens) - int64(max(0, ctx.TokenCount))
+		var delta int64
+		if used {
+			delta = int64(usage.InputTokens) + int64(usage.OutputTokens)
+		}
+		if estimated && usage.InputTokens > 0 {
+			delta -= int64(max(0, ctx.TokenCount))
 		}
 		if delta != 0 {
 			b := l.lockedBucket(key, int64(rule.TokensPerUnit), rule.Unit)
 			b.adjust(delta, time.Now(), ctx.AdmittedAt)
 			b.mu.Unlock()
 			logging.Debugf("Rate limit report: rule=%s user=%s model=%s input_tokens=%d estimated_input_tokens=%d output_tokens=%d adjustment=%d",
-				rule.Name, ctx.UserID, ctx.Model, usage.InputTokens, ctx.TokenCount, usage.OutputTokens, delta)
+				rule.Name, ctx.UserID, cmp.Or(usage.Model, ctx.Model), usage.InputTokens, ctx.TokenCount, usage.OutputTokens, delta)
 		}
 	}
 	return nil

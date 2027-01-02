@@ -790,6 +790,8 @@ type RequestContext struct {
 	RateLimitCtx         *ratelimit.Context
 	rateLimitReservation *ratelimit.Reservation
 	immediateCharges     ratelimit.LocalCharges
+	// looperTokenCharge charges the calls of the request's Looper run.
+	looperTokenCharge *looperTokenCharge
 
 	// Retention is a deep-clone snapshot of the matched Decision's retention
 	// attribute. The clone owns its own pointer fields so that any later
