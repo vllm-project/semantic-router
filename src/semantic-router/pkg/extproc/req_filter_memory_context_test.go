@@ -124,6 +124,27 @@ func TestMemoryRuntimeInjectsNeutralMessage(t *testing.T) {
 	assert.False(t, diagnostics.MemoryFailOpen)
 }
 
+func TestMemoryRuntimeInjectsOppositeOffsets(t *testing.T) {
+	now := time.Now()
+	const east = "Maintenance window 09:00 UTC+8"
+	const west = "Maintenance window 09:00 UTC-8"
+	router := &OpenAIRouter{
+		Config: &config.RouterConfig{Memory: config.MemoryConfig{InUse: true, Backend: "memory"}},
+		MemoryStore: &receiptMemoryStore{results: []*memory.RetrieveResult{
+			{Memory: &memory.Memory{ID: "east", UserID: "user-1", Content: east, CreatedAt: now}, Score: 0.95},
+			{Memory: &memory.Memory{ID: "west", UserID: "user-1", Content: west, CreatedAt: now}, Score: 0.90},
+		}},
+	}
+	block := &config.MatchConfig{Recall: &config.MatchRecall{TopK: 2}}
+	ctx, request := contextRequestContext(config.ContextPluginConfig{Enabled: true, Sources: []config.ContextSource{{Type: config.ContextSourceMemory, Match: block}}})
+	require.NoError(t, router.retrieveContextSources(ctx, "When are my maintenance windows?", request))
+	require.Len(t, request.Messages, 3)
+	result := request.Messages[2].Content[0].ToolResult
+	require.NotNil(t, result)
+	assert.Contains(t, result.Content[0].Text, east)
+	assert.Contains(t, result.Content[0].Text, west)
+}
+
 type thresholdRecordingMemoryStore struct {
 	noopMemoryStore
 	threshold float32

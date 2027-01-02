@@ -292,11 +292,13 @@ func numericBindingsDiffer(a, b string) bool {
 }
 
 func numericBindings(s string) []string {
-	units := textUnits(s)
+	units := splitTextUnits(s, true)
 	bindings := make([]string, 0)
 	ctx := make([]string, 0)
 	for _, unit := range units {
-		if !isNumericUnit(unit) {
+		// Only negative numbers can have a leading minus, including
+		// numbers with an attached unit such as "-20C".
+		if !isNumericUnit(unit) && !strings.HasPrefix(unit, "-") {
 			ctx = append(ctx, unit)
 			continue
 		}
@@ -328,6 +330,12 @@ func isNumericUnit(unit string) bool {
 // other letters or digits is one unit. Punctuation and whitespace separate
 // units and are not counted.
 func textUnits(s string) []string {
+	return splitTextUnits(s, false)
+}
+
+// Only numeric bindings need the sign. Leave Jaccard and token estimates
+// unchanged, and treat an explicit plus like an unsigned value.
+func splitTextUnits(s string, preserveMinus bool) []string {
 	var units []string
 	var latin strings.Builder
 	flush := func() {
@@ -337,11 +345,21 @@ func textUnits(s string) []string {
 		units = append(units, latin.String())
 		latin.Reset()
 	}
-	for _, r := range strings.ToLower(s) {
+	s = strings.ToLower(s)
+	for i, r := range s {
 		switch {
 		case isCJK(r):
 			flush()
 			units = append(units, string(r))
+		case preserveMinus && (r == '-' || r == '−'):
+			flush()
+			// Keep UTC-8 and -20 distinct from UTC+8 and 20, but
+			// leave separators between digits (dates, ranges) alone.
+			prev, _ := utf8.DecodeLastRuneInString(s[:i])
+			next, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
+			if !unicode.IsDigit(prev) && unicode.IsDigit(next) {
+				latin.WriteByte('-')
+			}
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			latin.WriteRune(r)
 		default:

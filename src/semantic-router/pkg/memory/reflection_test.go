@@ -250,6 +250,42 @@ func TestReflectionGate_DedupKeepsSwappedAmounts(t *testing.T) {
 	}
 }
 
+func TestReflectionGate_DedupSignedNumbers(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b string
+		want int
+	}{
+		{"offsets", "Maintenance window 09:00 UTC+8", "Maintenance window 09:00 UTC-8", 2},
+		{"temperatures", "Keep samples at -20 C", "Keep samples at 20 C", 2},
+		{"identical", "Keep samples at -20 C", "Keep samples at -20 C", 1},
+		{"swapped offsets", "Office A UTC+8 and office B UTC-8", "Office A UTC-8 and office B UTC+8", 2},
+		{"attached unit", "Keep samples at -20C", "Keep samples at 20C", 2},
+		{"explicit plus", "Keep samples at +20 C", "Keep samples at 20 C", 1},
+		{"minus sign", "Keep samples at −20 C", "Keep samples at -20 C", 1},
+		{"date separators", "Due 2026-01-02", "Due 2026/01/02", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The numeric bindings must distinguish facts even at full word overlap.
+			assert.Equal(t, float32(1), wordJaccard(tc.a, tc.b))
+			g := NewReflectionGate(config.MemoryReflectionConfig{}, nil)
+			require.NotNil(t, g)
+
+			now := time.Now()
+			result := g.Filter([]*RetrieveResult{
+				{Memory: &Memory{ID: "first", UserID: "u", ProjectID: "p", Content: tc.a, CreatedAt: now}, Score: 0.95},
+				{Memory: &Memory{ID: "second", UserID: "u", ProjectID: "p", Content: tc.b, CreatedAt: now}, Score: 0.90},
+			})
+			require.Len(t, result, tc.want)
+			assert.Equal(t, "first", result[0].Memory.ID)
+			if tc.want == 2 {
+				assert.Equal(t, "second", result[1].Memory.ID)
+			}
+		})
+	}
+}
+
 func TestTextUnits_PunctuationSplitsLatin(t *testing.T) {
 	assert.Equal(t, []string{"hello", "world"}, textUnits("hello world"))
 	assert.Equal(t, []string{"hello", "world"}, textUnits("hello,world"))
