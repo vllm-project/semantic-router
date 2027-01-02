@@ -435,3 +435,55 @@ func TestClientNetworkNeedsTrustedProxies(t *testing.T) {
 		t.Fatal("two networks got one name")
 	}
 }
+
+func TestAllowLoginDoesNotDuplicateSurvivingFailures(t *testing.T) {
+	proxies, err := ParseTrustedProxies("all")
+	if err != nil {
+		t.Fatalf("ParseTrustedProxies: %v", err)
+	}
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	svc := &Service{
+		signup: &signupState{
+			proxies:    proxies,
+			loginFails: make(map[string][]time.Time),
+			now:        func() time.Time { return now },
+		},
+	}
+	addr := netip.MustParseAddr("198.51.100.7")
+
+	// 4 failures at t=0, 4 failures at t=5m (window is 10m, email limit is 8).
+	for i := 0; i < 4; i++ {
+		svc.failLogin("alice@example.test", addr, true)
+	}
+	now = now.Add(5 * time.Minute)
+	for i := 0; i < 4; i++ {
+		svc.failLogin("alice@example.test", addr, true)
+	}
+
+	// At t=11m, the first 4 failures have expired; only 4 remain in window (< 8).
+	now = now.Add(6 * time.Minute)
+	if !svc.allowLogin("alice@example.test", addr, true) {
+		t.Fatal("first allowLogin unexpectedly throttled with only 4 recent failures")
+	}
+	if !svc.allowLogin("alice@example.test", addr, true) {
+		t.Fatal("second allowLogin falsely throttled after partial-window expiry")
+	}
+
+	// Same partial-window expiry check for the per-network throttle (limit 40).
+	netNow := now.Add(20 * time.Minute)
+	now = netNow
+	for i := 0; i < 20; i++ {
+		svc.failLogin("u"+strconv.Itoa(i)+"@example.test", addr, true)
+	}
+	now = now.Add(5 * time.Minute)
+	for i := 20; i < 40; i++ {
+		svc.failLogin("u"+strconv.Itoa(i)+"@example.test", addr, true)
+	}
+	now = now.Add(6 * time.Minute)
+	if !svc.allowLogin("fresh@example.test", addr, true) {
+		t.Fatal("first network allowLogin unexpectedly throttled with only 20 recent failures")
+	}
+	if !svc.allowLogin("fresh@example.test", addr, true) {
+		t.Fatal("second network allowLogin falsely throttled after partial-window expiry")
+	}
+}
