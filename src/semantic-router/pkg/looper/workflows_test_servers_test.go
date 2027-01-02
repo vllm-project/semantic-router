@@ -2,8 +2,10 @@ package looper
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -55,6 +57,41 @@ func writeWorkflowWorkerAResponse(w http.ResponseWriter, messages []map[string]i
 		return
 	}
 	_, _ = w.Write(workflowToolCallCompletion("worker-a", "call_lookup"))
+}
+
+// newWorkflowAccessListResumeServer plans with plan, pauses worker-a on a tool
+// call and records the prompt of each worker-b call.
+func newWorkflowAccessListResumeServer(t *testing.T, plan string) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var prompts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload := decodeWorkflowRequestPayload(t, r)
+		w.Header().Set("Content-Type", "application/json")
+		switch payload.Model {
+		case "planner":
+			_, _ = w.Write(workflowChatCompletion(payload.Model, plan))
+		case "worker-a":
+			if !payloadHasToolMessage(payload.Messages) {
+				_, _ = w.Write(workflowToolCallCompletion(payload.Model, "call_lookup"))
+				return
+			}
+			_, _ = w.Write(workflowChatCompletion(payload.Model, "LOOKUP OUTPUT"))
+		case "worker-b":
+			mu.Lock()
+			prompts = append(prompts, fmt.Sprint(payload.Messages[len(payload.Messages)-1]["content"]))
+			mu.Unlock()
+			_, _ = w.Write(workflowChatCompletion(payload.Model, "consumer output"))
+		default:
+			_, _ = w.Write(workflowChatCompletion(payload.Model, "final answer"))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), prompts...)
+	}
 }
 
 func newWorkflowToolSchemaServer(t *testing.T) *httptest.Server {
