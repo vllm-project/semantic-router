@@ -341,6 +341,9 @@ func encodeDocument(document *yaml.Node) ([]byte, error) {
 // editor that decodes it into the canonical types: each renamed form in its
 // canonical form, and an error for a removed one.
 func CanonicalConfigBytes(data []byte) ([]byte, error) {
+	if err := requireSingleYAMLDocument(data); err != nil {
+		return nil, err
+	}
 	canonical, _, err := applyConfigForms(data, configForms)
 	return canonical, err
 }
