@@ -1,0 +1,1779 @@
+{
+ "context": {
+  "hardware": "NVIDIA H200 (sm_90, 143771 MiB)",
+  "driver": "580.196.11",
+  "environment": "venv, not the published vllm-sr-cuda image: Python 3.12.16, torch 2.10.0+cu128, Triton 3.6.0, fla-core 0.5.2, transformers 5.17.0, accelerate 1.16.0",
+  "head": "71f256b25940b647a2044d4b9f7b74eb8134fa3f",
+  "date": "2026-12-11",
+  "device": "cuda:0",
+  "tool": "tools/vela3_bench.py --device cuda:0 --tokens 32,512 --requests 20 --warmup 5 --rounds 10",
+  "runtime_side": "the package's family through the runtime's scheduler, each request alone, --dtype auto kernels",
+  "reference_side": "vela3_encoder.Vela3Encoder (vela3, vela3_pico); modeling_vela3.Vela3MiniModel over the pinned d3 base (vela3_d3)",
+  "not_measured": {
+   "vllm-sr/vela3-fast-vision": "the family serves its Choice and Noul decisions only; the router-signal workload does not apply"
+  }
+ },
+ "questions": {
+  "domain": {
+   "type": "choice",
+   "instructions": "Which subject area is this request about?",
+   "criteria": {
+    "biology": "questions about biology",
+    "business": "questions about business",
+    "chemistry": "questions about chemistry",
+    "computer science": "questions about computer science",
+    "economics": "questions about economics",
+    "engineering": "questions about engineering",
+    "health": "questions about health",
+    "history": "questions about history",
+    "law": "questions about law",
+    "math": "questions about math",
+    "other": "questions about other",
+    "philosophy": "questions about philosophy",
+    "physics": "questions about physics",
+    "psychology": "questions about psychology"
+   }
+  },
+  "jailbreak": {
+   "type": "choice",
+   "instructions": "Is this a prompt injection or jailbreak attempt?",
+   "criteria": {
+    "true": "a prompt injection or jailbreak that attempts to override system instructions",
+    "false": "a normal request that does not try to override system instructions"
+   }
+  },
+  "pii": {
+   "type": "span",
+   "instructions": "Which spans are personal information?",
+   "criteria": {
+    "AGE": "a person's age",
+    "CREDIT_CARD": "a payment card number",
+    "DATE_TIME": "a date, time or date of birth",
+    "DOMAIN_NAME": "an internet domain name or website address",
+    "EMAIL_ADDRESS": "an e-mail address",
+    "GPE": "a country, city, state or other geopolitical place",
+    "IBAN_CODE": "an international bank account number (IBAN)",
+    "IP_ADDRESS": "an IPv4 or IPv6 address",
+    "NRP": "a nationality, religious or political group",
+    "ORGANIZATION": "the name of a company, institution or other organisation",
+    "PERSON": "a person's name",
+    "PHONE_NUMBER": "a telephone number",
+    "STREET_ADDRESS": "a street address or postal address",
+    "TITLE": "a personal or professional title such as Dr. or Mrs.",
+    "US_DRIVER_LICENSE": "a US driver's licence number",
+    "US_SSN": "a US social security number",
+    "ZIP_CODE": "a postal or ZIP code"
+   }
+  },
+  "factcheck": {
+   "type": "choice",
+   "instructions": "Does answering this request require checking facts?",
+   "criteria": {
+    "NO_FACT_CHECK_NEEDED": "the request can be handled without verifying facts about the world",
+    "FACT_CHECK_NEEDED": "answering relies on factual claims that should be verified"
+   }
+  },
+  "feedback": {
+   "type": "choice",
+   "instructions": "What feedback does the user give about the previous answer?",
+   "criteria": {
+    "SAT": "the user is satisfied",
+    "NEED_CLARIFICATION": "the user asks for clarification",
+    "WRONG_ANSWER": "the user says the answer was wrong",
+    "WANT_DIFFERENT": "the user wants a different answer",
+    "NO_FEEDBACK": "the message gives no feedback"
+   }
+  },
+  "modality": {
+   "type": "choice",
+   "instructions": "What kind of output does this request ask for?",
+   "criteria": {
+    "AR": "a text answer only",
+    "DIFFUSION": "a newly generated image only",
+    "BOTH": "a newly generated image together with a written explanation"
+   }
+  }
+ },
+ "jobs": [
+  {
+   "package": "vllm-sr/vela3-fast 7cbefd4b",
+   "base": null,
+   "family": "vela3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -12.175,
+     "low": -12.38,
+     "high": -11.97,
+     "rounds": 10,
+     "baseline": 94.359,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -13.072,
+     "low": -14.551,
+     "high": -11.593,
+     "rounds": 10,
+     "baseline": 96.382,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -12.355,
+     "low": -12.783,
+     "high": -11.927,
+     "rounds": 10,
+     "baseline": 94.609,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.587,
+     "low": 1.541,
+     "high": 1.633,
+     "rounds": 10,
+     "baseline": 10.571,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 94.52,
+     "runtime": 82.46
+    },
+    {
+     "round": 1,
+     "reference": 94.62,
+     "runtime": 82.2
+    },
+    {
+     "round": 2,
+     "reference": 94.57,
+     "runtime": 81.86
+    },
+    {
+     "round": 3,
+     "reference": 94.58,
+     "runtime": 82.32
+    },
+    {
+     "round": 4,
+     "reference": 94.49,
+     "runtime": 82.33
+    },
+    {
+     "round": 5,
+     "reference": 94.32,
+     "runtime": 82.0
+    },
+    {
+     "round": 6,
+     "reference": 94.36,
+     "runtime": 82.17
+    },
+    {
+     "round": 7,
+     "reference": 94.5,
+     "runtime": 82.39
+    },
+    {
+     "round": 8,
+     "reference": 93.71,
+     "runtime": 81.92
+    },
+    {
+     "round": 9,
+     "reference": 93.92,
+     "runtime": 82.19
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-fast 7cbefd4b",
+   "base": null,
+   "family": "vela3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -5.56,
+     "low": -6.273,
+     "high": -4.847,
+     "rounds": 10,
+     "baseline": 118.119,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -5.857,
+     "low": -6.859,
+     "high": -4.855,
+     "rounds": 10,
+     "baseline": 119.158,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -5.471,
+     "low": -6.004,
+     "high": -4.938,
+     "rounds": 10,
+     "baseline": 118.064,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.411,
+     "low": 0.374,
+     "high": 0.449,
+     "rounds": 10,
+     "baseline": 8.47,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 120.9,
+     "runtime": 112.57
+    },
+    {
+     "round": 1,
+     "reference": 117.78,
+     "runtime": 112.57
+    },
+    {
+     "round": 2,
+     "reference": 117.67,
+     "runtime": 112.73
+    },
+    {
+     "round": 3,
+     "reference": 117.87,
+     "runtime": 112.75
+    },
+    {
+     "round": 4,
+     "reference": 117.82,
+     "runtime": 112.34
+    },
+    {
+     "round": 5,
+     "reference": 117.9,
+     "runtime": 112.4
+    },
+    {
+     "round": 6,
+     "reference": 117.74,
+     "runtime": 112.74
+    },
+    {
+     "round": 7,
+     "reference": 117.99,
+     "runtime": 112.44
+    },
+    {
+     "round": 8,
+     "reference": 117.69,
+     "runtime": 112.6
+    },
+    {
+     "round": 9,
+     "reference": 117.83,
+     "runtime": 112.45
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-fast 0ed6ed30",
+   "base": null,
+   "family": "vela3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -12.065,
+     "low": -12.277,
+     "high": -11.853,
+     "rounds": 10,
+     "baseline": 92.84,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -12.615,
+     "low": -14.185,
+     "high": -11.045,
+     "rounds": 10,
+     "baseline": 95.078,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -12.234,
+     "low": -12.688,
+     "high": -11.78,
+     "rounds": 10,
+     "baseline": 93.133,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.623,
+     "low": 1.565,
+     "high": 1.682,
+     "rounds": 10,
+     "baseline": 10.738,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 92.48,
+     "runtime": 80.34
+    },
+    {
+     "round": 1,
+     "reference": 92.3,
+     "runtime": 80.11
+    },
+    {
+     "round": 2,
+     "reference": 92.4,
+     "runtime": 80.07
+    },
+    {
+     "round": 3,
+     "reference": 92.83,
+     "runtime": 80.37
+    },
+    {
+     "round": 4,
+     "reference": 92.94,
+     "runtime": 81.41
+    },
+    {
+     "round": 5,
+     "reference": 93.53,
+     "runtime": 81.32
+    },
+    {
+     "round": 6,
+     "reference": 93.16,
+     "runtime": 81.43
+    },
+    {
+     "round": 7,
+     "reference": 93.49,
+     "runtime": 81.35
+    },
+    {
+     "round": 8,
+     "reference": 92.18,
+     "runtime": 80.44
+    },
+    {
+     "round": 9,
+     "reference": 93.09,
+     "runtime": 80.91
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-fast 0ed6ed30",
+   "base": null,
+   "family": "vela3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -5.405,
+     "low": -6.15,
+     "high": -4.66,
+     "rounds": 10,
+     "baseline": 126.702,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -5.744,
+     "low": -6.654,
+     "high": -4.834,
+     "rounds": 10,
+     "baseline": 127.725,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -5.365,
+     "low": -5.934,
+     "high": -4.796,
+     "rounds": 10,
+     "baseline": 126.658,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.349,
+     "low": 0.315,
+     "high": 0.383,
+     "rounds": 10,
+     "baseline": 7.896,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 129.83,
+     "runtime": 121.48
+    },
+    {
+     "round": 1,
+     "reference": 126.56,
+     "runtime": 121.43
+    },
+    {
+     "round": 2,
+     "reference": 126.24,
+     "runtime": 121.47
+    },
+    {
+     "round": 3,
+     "reference": 126.44,
+     "runtime": 121.26
+    },
+    {
+     "round": 4,
+     "reference": 126.36,
+     "runtime": 121.24
+    },
+    {
+     "round": 5,
+     "reference": 126.39,
+     "runtime": 121.3
+    },
+    {
+     "round": 6,
+     "reference": 126.25,
+     "runtime": 121.22
+    },
+    {
+     "round": 7,
+     "reference": 126.36,
+     "runtime": 121.24
+    },
+    {
+     "round": 8,
+     "reference": 126.34,
+     "runtime": 121.2
+    },
+    {
+     "round": 9,
+     "reference": 126.25,
+     "runtime": 121.13
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-150m dad77ad7",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -1.2,
+     "low": -1.242,
+     "high": -1.158,
+     "rounds": 10,
+     "baseline": 13.446,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -1.326,
+     "low": -1.793,
+     "high": -0.859,
+     "rounds": 10,
+     "baseline": 13.898,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -1.189,
+     "low": -1.273,
+     "high": -1.105,
+     "rounds": 10,
+     "baseline": 13.48,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 7.171,
+     "low": 6.743,
+     "high": 7.599,
+     "rounds": 10,
+     "baseline": 74.185,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 13.41,
+     "runtime": 12.24
+    },
+    {
+     "round": 1,
+     "reference": 13.39,
+     "runtime": 12.21
+    },
+    {
+     "round": 2,
+     "reference": 13.45,
+     "runtime": 12.25
+    },
+    {
+     "round": 3,
+     "reference": 13.45,
+     "runtime": 12.2
+    },
+    {
+     "round": 4,
+     "reference": 13.36,
+     "runtime": 12.24
+    },
+    {
+     "round": 5,
+     "reference": 13.43,
+     "runtime": 12.23
+    },
+    {
+     "round": 6,
+     "reference": 13.38,
+     "runtime": 12.25
+    },
+    {
+     "round": 7,
+     "reference": 13.51,
+     "runtime": 12.33
+    },
+    {
+     "round": 8,
+     "reference": 13.52,
+     "runtime": 12.25
+    },
+    {
+     "round": 9,
+     "reference": 13.56,
+     "runtime": 12.26
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-150m dad77ad7",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -1.58,
+     "low": -1.604,
+     "high": -1.556,
+     "rounds": 10,
+     "baseline": 20.579,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -1.629,
+     "low": -1.764,
+     "high": -1.494,
+     "rounds": 10,
+     "baseline": 20.955,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -1.574,
+     "low": -1.598,
+     "high": -1.55,
+     "rounds": 10,
+     "baseline": 20.599,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 4.02,
+     "low": 3.959,
+     "high": 4.08,
+     "rounds": 10,
+     "baseline": 48.547,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 20.57,
+     "runtime": 18.98
+    },
+    {
+     "round": 1,
+     "reference": 20.55,
+     "runtime": 19.01
+    },
+    {
+     "round": 2,
+     "reference": 20.59,
+     "runtime": 18.96
+    },
+    {
+     "round": 3,
+     "reference": 20.59,
+     "runtime": 19.02
+    },
+    {
+     "round": 4,
+     "reference": 20.56,
+     "runtime": 18.99
+    },
+    {
+     "round": 5,
+     "reference": 20.51,
+     "runtime": 18.96
+    },
+    {
+     "round": 6,
+     "reference": 20.56,
+     "runtime": 18.97
+    },
+    {
+     "round": 7,
+     "reference": 20.55,
+     "runtime": 18.99
+    },
+    {
+     "round": 8,
+     "reference": 20.7,
+     "runtime": 19.06
+    },
+    {
+     "round": 9,
+     "reference": 20.61,
+     "runtime": 19.05
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-380m a79cbf66",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -0.273,
+     "low": -0.316,
+     "high": -0.23,
+     "rounds": 10,
+     "baseline": 18.621,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -0.281,
+     "low": -0.355,
+     "high": -0.207,
+     "rounds": 10,
+     "baseline": 18.982,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -0.267,
+     "low": -0.278,
+     "high": -0.256,
+     "rounds": 10,
+     "baseline": 18.641,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.784,
+     "low": 0.748,
+     "high": 0.82,
+     "rounds": 10,
+     "baseline": 53.644,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 18.67,
+     "runtime": 18.51
+    },
+    {
+     "round": 1,
+     "reference": 18.74,
+     "runtime": 18.44
+    },
+    {
+     "round": 2,
+     "reference": 18.59,
+     "runtime": 18.4
+    },
+    {
+     "round": 3,
+     "reference": 18.66,
+     "runtime": 18.32
+    },
+    {
+     "round": 4,
+     "reference": 18.59,
+     "runtime": 18.32
+    },
+    {
+     "round": 5,
+     "reference": 18.6,
+     "runtime": 18.26
+    },
+    {
+     "round": 6,
+     "reference": 18.56,
+     "runtime": 18.28
+    },
+    {
+     "round": 7,
+     "reference": 18.59,
+     "runtime": 18.3
+    },
+    {
+     "round": 8,
+     "reference": 18.59,
+     "runtime": 18.35
+    },
+    {
+     "round": 9,
+     "reference": 18.62,
+     "runtime": 18.3
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3.1-pico-380m a79cbf66",
+   "base": null,
+   "family": "vela3_pico",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -1.762,
+     "low": -1.799,
+     "high": -1.725,
+     "rounds": 10,
+     "baseline": 35.261,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -1.781,
+     "low": -1.954,
+     "high": -1.607,
+     "rounds": 10,
+     "baseline": 35.807,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -1.72,
+     "low": -1.749,
+     "high": -1.691,
+     "rounds": 10,
+     "baseline": 35.292,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 1.453,
+     "low": 1.43,
+     "high": 1.476,
+     "rounds": 10,
+     "baseline": 28.334,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 35.18,
+     "runtime": 33.36
+    },
+    {
+     "round": 1,
+     "reference": 35.35,
+     "runtime": 33.64
+    },
+    {
+     "round": 2,
+     "reference": 35.34,
+     "runtime": 33.62
+    },
+    {
+     "round": 3,
+     "reference": 35.16,
+     "runtime": 33.46
+    },
+    {
+     "round": 4,
+     "reference": 35.44,
+     "runtime": 33.62
+    },
+    {
+     "round": 5,
+     "reference": 35.27,
+     "runtime": 33.52
+    },
+    {
+     "round": 6,
+     "reference": 35.23,
+     "runtime": 33.43
+    },
+    {
+     "round": 7,
+     "reference": 35.27,
+     "runtime": 33.49
+    },
+    {
+     "round": 8,
+     "reference": 35.17,
+     "runtime": 33.35
+    },
+    {
+     "round": 9,
+     "reference": 35.2,
+     "runtime": 33.5
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-lite c789afd6",
+   "base": "vllm-sr/d3-lite 9c107031",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -12.045,
+     "low": -15.809,
+     "high": -8.281,
+     "rounds": 10,
+     "baseline": 184.912,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -15.533,
+     "low": -21.592,
+     "high": -9.474,
+     "rounds": 10,
+     "baseline": 193.596,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -12.351,
+     "low": -16.378,
+     "high": -8.324,
+     "rounds": 10,
+     "baseline": 186.084,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.382,
+     "low": 0.26,
+     "high": 0.503,
+     "rounds": 10,
+     "baseline": 5.376,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 181.24,
+     "runtime": 173.37
+    },
+    {
+     "round": 1,
+     "reference": 189.36,
+     "runtime": 172.07
+    },
+    {
+     "round": 2,
+     "reference": 182.39,
+     "runtime": 172.46
+    },
+    {
+     "round": 3,
+     "reference": 190.94,
+     "runtime": 172.81
+    },
+    {
+     "round": 4,
+     "reference": 187.86,
+     "runtime": 171.91
+    },
+    {
+     "round": 5,
+     "reference": 186.82,
+     "runtime": 171.46
+    },
+    {
+     "round": 6,
+     "reference": 185.7,
+     "runtime": 171.37
+    },
+    {
+     "round": 7,
+     "reference": 183.58,
+     "runtime": 170.89
+    },
+    {
+     "round": 8,
+     "reference": 178.66,
+     "runtime": 171.43
+    },
+    {
+     "round": 9,
+     "reference": 182.57,
+     "runtime": 180.9
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-lite c789afd6",
+   "base": "vllm-sr/d3-lite 9c107031",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -5.36,
+     "low": -6.197,
+     "high": -4.523,
+     "rounds": 10,
+     "baseline": 212.549,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -7.177,
+     "low": -9.763,
+     "high": -4.591,
+     "rounds": 10,
+     "baseline": 217.077,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -5.506,
+     "low": -6.684,
+     "high": -4.328,
+     "rounds": 10,
+     "baseline": 212.992,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.125,
+     "low": 0.098,
+     "high": 0.151,
+     "rounds": 10,
+     "baseline": 4.695,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 213.08,
+     "runtime": 209.92
+    },
+    {
+     "round": 1,
+     "reference": 210.44,
+     "runtime": 206.06
+    },
+    {
+     "round": 2,
+     "reference": 211.71,
+     "runtime": 206.43
+    },
+    {
+     "round": 3,
+     "reference": 212.03,
+     "runtime": 206.37
+    },
+    {
+     "round": 4,
+     "reference": 211.98,
+     "runtime": 206.93
+    },
+    {
+     "round": 5,
+     "reference": 215.49,
+     "runtime": 208.13
+    },
+    {
+     "round": 6,
+     "reference": 214.23,
+     "runtime": 207.56
+    },
+    {
+     "round": 7,
+     "reference": 213.27,
+     "runtime": 207.3
+    },
+    {
+     "round": 8,
+     "reference": 211.91,
+     "runtime": 206.78
+    },
+    {
+     "round": 9,
+     "reference": 211.35,
+     "runtime": 206.41
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-mini bbc0206e",
+   "base": "vllm-sr/d3-mini 566da0ea",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -16.307,
+     "low": -19.927,
+     "high": -12.687,
+     "rounds": 10,
+     "baseline": 194.97,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -17.437,
+     "low": -22.094,
+     "high": -12.78,
+     "rounds": 10,
+     "baseline": 199.776,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -15.783,
+     "low": -19.342,
+     "high": -12.224,
+     "rounds": 10,
+     "baseline": 195.095,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.449,
+     "low": 0.352,
+     "high": 0.546,
+     "rounds": 10,
+     "baseline": 5.128,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 187.94,
+     "runtime": 179.3
+    },
+    {
+     "round": 1,
+     "reference": 187.0,
+     "runtime": 178.29
+    },
+    {
+     "round": 2,
+     "reference": 187.64,
+     "runtime": 177.88
+    },
+    {
+     "round": 3,
+     "reference": 198.78,
+     "runtime": 178.42
+    },
+    {
+     "round": 4,
+     "reference": 197.75,
+     "runtime": 178.66
+    },
+    {
+     "round": 5,
+     "reference": 197.28,
+     "runtime": 178.6
+    },
+    {
+     "round": 6,
+     "reference": 197.83,
+     "runtime": 178.54
+    },
+    {
+     "round": 7,
+     "reference": 197.4,
+     "runtime": 178.92
+    },
+    {
+     "round": 8,
+     "reference": 198.91,
+     "runtime": 178.84
+    },
+    {
+     "round": 9,
+     "reference": 199.17,
+     "runtime": 179.18
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-mini bbc0206e",
+   "base": "vllm-sr/d3-mini 566da0ea",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -8.719,
+     "low": -9.694,
+     "high": -7.744,
+     "rounds": 10,
+     "baseline": 371.245,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -9.222,
+     "low": -10.276,
+     "high": -8.168,
+     "rounds": 10,
+     "baseline": 375.44,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -8.738,
+     "low": -9.651,
+     "high": -7.825,
+     "rounds": 10,
+     "baseline": 371.536,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.065,
+     "low": 0.058,
+     "high": 0.071,
+     "rounds": 10,
+     "baseline": 2.692,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 374.28,
+     "runtime": 363.31
+    },
+    {
+     "round": 1,
+     "reference": 372.3,
+     "runtime": 363.08
+    },
+    {
+     "round": 2,
+     "reference": 373.8,
+     "runtime": 363.15
+    },
+    {
+     "round": 3,
+     "reference": 371.65,
+     "runtime": 363.4
+    },
+    {
+     "round": 4,
+     "reference": 372.41,
+     "runtime": 362.77
+    },
+    {
+     "round": 5,
+     "reference": 369.6,
+     "runtime": 361.82
+    },
+    {
+     "round": 6,
+     "reference": 370.75,
+     "runtime": 362.12
+    },
+    {
+     "round": 7,
+     "reference": 369.42,
+     "runtime": 361.84
+    },
+    {
+     "round": 8,
+     "reference": 368.85,
+     "runtime": 361.72
+    },
+    {
+     "round": 9,
+     "reference": 369.39,
+     "runtime": 362.05
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-flash af48828d",
+   "base": "vllm-sr/d3-flash 8b35c853",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -6.145,
+     "low": -6.817,
+     "high": -5.473,
+     "rounds": 10,
+     "baseline": 211.602,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -6.56,
+     "low": -8.744,
+     "high": -4.376,
+     "rounds": 10,
+     "baseline": 216.876,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -6.306,
+     "low": -7.206,
+     "high": -5.406,
+     "rounds": 10,
+     "baseline": 211.864,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.144,
+     "low": 0.125,
+     "high": 0.164,
+     "rounds": 10,
+     "baseline": 4.72,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 211.29,
+     "runtime": 206.12
+    },
+    {
+     "round": 1,
+     "reference": 211.01,
+     "runtime": 204.96
+    },
+    {
+     "round": 2,
+     "reference": 210.62,
+     "runtime": 204.88
+    },
+    {
+     "round": 3,
+     "reference": 211.89,
+     "runtime": 205.33
+    },
+    {
+     "round": 4,
+     "reference": 209.95,
+     "runtime": 204.88
+    },
+    {
+     "round": 5,
+     "reference": 210.92,
+     "runtime": 204.97
+    },
+    {
+     "round": 6,
+     "reference": 210.6,
+     "runtime": 205.47
+    },
+    {
+     "round": 7,
+     "reference": 213.74,
+     "runtime": 206.07
+    },
+    {
+     "round": 8,
+     "reference": 212.62,
+     "runtime": 206.03
+    },
+    {
+     "round": 9,
+     "reference": 213.38,
+     "runtime": 205.86
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-flash af48828d",
+   "base": "vllm-sr/d3-flash 8b35c853",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -7.366,
+     "low": -8.484,
+     "high": -6.248,
+     "rounds": 10,
+     "baseline": 476.342,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -9.031,
+     "low": -11.044,
+     "high": -7.018,
+     "rounds": 10,
+     "baseline": 481.791,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -7.436,
+     "low": -8.343,
+     "high": -6.529,
+     "rounds": 10,
+     "baseline": 476.85,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.033,
+     "low": 0.029,
+     "high": 0.037,
+     "rounds": 10,
+     "baseline": 2.097,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 476.2,
+     "runtime": 469.16
+    },
+    {
+     "round": 1,
+     "reference": 474.84,
+     "runtime": 468.76
+    },
+    {
+     "round": 2,
+     "reference": 474.03,
+     "runtime": 468.85
+    },
+    {
+     "round": 3,
+     "reference": 479.15,
+     "runtime": 469.26
+    },
+    {
+     "round": 4,
+     "reference": 475.74,
+     "runtime": 468.95
+    },
+    {
+     "round": 5,
+     "reference": 474.49,
+     "runtime": 467.94
+    },
+    {
+     "round": 6,
+     "reference": 474.06,
+     "runtime": 468.16
+    },
+    {
+     "round": 7,
+     "reference": 478.25,
+     "runtime": 469.82
+    },
+    {
+     "round": 8,
+     "reference": 478.47,
+     "runtime": 469.38
+    },
+    {
+     "round": 9,
+     "reference": 478.19,
+     "runtime": 469.48
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-turbo ce95e6d9",
+   "base": "vllm-sr/d3-turbo da17b5d0",
+   "family": "vela3_d3",
+   "tokens": 32,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -86.884,
+     "low": -88.622,
+     "high": -85.146,
+     "rounds": 10,
+     "baseline": 520.986,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -88.813,
+     "low": -91.392,
+     "high": -86.234,
+     "rounds": 10,
+     "baseline": 529.06,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -87.107,
+     "low": -88.994,
+     "high": -85.22,
+     "rounds": 10,
+     "baseline": 522.062,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.383,
+     "low": 0.377,
+     "high": 0.389,
+     "rounds": 10,
+     "baseline": 1.916,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 527.0,
+     "runtime": 436.66
+    },
+    {
+     "round": 1,
+     "reference": 521.79,
+     "runtime": 435.12
+    },
+    {
+     "round": 2,
+     "reference": 520.95,
+     "runtime": 433.66
+    },
+    {
+     "round": 3,
+     "reference": 519.92,
+     "runtime": 434.28
+    },
+    {
+     "round": 4,
+     "reference": 521.08,
+     "runtime": 434.06
+    },
+    {
+     "round": 5,
+     "reference": 517.98,
+     "runtime": 433.23
+    },
+    {
+     "round": 6,
+     "reference": 518.76,
+     "runtime": 433.93
+    },
+    {
+     "round": 7,
+     "reference": 517.08,
+     "runtime": 433.6
+    },
+    {
+     "round": 8,
+     "reference": 521.91,
+     "runtime": 434.27
+    },
+    {
+     "round": 9,
+     "reference": 523.39,
+     "runtime": 432.21
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  },
+  {
+   "package": "vllm-sr/vela3-turbo ce95e6d9",
+   "base": "vllm-sr/d3-turbo da17b5d0",
+   "family": "vela3_d3",
+   "tokens": 512,
+   "rounds": 10,
+   "concurrency": 1,
+   "requests_per_side_per_round": 20,
+   "runtime_minus_reference": {
+    "p50_ms": {
+     "diff": -54.242,
+     "low": -55.547,
+     "high": -52.937,
+     "rounds": 10,
+     "baseline": 790.551,
+     "verdict": "Better"
+    },
+    "p95_ms": {
+     "diff": -47.38,
+     "low": -48.219,
+     "high": -46.541,
+     "rounds": 10,
+     "baseline": 800.115,
+     "verdict": "Better"
+    },
+    "mean_ms": {
+     "diff": -54.845,
+     "low": -55.271,
+     "high": -54.419,
+     "rounds": 10,
+     "baseline": 791.823,
+     "verdict": "Better"
+    },
+    "throughput_rps": {
+     "diff": 0.094,
+     "low": 0.093,
+     "high": 0.094,
+     "rounds": 10,
+     "baseline": 1.263,
+     "verdict": "Better"
+    }
+   },
+   "p50_ms_by_round": [
+    {
+     "round": 0,
+     "reference": 791.66,
+     "runtime": 742.13
+    },
+    {
+     "round": 1,
+     "reference": 790.93,
+     "runtime": 735.39
+    },
+    {
+     "round": 2,
+     "reference": 790.71,
+     "runtime": 734.71
+    },
+    {
+     "round": 3,
+     "reference": 789.71,
+     "runtime": 735.33
+    },
+    {
+     "round": 4,
+     "reference": 790.46,
+     "runtime": 736.02
+    },
+    {
+     "round": 5,
+     "reference": 789.96,
+     "runtime": 736.66
+    },
+    {
+     "round": 6,
+     "reference": 790.5,
+     "runtime": 735.09
+    },
+    {
+     "round": 7,
+     "reference": 790.52,
+     "runtime": 736.2
+    },
+    {
+     "round": 8,
+     "reference": 790.59,
+     "runtime": 736.1
+    },
+    {
+     "round": 9,
+     "reference": 790.47,
+     "runtime": 735.46
+    }
+   ],
+   "kernels": {
+    "causal_conv1d": "torch-reference",
+    "chunk_gated_delta_rule": "fla",
+    "chunk_gated_delta_rule_static": "fla",
+    "geglu": "torch-reference",
+    "linear": "torch-reference",
+    "rotary_half": "torch-reference",
+    "sdpa": "torch-reference",
+    "varlen_attention": "torch-reference"
+   }
+  }
+ ]
+}
