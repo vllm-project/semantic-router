@@ -16,6 +16,7 @@
   "usage": {
     "completion_tokens": 7,
     "completion_tokens_details": {
+      "audio_tokens": 0,
       "reasoning_tokens": 4
     },
     "prompt_tokens": 10,

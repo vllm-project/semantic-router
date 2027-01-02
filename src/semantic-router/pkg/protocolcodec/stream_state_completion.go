@@ -626,7 +626,7 @@ func usageCounts(usage llmprotocol.Usage) []llmprotocol.TokenCount {
 	return []llmprotocol.TokenCount{
 		usage.InputUncached, usage.InputCacheRead, usage.InputCacheWrite,
 		usage.InputCacheWrite5m, usage.InputCacheWrite1h,
-		usage.OutputReasoning, usage.OutputOther, usage.InputTotal, usage.OutputTotal, usage.Total,
+		usage.OutputReasoning, usage.OutputOther, usage.InputTotal, usage.OutputTotal, usage.Total, usage.OutputAudio,
 	}
 }
 
@@ -635,7 +635,7 @@ func usageFromCounts(state llmprotocol.UsageState, counts []llmprotocol.TokenCou
 		State: state, InputUncached: counts[0], InputCacheRead: counts[1], InputCacheWrite: counts[2],
 		InputCacheWrite5m: counts[3], InputCacheWrite1h: counts[4],
 		OutputReasoning: counts[5], OutputOther: counts[6], InputTotal: counts[7],
-		OutputTotal: counts[8], Total: counts[9],
+		OutputTotal: counts[8], Total: counts[9], OutputAudio: counts[10],
 	}
 }
 

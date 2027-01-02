@@ -411,16 +411,18 @@ func (OpenAIResponsesCodec) EncodeResponse(response llmprotocol.Response, envelo
 	if envelope.CanReplay(llmprotocol.OpenAIResponsesV1, response.Generation, policy, true) {
 		return append([]byte(nil), envelope.Response...), nil, nil
 	}
-	if response.Error != nil {
-		body, err := encodeResponsesErrorResource(response, envelope)
-		return body, nil, err
-	}
 	var diagnostics llmprotocol.Diagnostics
+	if response.Error != nil {
+		appendOutputAudioOmission(&diagnostics, policy, envelope.Format, llmprotocol.OpenAIResponsesV1, response.Usage, "usage.")
+		body, err := encodeResponsesErrorResource(response, envelope)
+		return body, diagnostics, err
+	}
 	if len(response.Alternatives) > 0 {
 		if err := appendLossy(&diagnostics, policy, envelope.Format, llmprotocol.OpenAIResponsesV1, "response.alternatives", "Responses has one primary output sequence"); err != nil {
 			return nil, diagnostics, err
 		}
 	}
+	appendOutputAudioOmission(&diagnostics, policy, envelope.Format, llmprotocol.OpenAIResponsesV1, response.Usage, "usage.")
 	wire, err := encodeResponsesSuccessResource(response, envelope)
 	if err != nil {
 		return nil, diagnostics, err

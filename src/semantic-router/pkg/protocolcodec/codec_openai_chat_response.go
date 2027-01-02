@@ -235,6 +235,7 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 		InputCacheWrite: unknownCount(),
 		OutputReasoning: unknownCount(),
 		OutputOther:     unknownCount(),
+		OutputAudio:     unknownCount(),
 		InputTotal:      authoritative(wire.PromptTokens),
 		OutputTotal:     authoritative(wire.CompletionTokens),
 		Total:           authoritative(wire.TotalTokens),
@@ -265,6 +266,9 @@ func decodeChatUsage(wire chatUsageWire) (llmprotocol.Usage, error) {
 	if wire.CompletionTokensDetails != nil {
 		usage.OutputTotal, usage.OutputReasoning, usage.OutputOther = splitOutputUsage(
 			wire.PromptTokens, wire.CompletionTokens, wire.CompletionTokensDetails.ReasoningTokens, wire.TotalTokens, llmprotocol.UsageDerived)
+		if wire.CompletionTokensDetails.AudioTokens != nil {
+			usage.OutputAudio = authoritative(*wire.CompletionTokensDetails.AudioTokens)
+		}
 	}
 	usage.BilledCost = llmprotocol.ProviderBilledCost(wire.TotalCost)
 	return usage, nil
@@ -497,8 +501,10 @@ func encodeChatUsage(usage llmprotocol.Usage) *chatUsageWire {
 			CachedTokens: usage.InputCacheRead.Value, CacheWriteTokens: usage.InputCacheWrite.Value,
 		}
 	}
-	if usage.OutputReasoning.Value != nil {
-		wire.CompletionTokensDetails = &chatCompletionTokensDetailsWire{ReasoningTokens: tokenValue(usage.OutputReasoning)}
+	if usage.OutputReasoning.Value != nil || usage.OutputAudio.Value != nil {
+		wire.CompletionTokensDetails = &chatCompletionTokensDetailsWire{
+			ReasoningTokens: tokenValue(usage.OutputReasoning), AudioTokens: usage.OutputAudio.Value,
+		}
 	}
 	return wire
 }

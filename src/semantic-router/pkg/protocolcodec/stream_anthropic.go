@@ -934,6 +934,7 @@ func (encoder *anthropicStreamEncoder) encodeAnthropicCompletion(
 	second, err := encodeSSE(stopEvent.Type, stopEvent)
 	var diagnostics llmprotocol.Diagnostics
 	appendAnthropicPartialOutputOmission(&diagnostics, encoder.policy, encoder.context.Source, *event.Usage)
+	appendOutputAudioOmission(&diagnostics, encoder.policy, encoder.context.Source, encoder.context.Target, *event.Usage, "stream.usage.")
 	return [][]byte{first, second}, diagnostics, err
 }
 

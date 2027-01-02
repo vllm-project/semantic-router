@@ -366,6 +366,7 @@ func (encoder *responsesStreamEncoder) responsesCompletionWire(
 		Response: &response,
 	}
 	var diagnostics llmprotocol.Diagnostics
+	appendOutputAudioOmission(&diagnostics, encoder.policy, encoder.context.Source, encoder.context.Target, *event.Usage, "stream.usage.")
 	if err := applyResponsesStopReason(&response, event.StopReason, encoder.context.Source, encoder.policy, &diagnostics); err != nil {
 		return responsesEventWire{}, diagnostics, err
 	}
@@ -389,13 +390,15 @@ func (encoder *responsesStreamEncoder) responsesFailureWire(
 	}
 	response.Output = output
 	response.Error = &responsesErrorWire{Code: responsesErrorCode(event.Error), Message: event.Error.Message}
+	var diagnostics llmprotocol.Diagnostics
 	if event.Usage != nil && event.Usage.State == llmprotocol.UsageAvailable {
 		response.Usage = encodeResponsesUsage(*event.Usage)
+		appendOutputAudioOmission(&diagnostics, encoder.policy, encoder.context.Source, encoder.context.Target, *event.Usage, "stream.usage.")
 	}
 	return responsesEventWire{
 		Type:     "response.failed",
 		Response: &response,
-	}, nil, nil
+	}, diagnostics, nil
 }
 
 func (encoder *responsesStreamEncoder) encodeResponsesTransportFailure(event llmprotocol.Event) ([][]byte, error) {
