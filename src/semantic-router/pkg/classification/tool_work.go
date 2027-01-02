@@ -193,26 +193,51 @@ func (s shellStep) names(file string) bool {
 	return file != "" && slices.ContainsFunc(s.words, func(word string) bool { return path.Base(word) == path.Base(file) })
 }
 
+// Only a separate option argument needs another word. For example, -n
+// takes an adjustment for nice, but is a standalone flag for sudo.
+var wrapperValueOptions = map[string]map[string]bool{
+	"nice":    toolNames("-n", "--adjustment"),
+	"sudo":    toolNames("-u", "--user", "-g", "--group", "-D", "--chdir", "-p", "--prompt", "-T", "--command-timeout"),
+	"timeout": toolNames("-k", "--kill-after", "-s", "--signal"),
+	"env":     toolNames("-u", "--unset", "-C", "--chdir"),
+	"stdbuf":  toolNames("-i", "--input", "-o", "--output", "-e", "--error"),
+	"xargs":   toolNames("-n", "--max-args", "-P", "--max-procs", "-I", "-L", "-s", "--max-chars", "-d", "--delimiter"),
+	"time":    toolNames("-f", "--format", "-o", "--output"),
+}
+
+func wrappedCommand(wrapper string, args []string) []string {
+	takesValue := wrapperValueOptions[wrapper]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		option := args[0]
+		args = args[1:]
+		if option == "--" {
+			break
+		}
+		if takesValue[option] && len(args) > 0 {
+			args = args[1:]
+		}
+	}
+	if wrapper == "timeout" && len(args) > 0 && isDuration(args[0]) {
+		args = args[1:]
+	}
+	return args
+}
+
 // work is what a step does: the files it writes, "" for one of the work that it
 // changes in place, and whether it runs something. What a program prints into a
 // file is its output and no edit.
 func (s shellStep) work() (edits []string, runs bool) {
 	words := s.words
 	for len(words) > 0 {
-		word := words[0]
-		switch {
-		case wrappers[word]:
-			words = words[1:]
-			// timeout's limit, nice's level and the options of either.
-			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || word == "timeout" && isDuration(words[0])) {
-				words = words[1:]
-			}
-			continue
-		case isAssignment(word):
+		if isAssignment(words[0]) {
 			words = words[1:]
 			continue
 		}
-		break
+		wrapper := path.Base(words[0])
+		if !wrappers[wrapper] {
+			break
+		}
+		words = wrappedCommand(wrapper, words[1:])
 	}
 	if len(words) == 0 {
 		return s.writes, false

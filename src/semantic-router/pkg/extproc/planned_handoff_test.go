@@ -132,6 +132,8 @@ func TestAToolLoopStaysUntilItsWorkIsUnderWay(t *testing.T) {
 		"failing tests":              {testHandoff, []step{edit(), failedTests, edit(), passedTests}, "strong strong strong strong fast(handoff)"},
 		"edited and run in one":      {testHandoff, []step{edit(), bash("ls"), bash("sed -i s/a/b/ a.go && go test ./...")}, "strong strong strong fast(handoff)"},
 		"no handoff on the decision": {"null", []step{edit(), edit(), bash("make"), bash("make")}, "strong strong strong strong strong"},
+		"nice wraps a read":          {testHandoff, []step{edit(), edit(), bash("nice -n 10 ls"), bash("nice -n 10 make")}, "strong strong strong strong fast(handoff)"},
+		"sudo wraps a read":          {testHandoff, []step{edit(), edit(), bash("sudo -u dev ls"), bash("sudo -u dev go test ./...")}, "strong strong strong strong fast(handoff)"},
 		"ten turns without a number": {"{to: fast}", append([]step{edit(), edit()}, slices.Repeat([]step{bash("make")}, 8)...), strings.Repeat("strong ", 10) + "fast(handoff)"},
 	} {
 		t.Run(name, func(t *testing.T) {
