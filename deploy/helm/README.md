@@ -165,7 +165,8 @@ A model PVC that one node mounts at a time (`ReadWriteOnce` or `ReadWriteOncePod
 can deadlock a rolling update: Kubernetes starts the new Router Pod before it
 stops the old one, the new Pod can only run where the claim is attached, and if
 that node has no room for a second Router the rollout never progresses (a
-waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, and a
+waiting `helm upgrade` then times out). So a `ReadWriteOncePod` claim, including
+a data PVC with `data.persistence.accessMode: ReadWriteOncePod`, and a
 chart-created model PVC (`ReadWriteOnce` by default) on a single replica (one
 replica with autoscaling off, or an autoscaler capped at `maxReplicas: 1`), use
 the `Recreate` Deployment strategy. The Router is

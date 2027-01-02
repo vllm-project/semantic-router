@@ -1,7 +1,7 @@
 ---
 title: "MOBIUS-1 (30B)"
 sidebar_label: "MOBIUS-1 (30B)"
-sidebar_position: 2
+sidebar_position: 6
 description: "MOBIUS-1 (30B), one decision model for text, images, PDFs and video."
 custom_edit_url: null
 ---

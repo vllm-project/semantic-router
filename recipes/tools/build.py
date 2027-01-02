@@ -34,6 +34,7 @@ ID = {"type": "string", "pattern": r"^[a-z][a-z0-9.-]*$"}
 DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
 SEMVER = {"type": "string", "pattern": r"^\d+\.\d+\.\d+$"}
 ENV_NAME = {"type": "string", "pattern": r"^[A-Z][A-Z0-9_]*$"}
+MODEL_ID = {"type": "string", "pattern": r"^[\w.-]+/[\w.-]+$"}
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -90,6 +91,7 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
         "additionalProperties": {"type": "array", "minItems": 1, "items": STRING},
     }
     verification = {"enum": tax["verification"]}
+    precision = {"precision": {"enum": tax["precisions"]}}
     checks = [c["id"] for c in tax["support_checks"]]
     support_check = _obj(
         ["status"],
@@ -106,16 +108,6 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
             ),
         },
     )
-    question_types = {
-        "type": "array",
-        "items": {"enum": tax["question_types"]},
-        "uniqueItems": True,
-    }
-    modalities = {
-        "type": "array",
-        "items": {"enum": tax["modalities"]},
-        "uniqueItems": True,
-    }
 
     def head(schema_id: str, title: str) -> dict[str, str]:
         return {
@@ -192,12 +184,11 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                         },
                     ),
                     "decision_model": _obj(
-                        ["default", "judgment"],
+                        ["default"],
                         {
                             "default": _obj(
                                 ["cpu", "gpu"], {"cpu": STRING, "gpu": STRING}
-                            ),
-                            "judgment": ID,
+                            )
                         },
                     ),
                     "ladder": {"type": "array", "minItems": 1, "items": step},
@@ -306,6 +297,8 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                             "title": STRING,
                             "slug": ID,
                             "provider": STRING,
+                            "tagline": STRING,
+                            "size": {"type": "string", "pattern": r"^[0-9.]+[MB]$"},
                             "description": STRING,
                             "date_added": DATE,
                             "date_updated": DATE,
@@ -318,10 +311,7 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                     "model": _obj(
                         ["model_id", "family", "install"],
                         {
-                            "model_id": {
-                                "type": "string",
-                                "pattern": r"^[\w.-]+/[\w.-]+$",
-                            },
+                            "model_id": MODEL_ID,
                             "family": {
                                 "enum": [
                                     f["id"] for f in tax["decision_model_families"]
@@ -348,7 +338,17 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                             for p in platforms
                         },
                     ),
-                    "variants": {"type": "object", "required": ["default"]},
+                    # The model's formats: the default is model.model_id itself, each other one a model id of its own.
+                    "variants": {
+                        "type": "object",
+                        "required": ["default"],
+                        "properties": {"default": _obj(["precision"], precision)},
+                        "propertyNames": ID,
+                        "additionalProperties": _obj(
+                            ["precision", "model_id"],
+                            {**precision, "model_id": MODEL_ID},
+                        ),
+                    },
                     "records": {
                         "type": "array",
                         "items": _obj(
@@ -366,31 +366,16 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
                                     "items": {"enum": hardware},
                                     "uniqueItems": True,
                                 },
+                                # The formats it measured; without it, the default.
+                                "variants": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": ID,
+                                    "uniqueItems": True,
+                                },
                             },
                         ),
                     },
-                },
-            ),
-        },
-        "judgment-set": {
-            **head("judgment-set", "vLLM-SR System One judgment set"),
-            **_obj(
-                ["schema", "id", "title", "summary", "requires", "request"],
-                {
-                    "schema": {"const": "vllm-sr/judgment-set/v1"},
-                    "id": ID,
-                    "title": STRING,
-                    "summary": STRING,
-                    "description": STRING,
-                    "requires": _obj(
-                        ["question_types", "modalities"],
-                        {
-                            "question_types": question_types,
-                            "modalities": modalities,
-                            "spans": {"type": "boolean"},
-                        },
-                    ),
-                    "request": {"type": "object", "required": ["questions"]},
                 },
             ),
         },
@@ -423,34 +408,70 @@ def schemas(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
     }
 
 
-def facts(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
-    """Each decision model's facts from the runtime catalogs, by slug."""
-    tree = tree or compose.default()
+def catalog() -> dict[str, Any]:
+    """The runtime catalog's models by model id, read the way the Supported models pages read them."""
     sys.path.insert(0, str(REPO / "tools" / "docs"))
     import generate_model_pages as pages  # noqa: PLC0415 - after the path insert
 
-    by_repo = {m.repo: m for m in pages.load_models()}
+    return {m.repo: m for m in pages.load_models()}
+
+
+def names_format(text: str, precision: str) -> bool:
+    """Whether a record names a format, FP8 say, as a word of its own."""
+    return re.search(rf"(?<!\w){re.escape(precision)}(?!\w)", text, re.I) is not None
+
+
+def tested_on(doc: dict[str, Any], variant: str) -> list[str]:
+    """The hardware the runs behind a format ran on: the records that list it, and for the default those that list
+    none."""
+    return list(
+        dict.fromkeys(
+            hardware
+            for record in doc.get("records") or []
+            if variant in (record.get("variants") or ["default"])
+            for hardware in record.get("hardware") or []
+        )
+    )
+
+
+def facts(tree: compose.Recipes | None = None) -> dict[str, dict[str, Any]]:
+    """Each decision model's facts from the runtime catalog, by slug. What the formats share stands once; under
+    ``variants``, each format's own: its model id, revision and memory, the device classes the runtime has reference
+    answers for, and the hardware its records ran on."""
+    tree = tree or compose.default()
+    by_repo = catalog()
     out = {}
     for slug, doc in tree.decision_models.items():
-        model = by_repo.get(doc["model"]["model_id"])
-        if model is None:
-            raise compose.RecipeError(
-                f"decision model {slug!r} is not in the runtime catalog"
-            )
-        classes = sorted(
-            {key.partition("@")[0].split(":")[0] for key in model.references}
-        )
+        variants = {}
+        for name, model_id in compose.variant_ids(doc).items():
+            model = by_repo.get(model_id)
+            if model is None:
+                what = "" if name == "default" else f"'s {name} variant {model_id}"
+                raise compose.RecipeError(
+                    f"decision model {slug!r}{what} is not in the runtime catalog"
+                )
+            variants[name] = {
+                "model_id": model.repo,
+                "precision": doc["variants"][name]["precision"],
+                "revision": model.revision,
+                "device_memory_gib": model.memory,
+                "reference_device_classes": sorted(
+                    {key.partition("@")[0].split(":")[0] for key in model.references}
+                ),
+                "tested_on": tested_on(doc, name),
+                "docs_page": f"model-runtime/supported-models/{model.family_dir}/{model.page}",
+            }
+        model = by_repo[doc["model"]["model_id"]]
         out[slug] = {
-            "model_id": model.repo,
-            "revision": model.revision,
+            **variants["default"],
             "parameters": model.parameters,
             "backbone": model.backbone,
-            "device_memory_gib": model.memory,
             "question_types": list(model.question_types),
+            # What it answers on the System One API besides, which no routing rule asks.
+            "api_question_types": list(model.editorial.get("api_question_types") or []),
             "modalities": list(model.modalities),
             "spans": list(model.span_heads),
-            "reference_device_classes": classes,
-            "docs_page": f"model-runtime/supported-models/{model.family_dir}/{model.page}",
+            "variants": variants,
         }
     return out
 
@@ -490,10 +511,8 @@ def index(tree: compose.Recipes | None = None) -> dict[str, Any]:
         header["card"] = _first_paragraph(directory / "README.md")
         header["changelog"] = _changelog(directory / "CHANGELOG.md")
         header["decisions"] = len(recipe["recipe"]["decisions"])
+        header["asks"] = compose.question_types(recipe)
         routing.append(header)
-    judgments = [
-        compose._load(p) for p in sorted((root / "judgments").glob("*/judgment.yaml"))
-    ]
     providers: dict[str, dict[str, Any]] = {}
     for doc in tree.decision_models.values():
         provider = providers.setdefault(
@@ -514,7 +533,6 @@ def index(tree: compose.Recipes | None = None) -> dict[str, Any]:
                 tree.decision_models.values(), facts(tree).values(), strict=True
             )
         ],
-        "judgments": judgments,
         "harnesses": [
             {**doc, "level": tree.support_level(hid)}
             for hid, doc in tree.harnesses.items()

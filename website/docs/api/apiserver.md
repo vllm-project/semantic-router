@@ -468,6 +468,12 @@ Deleting a file first detaches it from every vector store it is attached to,
 so its chunks stop answering searches. If a detach fails, the delete returns
 `500` and the file and its attachments stay, so the delete can be retried.
 
+For vector store searches, set `filters.file_id` to a single file ID or a
+list such as `["file_a", "file_b"]`. Vector and hybrid searches restrict
+the candidates to those files before selecting the top results. Omit the
+filter to search all files. An empty list, blank ID or non-string entry
+returns HTTP 400.
+
 ## Discover and inspect plugins
 
 `GET /api/v1/plugins` projects the canonical plugin registry, including each

@@ -62,15 +62,15 @@ func TestExtProcDispatchesCodexToolLoopToChatBackend(t *testing.T) {
 				dropped[diagnostic.Field] = true
 			}
 		}
-		if !dropped["client_metadata"] || !dropped["include"] {
-			t.Fatalf("turn %d did not report the dropped fields: %+v", turn+1, ctx.ProtocolDiagnostics)
+		if dropped["client_metadata"] || !dropped["include"] {
+			t.Fatalf("turn %d must report the reasoning it can't get, and not its own bookkeeping: %+v", turn+1, ctx.ProtocolDiagnostics)
 		}
 	}
 }
 
 // Codex CLI 0.163 attaches internal_chat_message_metadata_passthrough to every
-// input message. The first turn must still pass ingress, and the field must be
-// reported and never reach the backend.
+// input message. The first turn must still pass ingress, and the field must
+// never reach the backend. No backend reads it, so nothing is reported.
 func TestExtProcDispatchesCodex0163FirstTurnToChatBackend(t *testing.T) {
 	raw, err := os.ReadFile("../protocolcodec/testdata/clients/codex-cli-0.163.0-first-turn.json")
 	if err != nil {
@@ -100,14 +100,9 @@ func TestExtProcDispatchesCodex0163FirstTurnToChatBackend(t *testing.T) {
 	if strings.Contains(string(dispatch), "internal_chat_message_metadata_passthrough") {
 		t.Fatalf("dispatch forwarded the Codex item metadata: %s", dispatch)
 	}
-	reported := false
 	for _, diagnostic := range ctx.ProtocolDiagnostics {
-		if diagnostic.Action == llmprotocol.DiagnosticDropped &&
-			diagnostic.Field == "input[].internal_chat_message_metadata_passthrough" {
-			reported = true
+		if strings.HasSuffix(diagnostic.Field, "metadata_passthrough") {
+			t.Fatalf("the client's own bookkeeping was reported as a loss: %+v", diagnostic)
 		}
-	}
-	if !reported {
-		t.Fatalf("the dropped item metadata was not reported: %+v", ctx.ProtocolDiagnostics)
 	}
 }

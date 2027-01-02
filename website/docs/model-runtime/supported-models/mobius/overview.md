@@ -24,7 +24,13 @@ vllm-sr serve vllm-sr/mobius-1 -e --platform rocm
 
 | Model | Parameters | Answers | Spans | Reads | Device memory |
 | --- | --- | --- | --- | --- | --- |
+| [MOBIUS-1 Flash](./mobius-1-flash) | 8.39B | choice, noul, score, set | — | text, image, video | 24 GiB |
+| [MOBIUS-1 Flash FP8](./mobius-1-flash-fp8) | 8.39B | choice, noul, score, set | — | text, image, video | 16 GiB |
+| [MOBIUS-1 Flash INT4](./mobius-1-flash-int4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
+| [MOBIUS-1 Flash NVFP4](./mobius-1-flash-nvfp4) | 8.39B | choice, noul, score, set | — | text, image, video | 12 GiB |
 | [MOBIUS-1 (30B)](./mobius-1) | 28.4B | choice, noul, score, set | — | text, image, video | 72 GiB |
+| [MOBIUS-1 (30B) FP8](./mobius-1-fp8) | 28.4B | choice, noul, score, set | — | text, image, video | 48 GiB |
+| [MOBIUS-1 (30B) INT4](./mobius-1-int4) | 28.4B | choice, noul, score, set | — | text, image, video | 32 GiB |
 
 <!-- END GENERATED MODEL TABLE -->
 
@@ -35,6 +41,11 @@ reference answers recorded for AMD Instinct MI300X and MI325X (gfx942) at
 every load. The runtime agrees with the model's own code as closely as that
 code agrees with itself across its kernel settings and batch sizes
 ([parity record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-parity.md)).
+
+**mobius-1-FP8** and **mobius-1-INT4** are the same model on a smaller GPU, with
+the same six extension packages. Each is built in with a pin and reference
+answers of its own, and gives BF16's answer in 99 of 100 cases in FP8 and 98 in INT4
+([record](https://github.com/vllm-project/semantic-router/blob/main/src/model-runtime/docs/records/rocm-mobius-1-formats.md)).
 
 :::note Spans in routing rules
 MOBIUS-1 answers `span` questions with labels on the System One API, but it has
@@ -145,3 +156,17 @@ A request over a limit is refused with its reason; nothing is truncated. The
 reasons `mobius/1.0` adds: `control_token`, `pdf_format`, `pdf_encrypted`,
 `pdf_pages` and `pages_invalid` on a request, and `parts_required` and
 `no_text` on a question.
+
+## MOBIUS-1 Flash beside MOBIUS-1 (30B)
+
+MOBIUS-1 Flash is the small one of the family: 9B on a Loop Transformer. It takes the same requests and gives the same kinds of answers as the larger MOBIUS-1, so a client of one works with the other. What is different:
+
+| | MOBIUS-1 Flash | MOBIUS-1 (30B) |
+| --- | --- | --- |
+| Device memory | 24 GiB in BF16, 16 in FP8, 12 in INT4 or NVFP4 | 72 GiB in BF16, 48 in FP8, 32 in INT4 |
+| Layers a question goes through | 44: 32 layers of weights, twelve of them twice | each layer once |
+| Questions listed in front of the input | up to 64, none in longer requests | up to 128 |
+| Pictures | small ones are enlarged to about 1.6 million pixels | read at their own size |
+| What a verify marks | follows its decision: nothing if backed, at least one part if not | marks and decision are independent |
+
+Guides: [Many questions at once](./many-questions.md) · [The six extensions](./extensions.md) · [Evidence first, answer last](./evidence-and-answer.md) · [Pictures, PDFs and clips](./pictures-and-clips.md) · [Small cards](./small-cards.md)

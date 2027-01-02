@@ -17,7 +17,7 @@ import torch
 from PIL import Image
 from vllm_srun.config import ModelConfig, ServeConfig
 from vllm_srun.errors import PackageError
-from vllm_srun.families.mobius import family
+from vllm_srun.families.mobius import family, images, mobius_media
 from vllm_srun.families.mobius.images import lanczos_available
 from vllm_srun.families.mobius.prompt import BOS, IMAGE, IMAGE_END, IMAGE_START
 from vllm_srun.plugins.base import SurfaceRequest
@@ -165,6 +165,33 @@ def test_answers_read_the_image(runtime: Runtime) -> None:
     )
 
 
+def test_a_request_lowers_the_size_its_images_are_read_at(runtime: Runtime) -> None:
+    """``options.max_image_pixels`` reads a picture as one its caller has shrunk; a value out of range and an option
+    the model does not read are refused."""
+
+    def body(picture: str, **options: Any) -> dict[str, Any]:
+        asset = {"type": "image", "data_base64": picture}
+        return {
+            "state": "<0>",
+            "questions": QUESTIONS,
+            "assets": {"<0>": asset},
+            "options": options,
+        }
+
+    large = png(1, 200, 120)
+    with Image.open(io.BytesIO(base64.b64decode(large))) as image:
+        buffer = io.BytesIO()
+        mobius_media.cap(image, 3136, "PNG").save(buffer, format="PNG")
+    shrunk = base64.b64encode(buffer.getvalue()).decode()
+    status, lowered = call(runtime, body(large, max_image_pixels=3136))
+    assert status == 200, lowered
+    assert lowered["answers"] == call(runtime, body(shrunk))[1]["answers"]
+    assert lowered["answers"] != call(runtime, body(large))[1]["answers"]
+    for options in ({"max_image_pixels": 100}, {"max_image_pixel": 3136}):
+        status, refused = call(runtime, body(large, **options))
+        assert status == 400 and "max_image_pixels" in refused["error"]["message"]
+
+
 def test_states_with_equal_text_and_other_images_stay_apart(runtime: Runtime) -> None:
     """Two entries whose text and token IDs are equal but whose images differ are two states in one forward."""
     shared = assets(1, 2)
@@ -276,7 +303,7 @@ def test_without_lanczos_the_model_loads_its_text_and_still_counts_its_weights(
             verify(*args, **kwargs), loaded_parameters=pinned
         ),
     )
-    monkeypatch.setattr(family, "lanczos_available", lambda: False)
+    monkeypatch.setattr(images, "lanczos_available", lambda: False)
     text = Runtime(ServeConfig(models=(ModelConfig(model=package, device="cpu"),)))
     if missing:
         with pytest.raises(PackageError, match="without its vision tower"):
