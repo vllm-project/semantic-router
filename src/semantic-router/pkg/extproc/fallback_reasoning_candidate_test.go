@@ -15,6 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/fallback"
@@ -203,6 +204,18 @@ func (v *viewer) says(t *testing.T, call servedCall) string {
 		record.ReasoningMode, record.ReasoningEffort, record.ReasoningEffortSource, regexp.MustCompile(`fallback;[^,]*(, )?`).ReplaceAllString(call.header.Get("x-vsr-warnings"), ""))
 }
 
+// asIfWhole is what a model was asked, without the stream that a model that takes over or
+// is tried again is asked for where its client wants a whole answer.
+func asIfWhole(t *testing.T, body []byte) string {
+	t.Helper()
+	for _, member := range []string{"stream", "stream_options"} {
+		var err error
+		body, err = sjson.DeleteBytes(body, member)
+		require.NoError(t, err)
+	}
+	return string(body)
+}
+
 // A model gets the request that it would get as the first: what a decision wrote for
 // the one that failed is no wish of the client's. And it is reported as the first, not
 // as the one that failed.
@@ -263,7 +276,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 			first.headers = traced
 			for _, wish := range slices.Concat(anyone, next.more) {
 				asked, _, call := first.ask(t, wish.client, wish.asks, false)
-				want[wish] = answer{string(asked.Body), first.says(t, call)}
+				want[wish] = answer{asIfWhole(t, asked.Body), first.says(t, call)}
 				require.NotRegexp(t, `"" by "\w`, want[wish].says) // an effort that isn't there comes from nobody
 			}
 			for _, failed := range []string{"claude" + thinksNot, "claude" + thinksMuch, "gpt" + thinksNot, "gpt" + thinksMuch, "plain"} {
@@ -288,7 +301,7 @@ func TestAFallbackIsAskedLikeTheFirst(t *testing.T) {
 					for _, wish := range slices.Concat(anyone, next.more) {
 						t.Run(fmt.Sprintf("%s %s, %s {%s}, %s, %s %s", route.policy, route.plugins, wish.client, wish.asks, next.ref, failed, way), func(t *testing.T) {
 							asked, _, call := v.ask(t, wish.client, wish.asks, false)
-							require.JSONEq(t, want[wish].asked, string(asked.Body))
+							require.JSONEq(t, want[wish].asked, asIfWhole(t, asked.Body))
 							require.Equal(t, want[wish].says, v.says(t, call))
 						})
 					}
@@ -380,7 +393,7 @@ func TestAModelIsAskedAgainLikeTheFirst(t *testing.T) {
 						require.Equal(t, 1, routerRoutingMemories.order.Len())
 						memory, err := sessionpolicy.Decode([]byte(routerRoutingMemories.order.Front().Value.(*sessionMemoEntry).value))
 						require.NoError(t, err)
-						return string(got.Body), fmt.Sprintf("%s, remembered %q %q", v.says(t, call), memory.Current.Model, memory.Current.Effort)
+						return asIfWhole(t, got.Body), fmt.Sprintf("%s, remembered %q %q", v.says(t, call), memory.Current.Model, memory.Current.Effort)
 					}
 					want, wantSays := ask(first)
 					got, says := ask(v)

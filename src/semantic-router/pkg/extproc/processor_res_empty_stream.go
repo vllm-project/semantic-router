@@ -68,7 +68,8 @@ func (hold *contentHold) pass(ctx *RequestContext, response *ext_proc.Processing
 		return response
 	}
 	hold.frames = append(hold.frames, clientStreamBytes(response, part)...)
-	if !endOfStream && !ctx.StreamingAborted && (ctx.SemanticStreamState == nil || !ctx.SemanticStreamState.sawAnswer) {
+	state := ctx.SemanticStreamState
+	if !endOfStream && !ctx.StreamingAborted && (state == nil || !state.sawAnswer && state.failed == nil) {
 		return heldStreamPart(hold.keepalive(ctx, time.Now()))
 	}
 	frames := hold.frames

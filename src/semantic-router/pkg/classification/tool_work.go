@@ -228,7 +228,7 @@ func (s shellStep) work() (edits []string, runs bool) {
 	case program == "tee":
 		return arguments, false
 	case program == "patch", program == "apply_patch", program == "git" && (sub == "apply" || sub == "am"):
-		changes = patchesWork(script)
+		changes = !previewsPatch(program, sub, words[1:]) && patchesWork(script)
 	case (program == "sed" || program == "perl") && slices.ContainsFunc(words[1:], inPlace.MatchString):
 		// The file was there before, so one that a loop's variable names counts.
 		changes = isWork(strings.TrimPrefix(last, "$"))
@@ -243,6 +243,24 @@ func (s shellStep) work() (edits []string, runs bool) {
 		edits = []string{""}
 	}
 	return edits, runs
+}
+
+// previewsPatch checks the original words because arguments omits options.
+// After "--" even a word like "--check" names a file.
+func previewsPatch(program, sub string, words []string) bool {
+	if end := slices.Index(words, "--"); end >= 0 {
+		words = words[:end]
+	}
+	switch {
+	case program == "patch":
+		return slices.Contains(words, "--dry-run")
+	case program == "git" && sub == "apply":
+		// --apply asks Git to write even when checking or printing a report.
+		return !slices.Contains(words, "--apply") && slices.ContainsFunc(words, func(word string) bool {
+			return word == "--check" || word == "--stat" || word == "--numstat" || word == "--summary"
+		})
+	}
+	return false
 }
 
 // A script on the command line, in Python or for Node, writes a file with one of
@@ -374,6 +392,9 @@ func shellSteps(command string, depth int) []shellStep {
 			step.piped = c == '|'
 			i++
 		default:
+			if c == '<' { // An input redirect can touch an option, as in patch --dry-run<fix.patch.
+				endWord()
+			}
 			word.WriteByte(c)
 			inWord = true
 			i++
