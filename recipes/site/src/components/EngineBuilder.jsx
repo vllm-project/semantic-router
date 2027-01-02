@@ -7,10 +7,9 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Command, Field, RunSteps, RunSection, Segmented, Select, StateIcon, StepItem, TITLE } from "@/components/ui";
 import { Logo } from "@/components/Logo";
-import { INSTALL } from "@/lib/router";
 import { STATES, byBrand, hardwareOption, hardwareState } from "@/lib/hardware";
 import { formatQuery, withFormat } from "@/lib/formats";
-import { exampleRequest, readiness, requestExamples, serveCommand } from "@/lib/engine";
+import { engineInstallCommand, exampleRequest, readiness, requestExamples, serveCommand } from "@/lib/engine";
 import { engineSelection, maxReplicas, readQuery } from "@/lib/selection";
 import { SITE } from "@/lib/site";
 
@@ -89,7 +88,15 @@ export function EngineBuilder({ data, initial }) {
               options={replicas.map((n) => ({ id: n, label: n === "1" ? "1 replica" : `${n} replicas` }))} />
           )}
         >
-          <StepItem n={1} title="Install vllm-sr" summary="It runs the decision model in the Router's image."><Command code={INSTALL} label="Copy: Install vllm-sr" /></StepItem>
+          <StepItem
+            n={1}
+            title="Install vllm-sr"
+            summary={sel.target === "kubernetes"
+              ? "It installs the CLI to deploy the Engine with Helm."
+              : "It runs the decision model in the Router's image."}
+          >
+            <Command code={engineInstallCommand(sel.target)} label="Copy: Install vllm-sr" />
+          </StepItem>
           <StepItem
             n={2}
             title={`Serve ${dm.title}`}
