@@ -180,3 +180,10 @@ func Combine(groups ...[]string) []string {
 func BaselineCases() []string {
 	return append([]string(nil), BaselineRouterContract...)
 }
+
+// BaselineSuites lists the qualification scopes accepted by testcases.InScope
+// by name; the empty suite resolves to "standard". The list is documentation
+// for callers that enumerate the suite layer (the E2E audit); testcases.InScope
+// does not read it, so a suite added here without scope logic, or the reverse,
+// is caught by TestBaselineSuitesEnumerateTheAcceptedScopes.
+var BaselineSuites = []string{"p0", "standard", "full"}
