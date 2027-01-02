@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,19 +25,25 @@ type memoryListener struct {
 	once    sync.Once
 }
 
+// memoryDomain ends the address of every memoryListener.
+const memoryDomain = ".memory.test:80"
+
 var (
-	memoryListeners sync.Map // by address
+	memoryListeners sync.Map // by address, until closed
 	memoryAddresses atomic.Int64
 )
 
 func init() {
 	dial := modelservice.DialRuntime
 	modelservice.DialRuntime = func(ctx context.Context, network, address string) (net.Conn, error) {
-		listener, ok := memoryListeners.Load(address)
-		if !ok {
-			return dial(ctx, network, address)
+		if listener, ok := memoryListeners.Load(address); ok {
+			return listener.(*memoryListener).dial(ctx)
 		}
-		return listener.(*memoryListener).dial(ctx)
+		if strings.HasSuffix(address, memoryDomain) {
+			// A dial after Close: refuse it, as a name lookup would leave the bubble.
+			return nil, net.ErrClosed
+		}
+		return dial(ctx, network, address)
 	}
 }
 
@@ -75,7 +82,7 @@ func (l *memoryListener) Addr() net.Addr { return &net.UnixAddr{Name: l.address,
 // has to run in a synctest bubble.
 func serveInMemory(t *testing.T, handler http.Handler) string {
 	t.Helper()
-	listener := &memoryListener{address: fmt.Sprintf("runtime-%d.test:80", memoryAddresses.Add(1)), conns: make(chan net.Conn), closed: make(chan struct{})}
+	listener := &memoryListener{address: fmt.Sprintf("runtime-%d%s", memoryAddresses.Add(1), memoryDomain), conns: make(chan net.Conn), closed: make(chan struct{})}
 	memoryListeners.Store(listener.address, listener)
 	server := &http.Server{Handler: handler} // #nosec G112 -- a test's own client in memory
 	go func() { _ = server.Serve(listener) }()

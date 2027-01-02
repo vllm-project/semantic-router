@@ -42,7 +42,7 @@ func protectionAgentID(ctx *RequestContext, cfg config.RouterLearningProtectionC
 		}
 	}
 	if agentID == "" && cfg.HeaderName("agent") == "" {
-		if _, child, childHeader := openCodeSubagentSessions(ctx); child != "" {
+		if _, _, child, childHeader := openCodeSubagentSessions(ctx); child != "" {
 			return child, childHeader
 		}
 		if child := antigravitySubagent(ctx); child != "" {

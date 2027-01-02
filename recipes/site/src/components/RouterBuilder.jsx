@@ -7,10 +7,10 @@ import { ArrowRight, Download, Link2 } from "lucide-react";
 import { Command, CopyButton, Disclosure, Field, RunSteps, RunSection, Segmented, Select, StateIcon, StepItem, TITLE } from "@/components/ui";
 import { DecisionTable, RecipeMap } from "@/components/RecipeMap";
 import { Logo } from "@/components/Logo";
-import { STATES, byBrand, hardwareOption, hardwareState, runsOn } from "@/lib/hardware";
+import { STATES, byBrand, hardwareOption, hardwareState } from "@/lib/hardware";
 import { modelLogo, modelTitle } from "@/lib/logos";
 import {
-  SITE_URL, configFile, decisionModelFor, fitNote, recipePath, recipeQuery, recommendations,
+  SITE_URL, configFile, decisionModelFor, eligibleDecisionModels, fitNote, recipePath, recipeQuery, recommendations,
   routerSteps, vllmRecipeUrl,
 } from "@/lib/router";
 import { readQuery, routerSelection } from "@/lib/selection";
@@ -19,12 +19,11 @@ const QUERY_KEYS = ["style", "decision_model", "hardware", "harness"];
 
 export function RouterBuilder({ data, initial, children }) {
   const [sel, setSel] = useState(initial);
-  const [switched, setSwitched] = useState(null);
   useEffect(() => {
     const opened = routerSelection(data, readQuery(QUERY_KEYS));
     setSel(opened);
-    // A link with a style's old id: the address becomes the link with its new one.
-    if (opened.styleRenamedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
+    // Keep the address in sync with any substitution made when opening a link.
+    if (opened.styleRenamedFrom || opened.switchedFrom) window.history.replaceState(null, "", `${recipePath(data.recipe.id)}?${recipeQuery(data, opened)}`);
   }, [data]);
 
   // Commands always carry the production link; the CLI reads only its path and query.
@@ -32,13 +31,10 @@ export function RouterBuilder({ data, initial, children }) {
   const choose = (patch) => {
     const next = { ...sel, ...patch };
     if (patch.pack) delete next.styleRenamedFrom;
-    setSwitched(null);
-    // New hardware the decision model doesn't run on moves it to one that does, and says so.
-    const was = data.decisionModels[next.dm];
-    const now = data.hardware[next.hw];
-    if (patch.hw && !runsOn(was, now)) {
-      setSwitched({ from: was?.title, note: hardwareState(was, now).reason || fitNote(was, now) });
-      next.dm = decisionModelFor(data, patch.hw);
+    delete next.switchedFrom;
+    if (patch.hw) {
+      next.dm = decisionModelFor(data, patch.hw, sel.dm);
+      if (sel.dm && next.dm !== sel.dm) next.switchedFrom = sel.dm;
     }
     setSel(next);
     if (patch.target) return;
@@ -49,7 +45,10 @@ export function RouterBuilder({ data, initial, children }) {
   const hw = data.hardware[sel.hw];
   const pack = data.packs[sel.pack];
   const state = hardwareState(dm, hw, data.hardware);
-  const steps = sel.target === "kubernetes" ? result.kubernetes : result.docker;
+  const fitting = eligibleDecisionModels(data, sel.hw);
+  const hidden = Object.keys(data.decisionModels).length - fitting.length;
+  const previous = data.decisionModels[sel.switchedFrom];
+  const steps = sel.target === "kubernetes" ? result?.kubernetes : result?.docker;
 
   return (
     <>
@@ -75,39 +74,46 @@ export function RouterBuilder({ data, initial, children }) {
             />
           </Field>
           <Field label="Decision model">
-            <Select
+            {dm ? <Select
               label="Decision model"
               value={sel.dm}
               onChange={(id) => choose({ dm: id })}
               className="w-full"
-              groups={byFamily(Object.values(data.decisionModels).filter((m) => runsOn(m, hw))).map(([family, list]) => ({
+              groups={byFamily(fitting).map(([family, list]) => ({
                 label: family,
                 options: list.map((m) => ({
                   id: m.id,
                   label: [m.title, m.isNew ? "new" : null, m.parameters, m.id === data.recipe.decisionModelDefaults?.[hw?.platform === "cpu" ? "cpu" : "gpu"] ? "default" : null].filter(Boolean).join(" · "),
                 })),
               }))}
-            />
-            <p className="mt-3 flex gap-2.5 text-small text-muted-foreground" aria-live="polite">
+            /> : <p>None available</p>}
+            {dm && <p className="mt-3 flex gap-2.5 text-small text-muted-foreground" aria-live="polite">
               <StateIcon state={state.state} size={16} className="mt-[3px]" />
               <span>
                 <span className={state.state === "verified" ? "text-verified" : "text-foreground"}>{STATES[state.state].label}{state.state === "verified" ? ` on ${hw?.displayName}` : ""}.</span>{" "}
-                {state.reason ? `${state.reason}. ` : ""}{switched ? `Switched from ${switched.from}: ${switched.note.replace(/\.$/, "")}.` : fitNote(dm, hw)}
+                {state.reason ? `${state.reason}. ` : ""}{previous ? `Switched from ${previous.title} to ${dm.title}. ${hardwareState(previous, hw).reason || fitNote(previous, hw)}` : fitNote(dm, hw)}
+                {hidden > 0 && <span className="block mt-1">{hidden} {hidden === 1 ? "model is" : "models are"} unavailable on {hw?.displayName}.</span>}
               </span>
-            </p>
+            </p>}
           </Field>
           <Field label="Your agent">
             <Agents harnesses={data.recipe.harnesses.map((id) => data.harnesses[id]).filter(Boolean)} value={sel.harness} onChange={(harness) => choose({ harness })} />
           </Field>
         </>
       )}>
-        <RunSteps target={sel.target} onTarget={(target) => choose({ target })} aside={<CopyButton text={result.link} label="Copy the link to this setup" icon={Link2} />}>
-          {steps.map((step, i) => <Step key={`${sel.target}-${step.id}`} n={i + 1} step={step} />)}
-        </RunSteps>
-        <p className="mt-14 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border pt-7 text-[15px]">
-          <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-2 font-semibold text-accent-text hover:underline"><Download size={16} aria-hidden /> config.yaml with the defaults</a>
-          <span className="text-muted-foreground"><code className="font-mono text-[13.5px]">vllm-sr recipe export &apos;&lt;link&gt;&apos;</code> writes it for this setup.</span>
-        </p>
+        {result ? (
+          <>
+            <RunSteps target={sel.target} onTarget={(target) => choose({ target })} aside={<CopyButton text={result.link} label="Copy the link to this setup" icon={Link2} />}>
+              {steps.map((step, i) => <Step key={`${sel.target}-${step.id}`} n={i + 1} step={step} />)}
+            </RunSteps>
+            <p className="mt-14 flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-border pt-7 text-[15px]">
+              <a href={configFile(data.recipe.id)} download="config.yaml" className="inline-flex items-center gap-2 font-semibold text-accent-text hover:underline"><Download size={16} aria-hidden /> config.yaml with the defaults</a>
+              <span className="text-muted-foreground"><code className="font-mono text-[13.5px]">vllm-sr recipe export &apos;&lt;link&gt;&apos;</code> writes it for this setup.</span>
+            </p>
+          </>
+        ) : (
+          <p role="status">No decision model can run on {hw?.displayName}. Choose different hardware to get a launch command.</p>
+        )}
       </RunSection>
 
       <div className="wrap py-24 lg:py-32">

@@ -58,6 +58,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
 - AMD GPU (ROCm) (`rocm`)
 

@@ -1,4 +1,4 @@
-"""Fused Triton kernels for the element-wise ops of Qwen3.5 / Qwen3 decoder layers and ModernBERT (ROCm gfx942, gfx1201).
+"""Fused Triton kernels for the element-wise ops of Qwen3.5 / Qwen3 decoder layers and ModernBERT (ROCm gfx942, gfx1201, gfx1151).
 
 Each kernel computes exactly what the eager decoder layer computes under BF16
 autocast, bit for bit: FP32 residual stream and norms, BF16 wherever the eager
@@ -15,7 +15,7 @@ per lane, then a lane tree; rows of 128 use 32 lanes), and ``torch.rsqrt``,
 which is correctly rounded on ROCm, is reproduced through FP64. That order
 holds for the row counts the engine runs (padded batches are multiples of 8
 tokens); the ROCm accelerator registers these kernels on ``rocm.FUSED_ARCHS``.
-On a wave32 GPU (RDNA4, gfx1201) ATen reduces a row with 32 lanes of four
+On a wave32 GPU (gfx1201, gfx1151) ATen reduces a row with 32 lanes of four
 accumulators, and with two waves, the upper added to the lower first, when a
 call has 8 rows or fewer (``wave_size``, ``row_threads``). The released
 packages' runtime ships the gfx942 kernels (its ``decision2/fast_kernels.py``).

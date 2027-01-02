@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
@@ -46,10 +47,11 @@ func (r *OpenAIRouter) reserveRateLimit(ctx *RequestContext, model string) *ext_
 }
 
 func (r *OpenAIRouter) finishRateLimitCheck(ctx *RequestContext, limitContext ratelimit.Context, decision *ratelimit.Decision, err error) *ext_proc.ProcessingResponse {
+	model := cmp.Or(limitContext.Model, limitContext.NamedModel)
 	if err != nil {
 		logging.ComponentErrorEvent("extproc", "rate_limit_check_failed", map[string]interface{}{
 			"request_id": ctx.RequestID,
-			"model":      limitContext.Model,
+			"model":      model,
 			"error":      err.Error(),
 		})
 		return r.createRateLimitResponse(decision)
@@ -57,7 +59,7 @@ func (r *OpenAIRouter) finishRateLimitCheck(ctx *RequestContext, limitContext ra
 	if decision != nil && !decision.Allowed {
 		logging.ComponentEvent("extproc", "rate_limit_rejected", map[string]interface{}{
 			"request_id":         ctx.RequestID,
-			"model":              limitContext.Model,
+			"model":              model,
 			"provider":           decision.Provider,
 			"remaining":          decision.Remaining,
 			"user_scope_present": limitContext.UserID != "",
@@ -103,10 +105,16 @@ func (r *OpenAIRouter) buildRateLimitContext(ctx *RequestContext, selectedModel 
 		userHeader = r.Config.Authz.Identity.GetUserIDHeader()
 		groupsHeader = r.Config.Authz.Identity.GetUserGroupsHeader()
 	}
+	namedModel := ""
+	// Any other name is only text of the client's: the Router answers it itself.
+	if selectedModel == "" && requestBypassesRouting(ctx) && r.servesModel(ctx.RequestModel) {
+		namedModel = ctx.RequestModel
+	}
 	return ratelimit.Context{
 		UserID:     ctx.Headers[userHeader],
 		Groups:     splitRateLimitGroups(ctx.Headers[groupsHeader]),
 		Model:      selectedModel,
+		NamedModel: namedModel,
 		Headers:    ctx.Headers,
 		TokenCount: rateLimitTokenCount(ctx),
 	}

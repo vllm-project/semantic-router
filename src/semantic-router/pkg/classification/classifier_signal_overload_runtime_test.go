@@ -114,13 +114,25 @@ func harmAnswer(state, id string, question api.Question) (api.Answer, bool) {
 // busyRuntime, each decisions state taking perState.
 func busyRuntimeClassifier(t *testing.T, document string, perState time.Duration) (*Classifier, *runtimetest.Runtime, *busyRuntime) {
 	t.Helper()
+	busy := &busyRuntime{}
+	classifier, fake := inMemoryClassifier(t, document, perState, harmAnswer, func(next http.Handler) http.Handler {
+		busy.next = next
+		return busy
+	})
+	return classifier, fake, busy
+}
+
+// inMemoryClassifier serves document from a fake vela3-turbo that answers as
+// answer says, behind wrap, each decisions state taking perState. Its
+// connections are in memory, so it runs in a synctest bubble.
+func inMemoryClassifier(t *testing.T, document string, perState time.Duration, answer func(state, id string, question api.Question) (api.Answer, bool), wrap func(http.Handler) http.Handler) (*Classifier, *runtimetest.Runtime) {
+	t.Helper()
 	cfg, err := config.ParseYAMLBytes([]byte(document))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	fake := runtimetest.New(runtimetest.Model{ID: "primary", Family: presets.FamilyVela3D3, MaxInputTokens: 32_768, Answer: harmAnswer})
-	busy := &busyRuntime{next: fake.Handler()}
-	attached := map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Endpoint: serveInMemory(t, busy), Model: "primary"}}
+	fake := runtimetest.New(runtimetest.Model{ID: "primary", Family: presets.FamilyVela3D3, MaxInputTokens: 32_768, Answer: answer})
+	attached := map[string]config.ModelDeployment{"primary": {Provider: config.ModelRuntimeProvider, Endpoint: serveInMemory(t, wrap(fake.Handler())), Model: "primary"}}
 	manager := modelservice.NewManager()
 	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
 	lease, err := manager.AcquireDeployments(attached)
@@ -143,7 +155,7 @@ func busyRuntimeClassifier(t *testing.T, document string, perState time.Duration
 	}
 	primeAttachedDeploymentCards(t, runtime, cfg)
 	fake.SetStateTime(perState)
-	return classifier, fake, busy
+	return classifier, fake
 }
 
 // stateRead is one state a decisions call read: its size and the questions

@@ -48,6 +48,7 @@ serving:
     device: cuda:0
     replicas: true
     validated_on:
+    - dgx_spark_gb10
     - rtx_4090
 variants:
   default:
@@ -60,6 +61,11 @@ records:
   hardware:
   - cpu
   - mi325x
+- source: src/model-runtime/docs/records/d3-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
 - source: src/model-runtime/docs/records/cuda-rtx4090-decision3-parity.md
   platforms:
   - nvidia

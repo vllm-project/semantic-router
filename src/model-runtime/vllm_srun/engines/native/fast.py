@@ -870,10 +870,10 @@ class Masks:
     the form SDPA turns the eager boolean mask into: BF16 (the autocast query
     dtype), 0 where allowed and -inf elsewhere, its rows padded to a multiple of
     ``MASK_ALIGN`` so the memory-efficient kernel needs no re-padding.
-    """
 
-    def __init__(self) -> None:
-        self.causal: dict[tuple[int, Any], torch.Tensor] = {}
+    No mask is kept for the next forward: a [T, T] mask per length can fill the
+    device, and one that a captured graph reads could never be freed.
+    """
 
     def build(
         self, attention_mask: torch.Tensor, padded: bool
@@ -881,12 +881,9 @@ class Masks:
         if not padded:
             return {"full": None, "linear": None}
         length = attention_mask.shape[1]
-        key = (length, attention_mask.device)
-        causal = self.causal.get(key)
-        if causal is None:
-            causal = self.causal[key] = torch.ones(
-                length, length, dtype=torch.bool, device=attention_mask.device
-            ).tril()
+        causal = torch.ones(
+            length, length, dtype=torch.bool, device=attention_mask.device
+        ).tril()
         allowed = causal[None, None] & attention_mask.bool()[:, None, None, :]
         stride = -(-length // MASK_ALIGN) * MASK_ALIGN
         additive = torch.zeros(
@@ -915,7 +912,6 @@ class NoncausalMasks(Masks):
     """
 
     def __init__(self, unmasked_above: int | None = None):
-        super().__init__()
         self.unmasked_above = unmasked_above
 
     def build(
@@ -1057,9 +1053,10 @@ class Graphs:
         padded = any(n != length for n in lengths)
         gate = self.gate
         groups = gate.indices(rows, input_ids.device) if gate is not None else ()
+        key = self._key(rows, length, padded, groups)
         if gate is None or not groups:
             return self.run(
-                (rows, length, padded),
+                key,
                 (input_ids, attention_mask),
                 lambda ids, mask: self.eager(ids, mask, padded),
                 rows * length,
@@ -1074,11 +1071,26 @@ class Graphs:
                 return self.eager(ids, mask, padded)
 
         return self.run(
-            (rows, length, padded, tuple((name, len(index)) for name, index in groups)),
+            key,
             (input_ids, attention_mask, *(index for _, index in groups)),
             gated,
             rows * length,
         )
+
+    @staticmethod
+    def _key(
+        rows: int,
+        length: int,
+        padded: bool,
+        groups: Sequence[tuple[str, torch.Tensor]],
+    ) -> Hashable:
+        shape = (rows, length, padded)
+        return (*shape, tuple((n, len(i)) for n, i in groups)) if groups else shape
+
+    def admits_rows(self, rows: int, length: int, padded: bool) -> bool:
+        """``admits`` for padded rows of this shape with the adapters the gate has on."""
+        groups = self.gate.indices(rows, torch.device("cpu")) if self.gate else ()
+        return self.admits(self._key(rows, length, padded, groups), rows * length)
 
     def run(
         self,

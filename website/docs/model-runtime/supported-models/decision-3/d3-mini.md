@@ -1,7 +1,7 @@
 ---
 title: "d3-mini"
 sidebar_label: "d3-mini"
-sidebar_position: 6
+sidebar_position: 7
 description: "A 4B Decision 3.0 model for your own questions about text, images and video, and the base of vela3-mini."
 custom_edit_url: null
 ---
@@ -58,6 +58,7 @@ Each time it loads, the model compares its answers with the reference
 answers recorded for its revision. They are recorded for:
 
 - CPU (`cpu`)
+- NVIDIA GB10 (sm_121) (`cuda:sm_121`)
 - NVIDIA Ada (sm_89) (`cuda:sm_89`)
 - Ascend NPU (`npu`)
 - Ascend 950DT (`npu:Ascend950DT`)

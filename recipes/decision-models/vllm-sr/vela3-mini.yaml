@@ -13,7 +13,7 @@ meta:
   description: 'Vela 3.0 on d3-mini: more accuracy than vela3-lite, with the built-in questions still on trained adapters
     and spans.'
   date_added: '2026-10-14'
-  date_updated: '2026-12-24'
+  date_updated: '2026-12-25'
   tasks:
   - decision
   hardware:
@@ -46,11 +46,17 @@ serving:
     device: cuda:0
     replicas: true
     validated_on:
+    - dgx_spark_gb10
     - rtx_4090
 variants:
   default:
     precision: bf16
 records:
+- source: src/model-runtime/docs/records/vela3-d3-gb10.md
+  platforms:
+  - nvidia
+  hardware:
+  - dgx_spark_gb10
 - source: src/model-runtime/docs/records/vela3-d3-parity.md
   platforms:
   - cpu
