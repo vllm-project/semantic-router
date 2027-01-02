@@ -44,6 +44,9 @@ func decodeOpenAITransportError(
 	policy llmprotocol.Policy,
 	format llmprotocol.WireFormat,
 ) (llmprotocol.TransportError, llmprotocol.Diagnostics, error) {
+	if object, google := googleTransportErrorObject(body); google {
+		return decodeGoogleTransportError(object, policy, format)
+	}
 	if plainOpenAITransportError(body) {
 		return decodeOpenAIPlainTransportError(body, policy, format)
 	}
