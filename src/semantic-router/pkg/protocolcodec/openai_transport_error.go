@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
 )
@@ -25,9 +24,11 @@ type openAITransportErrorDetailWire struct {
 
 // openAIFlatTransportErrorWire is the error vLLM releases sent before the
 // nested envelope: the details at the top level, beside "object": "error".
+// Some flat envelopes omit the type. Keep its presence separate from its
+// value so explicitly null, empty or malformed types still fail validation.
 type openAIFlatTransportErrorWire struct {
 	Object  string           `json:"object"`
-	Type    string           `json:"type"`
+	Type    json.RawMessage  `json:"type"`
 	Code    *openAIErrorCode `json:"code"`
 	Message string           `json:"message"`
 	Param   *string          `json:"param"`
@@ -50,10 +51,17 @@ func decodeOpenAITransportError(
 	var wire openAITransportErrorWire
 	var unknownFields []string
 	var err error
+	missingFlatType := false
 	if flatOpenAITransportError(body) {
 		var flat openAIFlatTransportErrorWire
 		_, unknownFields, err = decodeProviderWireTolerant(body, &flat, policy)
-		wire.Error = &openAITransportErrorDetailWire{Type: flat.Type, Code: flat.Code, Message: flat.Message, Param: flat.Param}
+		wire.Error = &openAITransportErrorDetailWire{Code: flat.Code, Message: flat.Message, Param: flat.Param}
+		missingFlatType = len(flat.Type) == 0
+		if err == nil && !missingFlatType {
+			if typeErr := json.Unmarshal(flat.Type, &wire.Error.Type); typeErr != nil {
+				err = llmprotocol.NewError(llmprotocol.ErrorUpstreamUnavailable, "invalid_upstream_json", "upstream response JSON is invalid", typeErr)
+			}
+		}
 	} else {
 		_, unknownFields, err = decodeProviderWireTolerant(body, &wire, policy)
 	}
@@ -70,7 +78,15 @@ func decodeOpenAITransportError(
 			nil,
 		)
 	}
-	if err := validateTransportErrorDetails(wire.Error.Type, wire.Error.Message); err != nil {
+	// A flat error without a type can still carry useful provider details.
+	// Its category comes from a recognized code, or defaults to unavailable;
+	// the transport edge that knows the HTTP status can refine that category.
+	if missingFlatType {
+		err = validateTransportErrorMessage(wire.Error.Message)
+	} else {
+		err = validateTransportErrorDetails(wire.Error.Type, wire.Error.Message)
+	}
+	if err != nil {
 		return llmprotocol.TransportError{}, diagnostics, err
 	}
 	code, parameter := "", ""
@@ -105,11 +121,8 @@ func decodeOpenAIPlainTransportError(
 	}
 	var diagnostics llmprotocol.Diagnostics
 	appendUnknownFieldDiagnostics(&diagnostics, policy, format, unknownFields)
-	if strings.TrimSpace(wire.Error) == "" {
-		return llmprotocol.TransportError{}, diagnostics, invalidProviderResponse(
-			"upstream_error_message_required",
-			"upstream transport error details require a non-empty message",
-		)
+	if err := validateTransportErrorMessage(wire.Error); err != nil {
+		return llmprotocol.TransportError{}, diagnostics, err
 	}
 	return llmprotocol.TransportError{Error: &llmprotocol.ProtocolError{
 		Category:       decodeProviderErrorCategory(),
