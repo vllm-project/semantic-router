@@ -140,7 +140,7 @@ func routeAgentRequest(
 		SemanticRequest: &request,
 	}
 	maps.Copy(ctx.Headers, extra)
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	if err != nil {
 		t.Fatalf("performDecisionEvaluation() error = %v", err)
 	}

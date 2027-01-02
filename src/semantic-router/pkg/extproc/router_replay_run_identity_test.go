@@ -45,7 +45,7 @@ func recordRunCall(t *testing.T, router *OpenAIRouter, requestHeaders map[string
 	_, immediate := router.prepareProtocolRequest(body, ctx)
 	require.Nil(t, immediate)
 	if format == llmprotocol.OpenAIResponsesV1 {
-		ctx.ResponseObjectState = &ResponseObjectState{SessionTrackingID: sessionTrackingStandalonePrefix + "resp_" + requestHeaders["thread-id"]}
+		ctx.ResponseObjectState = &ResponseObjectState{SessionTrackingID: sessionTrackingLineagePrefix + "resp_" + requestHeaders["thread-id"]}
 	}
 	ctx.RouterReplayPluginConfig = router.Config.EffectiveRouterReplayConfig(nil)
 	router.startRouterReplay(ctx, "vllm-sr/auto", "qwen", "all")

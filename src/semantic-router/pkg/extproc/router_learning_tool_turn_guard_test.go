@@ -126,7 +126,7 @@ func routeGuardedTurn(t *testing.T, router *OpenAIRouter, session string, messag
 		Headers:         map[string]string{"x-vsr-session-id": session},
 		SemanticRequest: &request,
 	}
-	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", extractSignalConversationHistory(&request), ctx)
+	decision, _, _, model, err := router.performDecisionEvaluation("vllm-sr/auto", liveConversationHistory(router, ctx), ctx)
 	if err != nil {
 		return agentTurn{ctx: ctx}, err
 	}

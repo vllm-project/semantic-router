@@ -50,7 +50,15 @@ func heldFailoverKey(owner string) sessionMemoKey {
 // next instruction drops it on whichever Router serves that, and another
 // Router's copy must not outlive the drop.
 func readHeldFailover(key sessionMemoKey, ttl time.Duration, now time.Time) (heldFailover, bool) {
-	entry, ok := routerHeldFailovers.getStored(key, ttl, now)
+	return decodeHeldFailover(routerHeldFailovers.getStored(key, ttl, now))
+}
+
+// heldFailoverOf reads owner's note while the request is routed.
+func (r *OpenAIRouter) heldFailoverOf(ctx *RequestContext, owner string) (heldFailover, bool) {
+	return decodeHeldFailover(routerHeldFailovers.getStoredFor(ctx, heldFailoverKey(owner), r.sessionMemoTTL(), time.Now()))
+}
+
+func decodeHeldFailover(entry sessionMemoEntry, ok bool) (heldFailover, bool) {
 	if !ok {
 		return heldFailover{}, false
 	}
@@ -101,9 +109,10 @@ func (r *OpenAIRouter) noteHeldTurn(owner *sessiontelemetry.SessionDecisionParam
 // request, of the same protection owner and user, starts a new instruction.
 // The session changes hands only from the model the fallback handed it to,
 // and only while the instruction's decision is still its last. The first
-// request of a compacted conversation goes on with the instruction under the
-// turn its compacted history counts, and a turn the agent's harness wrote
-// goes on with it under a turn of its own: the note moves to that turn.
+// request of a compacted conversation, and a tool turn whose history was
+// rewritten, go on with the instruction under the turn their new history
+// counts, and a turn the agent's harness wrote goes on with it under a turn of
+// its own: the note moves to that turn.
 func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classification.ConversationFacts) {
 	cfg := r.Config.RouterLearning.Protection
 	if ctx.learningPreview != nil || !r.Config.RouterLearning.Enabled || !cfg.EffectiveEnabled() {
@@ -113,14 +122,14 @@ func (r *OpenAIRouter) restoreHeldModel(ctx *RequestContext, facts classificatio
 	if !ok {
 		return
 	}
-	owner := config.RoutingNamespaceKey(ctx.Routing.RecipeName(), identity.memoryKey)
+	owner := sessionStateKey(ctx, identity.memoryKey)
 	key := heldFailoverKey(owner)
 	ttl, now := r.sessionMemoTTL(), time.Now()
-	noted, ok := readHeldFailover(key, ttl, now)
+	noted, ok := r.heldFailoverOf(ctx, owner)
 	if !ok || noted.User != extractUserID(ctx) || noted.DecisionTurn == facts.TurnIndex+1 {
 		return
 	}
-	if ctx.continuesCompaction() || ctx.harnessTurn() {
+	if ctx.continuesCompaction() || ctx.harnessTurn() || ctx.answersInstruction(noted.DecisionTurn) {
 		noted.DecisionTurn = facts.TurnIndex + 1
 		if value, err := json.Marshal(noted); err == nil {
 			routerHeldFailovers.put(key, string(value), noted.Held.Model, ttl, now)

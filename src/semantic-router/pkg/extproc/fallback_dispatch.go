@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -24,6 +24,7 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/modelruntime/connector"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/logging"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/observability/metrics"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/pluginruntime"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/principal"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/protocolcodec"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/routerreplay"
@@ -47,6 +48,25 @@ func (r *OpenAIRouter) candidateReasoningChoice(ctx *RequestContext, candidateMo
 		return false
 	}
 	return r.decisionReasoningChoice(ctx, candidateModel) && r.unstatedReasoningOffReason(ctx, candidateModel) == ""
+}
+
+// noteReasoningChoice is candidateReasoningChoice for a model that is about to be asked:
+// it notes the choice, and why it is off where the decision wants it on, for the trace.
+func (r *OpenAIRouter) noteReasoningChoice(ctx *RequestContext, ref config.ModelRef) bool {
+	model := candidateModelIdentity(ref)
+	wanted := r.decisionReasoningChoice(ctx, model)
+	if ref.UseReasoning != nil {
+		wanted = *ref.UseReasoning
+	}
+	ctx.VSRReasoningMode, ctx.VSRReasoningReason = "off", ""
+	if wanted {
+		ctx.VSRReasoningReason = r.unstatedReasoningOffReason(ctx, ctx.backendModelForCandidate(model))
+		wanted = ctx.VSRReasoningReason == ""
+	}
+	if wanted {
+		ctx.VSRReasoningMode = "on"
+	}
+	return wanted
 }
 
 func (r *OpenAIRouter) decisionReasoningChoice(ctx *RequestContext, candidateModel string) bool {
@@ -83,7 +103,12 @@ func (r *OpenAIRouter) recordPrimarySuccess(ctx *RequestContext) {
 	// StartTime tells the breaker whether this request began after the breaker
 	// opened; a late success from an older attempt must not close it. The
 	// session ends its own backoff at the same time.
-	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, ctx.SessionID, ctx.StartTime)
+	orch.CircuitBreaker().RecordSessionSuccessAt(backendName, breakerSessionKey(ctx), ctx.StartTime)
+}
+
+// breakerSessionKey is the session the circuit breaker counts a request under.
+func breakerSessionKey(ctx *RequestContext) string {
+	return sessionKey(ctx, config.DefaultRecipeName, ctx.SessionID)
 }
 
 func (r *OpenAIRouter) primaryBackendForAccounting(ctx *RequestContext, primaryModel string) string {
@@ -111,13 +136,13 @@ func (r *OpenAIRouter) shouldAttemptFallback(ctx *RequestContext) bool {
 	if ctx.LooperRequest || ctx.LooperStreamingActive || ctx.ResponseHeadersContinued || ctx.fallbackExecutedByCaller {
 		return false
 	}
-	return len(ctx.VSREligibleModelRefs) > 1
+	return ctx.hasOtherCandidates()
 }
 
 func ensureFallbackRecord(orch *fallback.Orchestrator, ctx *RequestContext, model string) *fallback.ExecutionRecord {
 	if ctx.FallbackRecord == nil {
 		record := orch.NewExecutionRecord(ctx.RequestID, ctx.VSRSelectedDecisionName, model)
-		record.SessionID = ctx.SessionID
+		record.SessionID, record.SessionKey = ctx.SessionID, breakerSessionKey(ctx)
 		if ctx.SemanticRequest != nil {
 			record.ConversationID = ctx.SemanticRequest.ConversationID
 		}
@@ -182,8 +207,8 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 	r.noteLengthRefusal(ctx, &primaryOutcome, source, body)
 	noteEscalationFailure(ctx, &primaryOutcome, body, bodyRead)
 	evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, primaryOutcome, commit)
-	retry := evalResult.CanFallback && bodyRead &&
-		r.sameModelRetry(ctx, orch, ctx.FallbackRecord, attemptFailure{status: ctx.UpstreamStatusCode, body: body})
+	failure := attemptFailure{status: ctx.UpstreamStatusCode, hint: ctx.upstreamRetryHint, took: primaryDuration}
+	retry := evalResult.CanFallback && r.sameModelRetry(ctx, orch, ctx.FallbackRecord, failure)
 	if !retry {
 		r.noteFailedVendor(ctx, ctx.FallbackRecord)
 	}
@@ -226,7 +251,7 @@ func (r *OpenAIRouter) maybeExecuteFallback(body []byte, bodyRead bool, ctx *Req
 
 	halted := false
 	if retry {
-		if waitSameModelRetry(callCtx) {
+		if waitSameModelRetry(callCtx, failure.wait()) {
 			resp, retryEval, attemptErr := r.executeFallbackCandidate(callCtx, ctx.VSRSelectedCandidate, commit, ctx, orch)
 			if attemptErr == nil && resp != nil {
 				return resp
@@ -324,6 +349,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if callCtx == nil {
 		callCtx = context.Background()
 	}
+	// The outcome of a call settles its circuit breaker's probe; one that is
+	// left was the probe of a candidate dropped before its call.
+	defer orch.ReleaseUncalled(ctx.FallbackRecord)
 	attemptCtx := callCtx
 	if orch != nil {
 		var cancel context.CancelFunc
@@ -344,8 +372,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	origSemanticRequest := ctx.SemanticRequest
 	origGroundingRequest := ctx.responseGroundingRequest
 	origRateLimitCtx := ctx.RateLimitCtx
-	origDiags := ctx.ProtocolDiagnostics
+	origDiags, origReplyLosses := ctx.ProtocolDiagnostics, ctx.replyLosses
 	origTargetFormat := ctx.TargetFormat
+	origRefusal := ctx.providerRefusal
 	var candidateSucceeded bool
 	defer func() {
 		ctx.TraceContext = origTraceContext
@@ -354,7 +383,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			ctx.SemanticRequest = origSemanticRequest
 			ctx.responseGroundingRequest = origGroundingRequest
 			ctx.RateLimitCtx = origRateLimitCtx
-			ctx.ProtocolDiagnostics = origDiags
+			ctx.ProtocolDiagnostics, ctx.replyLosses = origDiags, origReplyLosses
+			ctx.providerRefusal = origRefusal
 		}
 	}()
 	primaryModel := ctx.FallbackRecord.InitialModel
@@ -376,7 +406,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	attemptStart := time.Now()
 
 	if r.fallbackCaller != nil {
-		extraHeaders := fallbackRequestHeaders(ctx, dispatch.profile, orch)
+		extraHeaders := fallbackRequestHeaders(ctx, dispatch, orch)
 		resBody, statusCode, callErr = r.fallbackCaller(attemptCtx, candidateModel, requestBody, extraHeaders)
 	} else {
 		resBody, statusCode, callErr = r.dispatchFallbackHTTP(attemptCtx, ctx, dispatch, requestBody, orch)
@@ -397,10 +427,9 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 
 	if callErr != nil || statusCode < 200 || statusCode >= 300 {
 		attemptOutcome.ErrorMessage = string(resBody)
-		if callErr == nil {
-			r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
-			noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
-		}
+		r.noteDisplayRefusal(ctx, dispatch.effectiveBackendModel(), dispatch.targetFormat, statusCode, resBody, candidate.projectedRequest)
+		r.noteLengthRefusal(ctx, &attemptOutcome, dispatch.targetFormat, resBody)
+		noteEscalationFailure(ctx, &attemptOutcome, resBody, true)
 		ctx.fallbackLastFailure = failedCandidateAttempt(dispatch, statusCode, resBody, callErr)
 		evalResult := orch.EvaluateAttempt(callCtx, ctx.FallbackRecord, attemptOutcome, commit)
 		logging.ComponentWarnEvent("extproc", "fallback_candidate_attempt_failed", map[string]interface{}{
@@ -443,6 +472,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return r.buildFallbackImmediateResponse(resBody, protocolcodec.SpeechResponseMediaType(reqCopy), ctx), evalResult, nil
 	}
 
+	ctx.responseGroundingRequest = candidate.projectedRequest
 	responseEngine, engineErr := r.protocolEngineForReply(ctx, resolveResponseVendor(dispatch.profile), reqCopy)
 	if engineErr != nil {
 		attemptOutcome.Error = engineErr
@@ -451,7 +481,8 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 		return nil, evalResult, engineErr
 	}
 
-	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat, r.toolCallIDShortener(ctx, func() string { return candidateModel }))
+	mutation := clientResponseMutationWithIDs(ctx, dispatch.targetFormat,
+		r.toolCallIDShortener(ctx, func() string { return candidateModel }), r.reasoningSealer(ctx, dispatch.targetFormat, candidateModel))
 	translated, translateErr := responseEngine.TranslateResponse(dispatch.targetFormat, ctx.SourceFormat, resBody, mutation)
 	if translateErr != nil {
 		attemptOutcome.Error = translateErr
@@ -491,6 +522,12 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	if ctx.SourceFormat == llmprotocol.AnthropicMessagesV1 {
 		// A streaming client's answer is rendered from this response.
 		candidateResponse = protocolcodec.AnthropicReplyIdentifiers(dispatch.targetFormat, candidateResponse)
+	}
+
+	before := dispatchState{rateLimit: origRateLimitCtx, diagnostics: origDiags}
+	if retried, evalResult := r.retryRefusedCandidate(callCtx, ctx, orch, &candidateResponse, &attemptOutcome, commit, before); retried != nil {
+		candidateSucceeded = true
+		return retried, evalResult, nil
 	}
 
 	var responseBody []byte
@@ -547,16 +584,16 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 	// is rendered with its own stream options.
 	reqCopy.Stream, reqCopy.StreamOptions = origSemanticRequest.Stream, origSemanticRequest.StreamOptions
 	ctx.SemanticRequest = reqCopy
-	ctx.responseGroundingRequest = candidate.projectedRequest
 	r.recordReasoningSigners(ctx, &candidateResponse, candidateModel)
+	r.recordToolCallExtraContent(ctx, &candidateResponse, candidateModel)
+	r.recordLoopCalls(ctx, &candidateResponse)
 	ctx.ResponseEnvelope = translated.Envelope
-	ctx.ResponseUnknownFields = protocolcodec.DiagnosticsDroppedUnknownFields(translated.Diagnostics)
+	ctx.ResponseUnknownFields = translated.Envelope.UndeclaredMembers
 
-	if isStreaming {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, streamDiags...)
-		ctx.IsStreamingResponse = true
-	} else {
-		ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, translated.Diagnostics...)
+	ctx.IsStreamingResponse = ctx.IsStreamingResponse || isStreaming
+	ctx.replyLosses = slices.Concat(translated.Diagnostics, streamDiags)
+	if isStreaming || !bytes.Equal(translated.Body, translated.Envelope.Response) {
+		appendReplyLosses(ctx, ctx.replyLosses)
 	}
 
 	// Evaluate response policy and body mutations first, but delay its persistence
@@ -575,7 +612,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 			return nil, evalResult, fmt.Errorf("fallback attempt evaluation: %s", evalResult.Reason)
 		}
 		ctx.FallbackRecord.FinalStatus = "policy_blocked"
-		r.settleFallbackCandidateUsage(ctx, attemptDuration)
+		r.settleFallbackCandidateUsage(ctx, candidate, attemptDuration)
 		policyPlan.commit()
 		metrics.RecordModelRouting(primaryModel, candidateModel)
 		candidateSucceeded = true
@@ -594,7 +631,7 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 				format = llmprotocol.OpenAIChatV1
 			}
 			streamResp := *ctx.SemanticResponse
-			reencodedStream, _, streamErr := engine.EncodeResponseStream(format, streamResp, llmprotocol.StreamContext{
+			streamContext := llmprotocol.StreamContext{
 				Context:        ctx.TraceContext,
 				Source:         format,
 				Target:         format,
@@ -602,23 +639,17 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 				PublicModel:    candidateModel,
 				ResponseID:     ctx.SemanticResponse.ID,
 				ResponseRender: responseObjectRender(ctx),
-			})
+			}
+			reencodedStream, _, streamErr := engine.EncodeResponseStream(format, streamResp, streamContext)
 			if streamErr == nil {
 				if validateErr := engine.ValidateEncodedResponse(reencodedStream, true); validateErr == nil {
 					responseBody = reencodedStream
 				} else {
-					// The single SSE text frame exceeded Limits.SSEFrameBytes (e.g. policy warning pushed it over limit).
-					// Produce a bounded stream containing the policy result by chunking text across frames within SSE limits.
-					boundedResp := splitResponseTextContent(streamResp, 64*1024)
-					boundedStream, _, boundedErr := engine.EncodeResponseStream(format, boundedResp, llmprotocol.StreamContext{
-						Context:        ctx.TraceContext,
-						Source:         format,
-						Target:         format,
-						Options:        clientStreamOptions(ctx),
-						PublicModel:    candidateModel,
-						ResponseID:     ctx.SemanticResponse.ID,
-						ResponseRender: responseObjectRender(ctx),
-					})
+					// Wire validation failed, for example because a policy warning pushed one text frame over
+					// Limits.SSEFrameBytes.
+					// Encode the same answer again with each long text block sent as several deltas. The block
+					// is not cut, so its citations are sent once. The second stream is validated like the first.
+					boundedStream, _, boundedErr := engine.EncodeResponseStreamInDeltas(format, streamResp, streamContext, fallbackStreamTextDeltaBytes)
 					if boundedErr == nil && engine.ValidateEncodedResponse(boundedStream, true) == nil {
 						responseBody = boundedStream
 					} else {
@@ -655,9 +686,11 @@ func (r *OpenAIRouter) executeFallbackCandidate(
 
 	// Settle usage, cost, session state, and response-policy persistence only
 	// after the final public wire and the attempt itself are accepted.
-	r.settleFallbackCandidateUsage(ctx, attemptDuration)
+	r.settleFallbackCandidateUsage(ctx, candidate, attemptDuration)
 	policyPlan.commit()
 	if unavailable := r.responseStoreUnavailable(ctx); unavailable != nil {
+		r.failAnsweredRouterReplay(ctx, http.StatusServiceUnavailable,
+			unavailable.GetImmediateResponse().GetBody(), "response_store_unavailable")
 		return unavailable, evalResult, nil
 	}
 	policyHeaders := policyPlan.headerOptions()
@@ -728,6 +761,19 @@ type fallbackCandidate struct {
 	projectedRequest *llmprotocol.Request
 	body             []byte
 	engine           *protocolcodec.Engine
+	// tracedMode and tracedReason are what the trace says of its reasoning.
+	tracedMode, tracedReason string
+}
+
+// takeOver has the reply, its record and the session's memory say how this candidate
+// was asked to think, and no longer how the one it answers for was.
+func (c *fallbackCandidate) takeOver(ctx *RequestContext) {
+	ctx.VSRReasoningMode, ctx.VSRReasoningReason = c.tracedMode, c.tracedReason
+	ctx.dispatchReasoningMode, ctx.dispatchReasoningEffort = c.dispatch.reasoningMode, c.dispatch.reasoningEffort
+	if first := ctx.firstDispatch; first != nil {
+		// Its own losses are still to be counted.
+		ctx.protocolDiagnosticsReported = min(ctx.protocolDiagnosticsReported, len(first.callerDiagnostics))
+	}
 }
 
 // trackInflight moves the load as soon as the candidate is ready to send.
@@ -758,7 +804,9 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	if err := r.fallbackWindowSkip(ctx, candidateRef); err != nil {
 		return nil, fallback.EvaluationResult{CanFallback: true}, err
 	}
-	useReasoning := r.candidateReasoningChoice(ctx, candidateModel)
+	// What the trace says of this candidate's reasoning is true once it answers.
+	said := *ctx
+	useReasoning := r.noteReasoningChoice(&said, *candidateRef)
 	dispatch, err := r.resolveProviderDispatchForCandidate(
 		candidateModel, ctx.VSRSelectedDecisionName, useReasoning, ctx,
 	)
@@ -774,7 +822,6 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 
 	requestBase := ctx.FallbackRequest
-	requestAlreadyPrepared := requestBase != nil
 	if requestBase == nil {
 		requestBase = ctx.SemanticRequest
 	}
@@ -787,22 +834,15 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 		reqCopy.Stream = false
 		reqCopy.StreamOptions = llmprotocol.StreamOptions{}
 	}
-	r.applyCandidateReasoning(ctx, reqCopy, candidateRef, dispatch, useReasoning)
-
-	if requestAlreadyPrepared {
-		if dispatch.targetFormat != llmprotocol.OpenAIChatV1 && !r.keepsClientEffort(ctx) && !r.passesReasoningThrough(ctx) {
-			r.applySemanticReasoningMode(
-				reqCopy, dispatch.logicalModel, dispatch.targetFormat, dispatch.useReasoning,
-				ctx.decisionForCandidate(dispatch.logicalModel),
-			)
-		}
-	} else {
-		if _, decisionErr := r.applyDispatchDecision(reqCopy, dispatch, ctx); decisionErr != nil {
-			return nil, fallback.EvaluationResult{CanFallback: true}, decisionErr
-		}
-		if _, paramsErr := r.applyDispatchRequestParams(reqCopy, ctx); paramsErr != nil {
-			return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
-		}
+	if first := ctx.firstDispatch; first != nil {
+		first.restoreCaller(reqCopy)
+		// What the client lost with the first model it need not lose with this one.
+		ctx.ProtocolDiagnostics = first.callerDiagnostics
+	}
+	r.applyDispatchReasoning(reqCopy, dispatch, &said)
+	// What the client asked for is back, and with it what the route limits of that.
+	if _, paramsErr := pluginruntime.ApplyRequestParams(reqCopy, r.dispatchRequestParams(ctx)); paramsErr != nil {
+		return nil, fallback.EvaluationResult{CanFallback: true}, paramsErr
 	}
 
 	previous := ctx.projectionObservations
@@ -855,9 +895,11 @@ func (r *OpenAIRouter) prepareFallbackCandidate(
 	}
 
 	r.noteSentPrompt(ctx, dispatch, requestBody)
+	notePlacedEffort(dispatch)
 	return &fallbackCandidate{
 		model: candidateModel, ref: candidateRef, dispatch: dispatch, request: reqCopy, body: requestBody,
 		engine: engine, projectedRequest: projected,
+		tracedMode: said.VSRReasoningMode, tracedReason: said.VSRReasoningReason,
 	}, fallback.EvaluationResult{CanFallback: true}, nil
 }
 
@@ -893,7 +935,8 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	}
 	requestBackendStreamUsage(dispatch.targetFormat, &projected)
 	r.requestClientStore(ctx, dispatch.targetFormat, &projected)
-	r.applyAutomaticPromptCache(&projected, ctx, dispatch.targetFormat, model)
+	r.keepPromptCached(&projected, ctx, dispatch.targetFormat, model)
+	defer projectionGuard(projected)()
 	encoded, err := engine.EncodeRequest(dispatch.targetFormat, projected, ctx.ProtocolEnvelope)
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
@@ -901,7 +944,11 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	appendRequestProjectionDiagnostics(ctx, diagnostics)
 	ctx.ProtocolDiagnostics = append(ctx.ProtocolDiagnostics, encoded.Diagnostics...)
 
+	// The adapter reads the request of its dispatch from ctx, where the failed one is.
+	failed := ctx.SemanticRequest
+	ctx.SemanticRequest = request
 	body, err := r.adaptProviderRequest(encoded.Body, dispatch, ctx)
+	ctx.SemanticRequest = failed
 	if err != nil {
 		return nil, nil, dispatchAdmission{}, err
 	}
@@ -912,10 +959,11 @@ func (r *OpenAIRouter) encodeAndAdmitFallbackBody(engine *protocolcodec.Engine, 
 	return body, &projected, admission, err
 }
 
-func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, attemptDuration time.Duration) {
+func (r *OpenAIRouter) settleFallbackCandidateUsage(ctx *RequestContext, candidate *fallbackCandidate, attemptDuration time.Duration) {
 	if r == nil || ctx == nil {
 		return
 	}
+	candidate.takeOver(ctx)
 	completionLatency := attemptDuration
 	if !ctx.StartTime.IsZero() {
 		completionLatency = time.Since(ctx.StartTime)
@@ -1023,7 +1071,7 @@ func (r *OpenAIRouter) dispatchFallbackHTTP(
 	}
 	return r.dispatchProviderHTTP(ctx, reqCtx, dispatch, providerCall{
 		name: "fallback_dispatch", body: body,
-		headers: fallbackRequestHeaders(reqCtx, dispatch.profile, orch), timeout: timeout,
+		headers: fallbackRequestHeaders(reqCtx, dispatch, orch), timeout: timeout,
 	})
 }
 
@@ -1315,68 +1363,10 @@ func (r *OpenAIRouter) rollbackFallbackContext(
 	r.updateRouterReplayStatus(ctx, primaryStatusCode, wasStreaming)
 }
 
-// splitResponseTextContent slices large text contents in response output items so that each
-// content item produces a stream event that fits comfortably within SSE frame limits.
-func splitResponseTextContent(resp llmprotocol.Response, maxChunkSize int) llmprotocol.Response {
-	if maxChunkSize <= 0 {
-		maxChunkSize = 64 * 1024
-	}
-	cloned := resp
-	cloned.Output = splitOutputItemsTextContent(resp.Output, maxChunkSize)
-	if len(resp.Alternatives) > 0 {
-		cloned.Alternatives = make([][]llmprotocol.OutputItem, len(resp.Alternatives))
-		for i, alt := range resp.Alternatives {
-			cloned.Alternatives[i] = splitOutputItemsTextContent(alt, maxChunkSize)
-		}
-	}
-	return cloned
-}
-
-func splitOutputItemsTextContent(items []llmprotocol.OutputItem, maxChunkSize int) []llmprotocol.OutputItem {
-	newItems := make([]llmprotocol.OutputItem, len(items))
-	for i, item := range items {
-		itemCopy := item
-		var newContents []llmprotocol.Content
-		for _, c := range item.Content {
-			if (c.Kind == llmprotocol.ContentText || c.Kind == llmprotocol.ContentRefusal) && len(c.Text) > maxChunkSize {
-				chunks := splitStringToChunks(c.Text, maxChunkSize)
-				for _, chunk := range chunks {
-					chunkContent := c
-					chunkContent.Text = chunk
-					newContents = append(newContents, chunkContent)
-				}
-			} else {
-				newContents = append(newContents, c)
-			}
-		}
-		itemCopy.Content = newContents
-		newItems[i] = itemCopy
-	}
-	return newItems
-}
-
-func splitStringToChunks(s string, maxChunkSize int) []string {
-	if maxChunkSize <= 0 || len(s) <= maxChunkSize {
-		return []string{s}
-	}
-	var chunks []string
-	for len(s) > maxChunkSize {
-		cut := maxChunkSize
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		if cut == 0 {
-			_, size := utf8.DecodeRuneInString(s)
-			cut = size
-		}
-		chunks = append(chunks, s[:cut])
-		s = s[cut:]
-	}
-	if len(s) > 0 {
-		chunks = append(chunks, s)
-	}
-	return chunks
-}
+// fallbackStreamTextDeltaBytes bounds the text in one delta of a fallback answer
+// that is encoded again because its first stream failed wire validation, as a
+// stream with one text frame over the SSE frame limit does.
+const fallbackStreamTextDeltaBytes = 64 * 1024
 
 func isContextExpired(ctx context.Context) bool {
 	if ctx == nil {

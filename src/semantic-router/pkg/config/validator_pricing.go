@@ -40,7 +40,12 @@ func validateModelPricing(modelName string, pricing ModelPricing) error {
 	}{
 		{name: "prompt_per_1m", value: pricing.PromptPer1M},
 		{name: "completion_per_1m", value: pricing.CompletionPer1M},
-		{name: "cached_input_per_1m", value: pricing.CachedInputPer1M},
+	}
+	if pricing.CachedInputPer1M != nil {
+		rates = append(rates, struct {
+			name  string
+			value float64
+		}{name: "cached_input_per_1m", value: *pricing.CachedInputPer1M})
 	}
 	if pricing.CacheWritePer1M != nil {
 		rates = append(rates, struct {

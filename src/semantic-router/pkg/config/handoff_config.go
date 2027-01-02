@@ -8,11 +8,11 @@ import (
 )
 
 // DecisionHandoff gives the rest of an instruction's tool loop to another of
-// the decision's models once the work is under way: something was made, it was
-// run since, and nothing is failing. The model the decision chose does the part
-// that needs it, and the loop's remainder, where most of an agent's spend is,
-// runs on a cheaper one with the whole conversation in front of it. The next
-// instruction starts from the model this one was decided on.
+// the decision's models once the work is under way: two tool turns edited its
+// files, something ran since, and nothing is failing. The model the decision
+// chose does the part that needs it, and the loop's remainder, where most of an
+// agent's spend is, runs on a cheaper one with the whole conversation in front
+// of it. The next instruction starts from the model this one was decided on.
 type DecisionHandoff struct {
 	// To names the model that goes on, one of the decision's modelRefs.
 	To string `yaml:"to" json:"to" jsonschema:"required"`
