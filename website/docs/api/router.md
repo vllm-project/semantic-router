@@ -27,6 +27,7 @@ queries. See [Router management API](./apiserver).
 | `POST` | `/v1/messages` | Anthropic Messages | The router translates when the selected backend uses another protocol |
 | `POST` | `/v1/messages/count_tokens` | Anthropic Messages | Counts with the Messages backend of the named model, or of the model that last served the session, at its `count_tokens` path; otherwise answers with its own estimate, which counts text by tokenizer-style pieces rather than bytes. No turn is routed or recorded. A recipe with candidate requirements, or with a decision that reads content (any signal but conversation shape and context size) or has a plugin, always gets the estimate. Rate limits, token budgets included, admit a count by its input before it is forwarded |
 | `POST` | `/v1/images/generations` | OpenAI Images | Routed on the prompt like any text request, and answered only by a decision whose `output` is an image. See [Images API](#images-api) |
+| `POST` | `/v1/images/edits` | OpenAI Image Edits | Edits an input image without a mask. See [Image edits](#image-edits) |
 | `POST` | `/v1/audio/speech` | OpenAI Speech | Routed on the input text to a model with `api_format: speech`. The audio response is forwarded unchanged. See [Speech API](#speech-api) |
 | `POST` | `/openai/deployments/{deployment}/chat/completions` | Azure OpenAI Chat Completions | The deployment names the Router model; `api-version` is accepted and not forwarded |
 | `POST` | `/openai/responses` | Azure OpenAI Responses | Accepts the dated `api-version`; the model is in the request body and the Responses service must be enabled |
@@ -382,6 +383,15 @@ with `400` `unsupported_capability` before any model is called, unless its
 [`request_params`](../tutorials/plugin/request-params) `max_n` caps `n` to 1
 or its `blocked_params` removes `n`.
 
+### Image edits
+
+`POST /v1/images/edits` accepts an image and an edit prompt. The Router's
+`image_edits` codec cannot carry a mask. It rejects `mask` in multipart and
+JSON requests rather than allowing an edit to affect the whole image. For a
+masked edit, use the Responses API with `input_image_mask` and a Responses
+backend that supports it. The Router refuses to translate that request to
+`image_edits`.
+
 ### Speech API
 
 ```bash
@@ -486,6 +496,10 @@ cache, since a hit would give another session the call without its signature.
 The Router keeps the session's record, which also says which model made a call,
 for at least a day after its last use. After that, only a Gemini model receives
 an object the client sends back.
+An assistant message may carry `extra_content` too, where Gemini signs its text
+answers. The Router sends it back to Gemini models as the client sent it, and
+leaves it out for every other model with the same report. Gemini doesn't require
+this signature, so the Router doesn't restore one that the client drops.
 
 Responses separately carries its own encrypted reasoning state as
 `encrypted_content` on reasoning items, including items with no text. Send
@@ -565,6 +579,7 @@ decision, or request content:
 | `tool_selection_failed` | 503 | `server_error` | The matched decision's [tool selection](../tutorials/plugin/tools.md#selection) failed or timed out, and its `select.on_error` is `fail`. |
 | `budget_exceeded` | 429 | `rate_limit_error` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) does not cover the call's estimated cost, or has nothing left. The message names the budget and its limit, what it has left for the call now, as `x-vsr-budget-scope` and `x-vsr-budget-remaining` do, then what the budget spent and what calls in flight hold, and the call's estimate. When what the budget spent leaves no room, the message starts `out of budget` and the reply carries `x-should-retry: false`, with `Retry-After` until a user budget's window starts again; on the Responses API `error.type` is then `usage_limit_reached`, with `resets_at`, and on the Messages API the reply carries `anthropic-ratelimit-unified-overage-disabled-reason: budget_exceeded`. When only calls in flight hold the room, the reply asks for a retry with `Retry-After: 5` and `x-should-retry: true`. |
 | `budget_unpriced` | 403 | `permission_error` | The selected model has no price in the spend budgets' currency, and `budgets.unpriced` is `refuse`. The reply carries `x-should-retry: false`. |
+| `session_budget_exceeded` | 429 | `rate_limit_error` | The turn does not fit what its session has left of the recipe's [token budget](../tutorials/global/recipes.md#cap-a-sessions-tokens). The reply tells the client whether to retry as `budget_exceeded` does, without the `x-vsr-budget-*` headers. |
 
 The Router logs each of these failures at `WARN`, under the request's
 `x-request-id`, with the code and its own reason: the model the request named,
@@ -1073,9 +1088,10 @@ asked to omit.
 | `request_rejected` | The Router refused the request after routing it, with a `4xx`: before it sent the request to a backend, such as for a capability the selected model's wire format lacks or a `fast_response` that sets `block: true`, or in place of the answer, such as a `response_guard` block. A block of a streamed request or answer arrives as an answer whose text is the block's message, and another refusal of a held stream or of a Looper answer as its error event, and both keep the `200`. A guard overload is a refusal its client retries, whether as `429` or as `529`, and so is a fallback candidate that needs a delegated credential the request does not carry. |
 | `request_budget_exceeded` | The request does not fit the [request budget](#request-budget-errors) of any candidate. |
 | `budget_exceeded`, `budget_unpriced` | A [spend budget](../tutorials/global/api-and-observability.md#spend-budgets) refused the call before it was sent. |
+| `session_budget_exceeded` | The session's [token budget](../tutorials/global/recipes.md#cap-a-sessions-tokens) refused the turn before its first model call. |
 | `request_processing_failed` | The Router failed after routing. It answered with its own `5xx`, such as for a failed RAG retrieval, context compression that fails closed, a cached answer it cannot serve, a fast response it cannot encode, or a failed context recovery follow-up, or the request failed with an internal error. In standalone mode the record of such an error keeps the gateway's `500`. Behind Envoy, the ext_proc filter's `failure_mode_allow` decides what the client gets, so the record has no status. |
 | `upstream_invalid_response` | The Router cannot read or pass on the upstream answer, such as a cut body or one with no output whose stop does not explain it (an answer that ended its turn with nothing to say is an empty completion; see [Empty answers](../installation/protocol-compatibility#empty-answers)), and answers `502` in place of the upstream's `200`, also to a streaming client whose backend answered with one body instead of a stream. In standalone mode that includes a body the backend closes before its declared length; behind Envoy, Envoy answers such a body with its own `502` before the Router reads it, so that record ends `aborted`. A held stream it read to its end but could not rebuild an answer from ends this way too, under its `200`. |
-| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
+| `upstream_error_response` | The upstream answered with an error status, or its stream carried an error event, which keeps the `200` the stream began with, also when the client leaves at it. A fallback chain that ends without a success keeps the answer of its last attempt, in both modes. |
 | `upstream_stream_incomplete` | The upstream broke off a streamed answer: it closed the connection or ended the body before its protocol's end. The client got an error event under the `200` the stream began with. Behind Envoy, a connection that closes resets the client's stream, which the Router does not see, so that record ends `aborted`. |
 | `upstream_<failure>` | No backend answered: in standalone mode, the gateway's `503` or `504` local reply, such as `upstream_connect_failure` or `upstream_reset`, once the fallback chain has tried its candidates, and, in both modes, a fallback chain whose last candidate, which the Router calls itself, did not answer. In standalone mode an answer that a timeout stops partway ends `upstream_timeout`, a buffered one with the Router's `504` and a streamed one with an error event under its `200`. Behind Envoy no candidate follows a first attempt that got no answer: the client gets Envoy's local reply, which the Router never sees, and the record ends `aborted` with `stream_ended_before_terminal_response` and no status, as for a client that left before the answer began. |
 

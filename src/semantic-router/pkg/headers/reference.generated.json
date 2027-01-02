@@ -148,7 +148,7 @@
       "sensitivity": "none",
       "owner": "routing",
       "version": "v0.5",
-      "doc": "A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, and on a stream refused before any of its answer; Router Replay records every refusal. Absent from every other answer."
+      "doc": "A provider's refusal to answer (Anthropic's `stop_reason: refusal`, an OpenAI `content_filter` stop or a refusal in place of the answer): `refusal` when the client's answer is the refusal, `refusal_retried` when, under `on_refusal: switch_vendor`, the decision's candidate from another vendor answered in its place. Sent when the Router knows it before the response starts: on a buffered answer, on a stream refused before any of its answer, and on one a `response_guard` held and let through; Router Replay records every refusal. Absent from every other answer."
     },
     {
       "name": "x-vsr-reasoning-tokens",

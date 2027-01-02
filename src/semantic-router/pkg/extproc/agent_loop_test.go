@@ -146,26 +146,27 @@ func answerWithACall() func(http.ResponseWriter, *http.Request, map[string]any) 
 	}
 }
 
-// streamACall streams the tool call of a reply answerWithACall made.
+// streamACall streams a reply that answerWithACall made.
 func streamACall(w http.ResponseWriter, r *http.Request, model string, reply map[string]any) {
 	last := func(items any) map[string]any { list := items.([]any); return list[len(list)-1].(map[string]any) }
 	switch {
 	case reply["content"] != nil:
-		reply["content"] = []any{last(reply["content"])}
 		writeMessagesStream(w, reply)
 	case reply["output"] != nil:
 		w.Header().Set("Content-Type", "text/event-stream")
-		call := last(reply["output"])
+		reasoning, call := reply["output"].([]any)[0], last(reply["output"])
 		for sequence, event := range []map[string]any{
 			{"type": "response.created", "response": map[string]any{"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "in_progress", "output": []any{}}},
-			{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{
+			{"type": "response.output_item.added", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.done", "output_index": 0, "item": reasoning},
+			{"type": "response.output_item.added", "output_index": 1, "item": map[string]any{
 				"type": "function_call", "id": call["id"], "call_id": call["call_id"], "name": "read", "arguments": "", "status": "in_progress",
 			}},
-			{"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": call["id"], "delta": call["arguments"]},
-			{"type": "response.function_call_arguments.done", "output_index": 0, "item_id": call["id"], "arguments": call["arguments"]},
-			{"type": "response.output_item.done", "output_index": 0, "item": call},
+			{"type": "response.function_call_arguments.delta", "output_index": 1, "item_id": call["id"], "delta": call["arguments"]},
+			{"type": "response.function_call_arguments.done", "output_index": 1, "item_id": call["id"], "arguments": call["arguments"]},
+			{"type": "response.output_item.done", "output_index": 1, "item": call},
 			{"type": "response.completed", "response": map[string]any{
-				"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "completed", "output": []any{call}, "usage": reply["usage"],
+				"id": reply["id"], "object": "response", "created_at": 1, "model": model, "status": "completed", "output": reply["output"], "usage": reply["usage"],
 			}},
 		} {
 			event["sequence_number"] = sequence

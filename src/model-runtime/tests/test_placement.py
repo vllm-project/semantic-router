@@ -673,6 +673,15 @@ def test_an_integrated_gpu_reports_host_mem_available(monkeypatch):
     assert device.free_memory == int(60.0 * GIB)
 
 
+@pytest.mark.parametrize(
+    "flag, integrated", [(True, True), (False, False), (None, False)]
+)
+def test_a_gpu_reports_whether_it_is_integrated(monkeypatch, flag, integrated):
+    _fake_cuda_host(monkeypatch, integrated=flag, cuda_free_gib=3.0)
+    (device,) = CUDAAccelerator().devices()
+    assert device.integrated is integrated
+
+
 def test_an_integrated_gpu_admits_a_model_that_fits_host_memory(monkeypatch):
     _fake_cuda_host(monkeypatch, integrated=True, cuda_free_gib=0.5)
     _fake_host_memory(monkeypatch, 1.0)
@@ -746,7 +755,7 @@ def test_cgroup_limit_subtracts_current_usage(tmp_path, monkeypatch):
     assert gpu._cgroup_limit_bytes(str(tmp_path), str(proc)) == limit - used
     monkeypatch.setattr(gpu, "_host_mem_available_bytes", lambda: int(60.0 * GIB))
     assert (
-        gpu._integrated_free_bytes(
+        gpu.host_free_bytes(
             int(120.0 * GIB), cgroup_root=str(tmp_path), proc_path=str(proc)
         )
         == limit - used

@@ -12,6 +12,7 @@ func cloneSemanticMessages(messages []llmprotocol.Message) []llmprotocol.Message
 	result := slices.Clone(messages)
 	for index := range result {
 		result[index].Content = cloneMemoryContents(messages[index].Content)
+		result[index].ExtraContent = nil
 	}
 	return result
 }

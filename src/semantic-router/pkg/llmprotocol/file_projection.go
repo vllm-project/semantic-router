@@ -1,6 +1,9 @@
 package llmprotocol
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // ProjectUnreadableFiles replaces each file in the conversation, in a message
 // or inside a tool result, with a short note saying it was not sent. A coding
@@ -30,11 +33,16 @@ func ProjectUnreadableImages(request Request, target WireFormat) (Request, Diagn
 // content is the same in every request, so what a provider has cached stays.
 func projectUnreadable(request Request, target WireFormat, kind ContentKind, field, plural string, note func(Content) string) (Request, Diagnostics) {
 	count := 0
-	messages := make([]Message, len(request.Messages))
+	messages := request.Messages
 	for i, message := range request.Messages {
-		var replaced int
-		message.Content, replaced = replaceContents(message.Content, kind, note)
-		messages[i] = message
+		content, replaced := replaceContents(message.Content, kind, note)
+		if replaced == 0 {
+			continue
+		}
+		if count == 0 {
+			messages = slices.Clone(request.Messages)
+		}
+		messages[i].Content = content
 		count += replaced
 	}
 	if count == 0 {
@@ -52,27 +60,32 @@ func projectUnreadable(request Request, target WireFormat, kind ContentKind, fie
 	}}
 }
 
+// replaceContents returns contents with a note for each of kind, those inside tool
+// results included, and how many there were. It never edits the caller's slice, and
+// returns it where there were none.
 func replaceContents(contents []Content, kind ContentKind, note func(Content) string) ([]Content, int) {
 	count := 0
-	out := make([]Content, len(contents))
+	out := contents
 	for i, content := range contents {
+		replaced := 0
 		switch {
 		case content.Kind == kind:
 			content = Content{Kind: ContentText, Text: note(content), Cache: content.Cache}
-			count++
+			replaced = 1
 		case content.Kind == ContentToolResult && content.ToolResult != nil:
-			inner, replaced := replaceContents(content.ToolResult.Content, kind, note)
-			if replaced > 0 {
-				result := *content.ToolResult
-				result.Content = inner
+			result := *content.ToolResult
+			if result.Content, replaced = replaceContents(result.Content, kind, note); replaced > 0 {
 				content.ToolResult = &result
-				count += replaced
 			}
 		}
+		if replaced == 0 {
+			continue
+		}
+		if count == 0 {
+			out = slices.Clone(contents)
+		}
 		out[i] = content
-	}
-	if count == 0 {
-		return contents, 0
+		count += replaced
 	}
 	return out, count
 }

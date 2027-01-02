@@ -1,6 +1,10 @@
 # Repository tooling tests that do not require a running Router.
 
+# Without numpy, the tests of the live RSI loop skip themselves.
+CALIBRATION_PYTHON_DEPS ?= numpy==2.2.6 scipy==1.15.3
+
 test-calibration: $(HARNESS_VENV_DEPS) ## Test recipe probes and offline tuning tools
+	@"$(AGENT_PYTHON)" -c "import numpy, scipy" 2>/dev/null || "$(AGENT_PYTHON)" -m pip install --quiet $(CALIBRATION_PYTHON_DEPS)
 	@if [ ! -x "$(AGENT_VENV)/bin/vllm-sr" ]; then \
 		"$(AGENT_PYTHON)" -m pip install -q -e "$(CURDIR)/src/vllm-sr"; \
 	fi
