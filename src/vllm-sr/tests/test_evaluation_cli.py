@@ -70,6 +70,7 @@ def test_catalog_and_clean_command_surface() -> None:
         "legacy-gpqa-diamond",
         "draco-routed-answer-v1",
         "agent-task-chat-v1",
+        "legacy-mmlu-pro",
     } <= ids
     assert "tau2" not in ids
     assert set(benchmark.commands) == {
