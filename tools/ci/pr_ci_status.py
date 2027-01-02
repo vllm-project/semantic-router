@@ -27,7 +27,7 @@ from manual_ci import (
     write_qualification_status,
 )
 from pr_ci_events import resolve_event
-from pr_ci_pending import fingerprint, provenance, recover_pending, repair
+from pr_ci_pending import fingerprint, pending, provenance, recover_pending, repair
 from pr_ci_shared import (
     APP_ID,
     CAPABILITIES,
@@ -54,6 +54,8 @@ from pr_ci_shared import (
     verdict,
 )
 from pr_ci_status_suites import read_rollup, read_suites, successful
+
+DRAFT_GATE_MARKER = "<!-- semantic-router-draft-gate:v1 -->"
 
 # Preserve the existing module-level evidence helper API.
 __all__ = [
@@ -155,6 +157,22 @@ def publish_qualification_status(client, repo, pull, run, plan, result) -> dict:
     return result
 
 
+def superseded_draft_gate(client, repo, item, run) -> bool:
+    # owned_checks already scopes the list to our publisher, PR and head.
+    # A different run's pending check may have completed since we listed it.
+    if (
+        item.get("head_sha") != run["head_sha"]
+        or (item.get("output") or {}).get("text") != DRAFT_GATE_MARKER
+    ):
+        return False
+    observed = client.request(f"repos/{repo}/check-runs/{item['id']}")
+    return (
+        pending(observed)
+        and fingerprint(observed) == fingerprint(item)
+        and (observed.get("output") or {}).get("text") == DRAFT_GATE_MARKER
+    )
+
+
 def publish(
     client,
     repo: str,
@@ -181,6 +199,13 @@ def publish(
     }
     if payload["status"] == "completed":
         payload["conclusion"] = state
+    elif state == "draft" or (
+        state == "running"
+        and pull.get("draft") is True
+        and not trusted_queue_pull(pull, repo)
+    ):
+        # ready_for_review starts another run, sometimes before draft completion.
+        payload["output"]["text"] = DRAFT_GATE_MARKER
     result = {
         "pr": pull["number"],
         "state": state,
@@ -290,11 +315,13 @@ def publish(
         # Publish the authoritative check first, so retiring old pending
         # checks cannot leave a window without the current qualification.
         run_prefix = f"{PREFIX}{pull['number']}:{run['id']}:"
+        retire_drafts = state == "success" and current.get("draft") is False
         for item in checks:
-            if (
-                item["id"] != current_id
-                and item.get("status") == "in_progress"
-                and str(item.get("external_id", "")).startswith(run_prefix)
+            if item["id"] == current_id or not pending(item):
+                continue
+            same_run = str(item.get("external_id", "")).startswith(run_prefix)
+            if same_run or (
+                retire_drafts and superseded_draft_gate(client, repo, item, run)
             ):
                 client.write(
                     f"repos/{repo}/check-runs/{item['id']}",

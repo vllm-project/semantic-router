@@ -619,6 +619,74 @@ class PRStatusTests(unittest.TestCase):
             "ready for review", client.status_writes[-1]["description"].lower()
         )
 
+    def ready_after_draft(self, *, completed=True):
+        client = self.draft_after_qualified_run()
+        if not completed:
+            client.run.update(status="in_progress", conclusion=None)
+        self.assertEqual(
+            reconcile(client, REPO, 102)["state"], "draft" if completed else "running"
+        )
+        draft = client.checks[-1]
+        self.assertEqual(draft["status"], "in_progress")
+
+        # A ready_for_review event starts a different run on the same SHA.
+        client.run.update(id=103, status="in_progress", conclusion=None)
+        client.pull["draft"] = False
+        self.assertEqual(reconcile(client, REPO, 103)["state"], "running")
+        ready = client.checks[-1]
+        self.assertNotEqual(ready["id"], draft["id"])
+        self.assertEqual(draft["status"], "in_progress")
+
+        client.run.update(status="completed", conclusion="success")
+        client.plan.update(
+            draft=False,
+            required_verification_ids=["quality"],
+            expected_verification_ids=["quality"],
+        )
+        client.jobs = Client().jobs
+        client.refresh_report()
+        client.writes.clear()
+        return client, draft, ready
+
+    def test_ready_success_retires_only_the_previous_draft_gate_on_this_head(self):
+        client, draft, ready = self.ready_after_draft()
+        unrelated = [
+            {**draft, "id": 80, "external_id": f"{PREFIX}4:102:1"},
+            {**draft, "id": 81, "head_sha": BASE},
+            {**draft, "id": 82, "external_id": f"{PREFIX}3:99:1", "output": {}},
+        ]
+        client.checks.extend(unrelated)
+        self.assertEqual(reconcile(client, REPO, 103)["state"], "success")
+        self.assertEqual(client.status_writes[-1]["state"], "success")
+        self.assertEqual(ready["conclusion"], "success")
+        self.assertEqual(draft["status"], "completed")
+        self.assertEqual(draft["conclusion"], "neutral")
+        self.assertEqual(client.checks[0]["conclusion"], "success")
+        for other in unrelated:
+            self.assertEqual(other["status"], "in_progress")
+        self.assertEqual(
+            [path for path, _, _ in client.writes if "/check-runs" in path],
+            [f"repos/{REPO}/check-runs/{c['id']}" for c in (ready, draft)],
+        )
+
+    def test_ready_success_supersedes_a_draft_even_if_completion_was_missed(self):
+        client, draft, _ = self.ready_after_draft(completed=False)
+        self.assertEqual(reconcile(client, REPO, 103)["state"], "success")
+        self.assertEqual(draft.get("conclusion"), "neutral")
+
+    def test_ready_does_not_retire_a_gate_changed_during_publication(self):
+        client, draft, ready = self.ready_after_draft()
+        write = client.write
+
+        def finish_draft_check(endpoint, payload, **kwargs):
+            if endpoint.endswith(f"/check-runs/{ready['id']}"):
+                draft.update(status="completed", conclusion="failure")
+            return write(endpoint, payload, **kwargs)
+
+        client.write = finish_draft_check
+        self.assertEqual(reconcile(client, REPO, 103)["state"], "success")
+        self.assertEqual(draft["conclusion"], "failure")
+
     def test_late_draft_completion_leaves_the_new_ready_run_alone(self):
         client = Client()
         client.use_draft_plan()

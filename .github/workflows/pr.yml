@@ -51,7 +51,6 @@ jobs:
       - name: Require successful reconciliation of executed contracts
         env:
           RESULT: ${{ needs.ci.result }}
-          STRICT_CI_EXECUTION: ${{ needs.ci.outputs.strict_ci_execution }}
           EXPECTED_DRAFT: *ordinary-draft
           DRAFT_PLAN: ${{ toJSON(fromJSON(needs.ci.outputs.plan || '{}').draft) }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -70,7 +69,7 @@ jobs:
             fi
             echo "CI is deferred for this draft. Mark the PR ready for review to start qualification." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$DRAFT_PLAN" != false || -n "$RECONCILED_DRAFT" ||
-                  ( "$STRICT_CI_EXECUTION" == true && "$RECONCILED_REVISION" != "$revision" ) ]]; then
+                  "$RECONCILED_REVISION" != "$revision" ]]; then
             echo "This revision and attempt have not completed CI reconciliation. See CI / Gate."
             exit 1
           fi

@@ -76,10 +76,6 @@ class CIStatusWorkflowTests(unittest.TestCase):
             shared.events["workflow_call"]["outputs"]["strict_ci_execution"]["value"],
             "${{ jobs.plan.outputs.strict_ci_execution }}",
         )
-        self.assertEqual(
-            execution["env"]["STRICT_CI_EXECUTION"],
-            "${{ needs.ci.outputs.strict_ci_execution }}",
-        )
         head = "${{ github.event.pull_request.head.sha }}"
         self.assertEqual(reconcile_step["env"]["PR_HEAD_SHA"], head)
         self.assertEqual(execution["env"]["PR_HEAD_SHA"], head)

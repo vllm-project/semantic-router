@@ -504,7 +504,13 @@ class PullRequestGateContractTests(unittest.TestCase):
             ("true", "false", "cancelled", reconciled, 1),
             ("false", "true", "success", "", 1),  # No legacy draft receipt.
             ("false", "null", "success", "", 1),
-            ("false", "false", "success", "", 0),
+            # The legacy PR Gate must also prove the current revision and attempt.
+            ("false", "false", "success", reconciled, 0),
+            ("false", "false", "success", "", 1),
+            ("false", "false", "success", f"{head}:{source}:10:1", 1),
+            ("false", "false", "success", f"{head}:{source}:11:2", 1),
+            ("false", "false", "success", f"{source}:{source}:10:2", 1),
+            ("false", "false", "success", f"{head}:{head}:10:2", 1),
             ("false", "false", "failure", "", 1),
         )
         for strict, draft_plan, result, revision, expected_exit in cases:
