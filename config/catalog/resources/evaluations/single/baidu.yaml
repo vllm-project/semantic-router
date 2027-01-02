@@ -1,3 +1,159 @@
+- id: independent/ernie-5-5-flash-preview-briefcase@1.1.0
+  model: baidu/ernie-5.5-flash-preview
+  benchmark: artificial-analysis/briefcase@1.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: ERNIE 5.5 Flash Preview
+    source_model_slug: ernie-5-5-flash
+    run_kind: independent
+    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    benchmark_source: https://artificialanalysis.ai/evaluations/aa-briefcase
+    task_count: 91
+    scenario_count: 4
+    agent_harness: Stirrup
+    sandbox: E2B
+    max_turns: 500
+    internet_access: false
+    grading: Crowd-BT Elo from rubric, analysis and presentation comparisons
+    confidence_interval: 0.95
+    rubric_judge_panel:
+    - Claude Opus 4.8 (max)
+    - GPT-5.5 (high)
+    - Gemini 3.1 Pro Preview (high)
+    pairwise_judge_panel:
+    - Claude Opus 5 (high)
+    - GPT-5.6 Sol (medium)
+    - Gemini 3.8 Flash (high)
+  metrics:
+    elo: 1473.7
+    elo_lower: 1463.13
+    elo_upper: 1483.9
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ernie-5-5-flash
+    redistributable: true
+- id: independent/ernie-5-5-flash-preview-omniscience@1.1.0
+  model: baidu/ernie-5.5-flash-preview
+  benchmark: artificial-analysis/omniscience@1.1.0
+  benchmark_profile: independent-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: ERNIE 5.5 Flash Preview
+    source_model_slug: ernie-5-5-flash
+    run_kind: independent
+    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    benchmark_source: https://artificialanalysis.ai/evaluations/omniscience
+    sample_count: 3000
+    topic_count: 42
+    judge: GPT-5.6 Luna (medium)
+    repeats: 1
+    grading: CORRECT, INCORRECT, PARTIAL_ANSWER, or NOT_ATTEMPTED
+  metrics:
+    accuracy: 0.3403333333333333
+    net_score: 5.8
+    hallucination_rate: 0.42799393633148053
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ernie-5-5-flash
+    redistributable: true
+- id: independent/ernie-5-5-flash-preview-gdp-pdf@1.0.0
+  model: baidu/ernie-5.5-flash-preview
+  benchmark: artificial-analysis/gdp-pdf@1.0.0
+  benchmark_profile: published-standard
+  reasoning_effort: unspecified
+  subject:
+    source_model: ERNIE 5.5 Flash Preview
+    source_model_slug: ernie-5-5-flash
+    run_kind: independent
+    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    benchmark_source: https://artificialanalysis.ai/evaluations/gdp-pdf
+    task_count: 100
+    repeats: 5
+    max_turns: 1
+    input_modalities: [text]
+    tool_policy: no_tools
+    document_preparation: Complete text extracted with LiteParse 2.5.0 and English OCR
+    judge: GPT-5.6 Luna (medium)
+    grading: Every rubric criterion must pass
+  metrics:
+    all_pass: 0.092
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ernie-5-5-flash
+    redistributable: true
+- id: independent/ernie-5-5-flash-preview-hle-diamond@1.0.0
+  model: baidu/ernie-5.5-flash-preview
+  benchmark: cais/hle-diamond@1.0.0
+  benchmark_profile: independent-full-1000-no-tools
+  reasoning_effort: unspecified
+  subject:
+    source_model: ERNIE 5.5 Flash Preview
+    source_model_slug: ernie-5-5-flash
+    run_kind: independent
+    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    benchmark_source: https://artificialanalysis.ai/evaluations/hle-diamond
+    sample_count: 1000
+    reasoning_questions: 500
+    knowledge_questions: 500
+    image_questions: 272
+    input_modalities: [text]
+    tool_policy: no_tools
+    repeats: 1
+    scoring: pass@1
+    judge: GPT-5.6 Luna (medium)
+  metrics:
+    accuracy: 0.225
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ernie-5-5-flash
+    redistributable: true
+- id: independent/ernie-5-5-flash-preview-terminal-bench@4.1.0
+  model: baidu/ernie-5.5-flash-preview
+  benchmark: harbor/terminal-bench@4.1.0
+  benchmark_profile: independent-agent
+  reasoning_effort: unspecified
+  subject:
+    source_model: ERNIE 5.5 Flash Preview
+    source_model_slug: ernie-5-5-flash
+    run_kind: independent
+    implementation: Artificial Analysis
+    methodology_source: https://artificialanalysis.ai/methodology/intelligence-benchmarking
+    benchmark_source: https://artificialanalysis.ai/evaluations/terminalbench-4-1
+    task_count: 66
+    repeats: 3
+    scoring: pass@1
+    agent_harness: mini-swe-agent
+    harness_version: not disclosed
+    max_steps: 500
+    task_resources: Upstream task limits
+    context_compaction: false
+    verification_policy: Version 4.1 verifiers rescore retained 4.0 outputs when available
+  metrics:
+    resolved: 0.303030303030303
+  status: available
+  observed_at: 2026-12-16
+  evidence:
+    provenance: third_party
+    verification: imported
+    source: https://artificialanalysis.ai/models/ernie-5-5-flash
+    redistributable: true
 - id: baidu/ernie-5.1-release-tau3-bench@1.0.0
   model: baidu/ernie-5.1
   benchmark: tau-bench/tau3@1.0.0
