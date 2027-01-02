@@ -126,7 +126,13 @@ export function harnessVerified(data, style, harness) {
   return data.connect ? data.connect[style]?.[harness] === true : null;
 }
 
-export function connectStep(data, sel, { baseUrl }) {
+function withBaseUrl(command, baseUrl) {
+  if (!command || !baseUrl || /(?:^|\s)--base-url(?:=|\s|$)/.test(command)) return command;
+  const origin = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+  return `${command} --base-url ${origin}`;
+}
+
+export function connectStep(data, sel, { baseUrl, commandBaseUrl }) {
   const h = data.harnesses[sel.harness];
   if (!h) return null;
   const values = { base_url: baseUrl, model: data.recipe.entrypoint, api_key_env: "VLLM_SR_API_KEY" };
@@ -139,9 +145,9 @@ export function connectStep(data, sel, { baseUrl }) {
       support,
       title: `Connect ${h.title}`,
       summary: `Points ${h.title} at the Router and checks it end to end, once every decision has a model that answers.`,
-      code: [h.connect.command, h.connect.then].filter(Boolean).join("\n"),
+      code: [withBaseUrl(h.connect.command, commandBaseUrl), h.connect.then].filter(Boolean).join("\n"),
       undo: h.connect.undo || null,
-      launch: h.connect.launch || null,
+      launch: withBaseUrl(h.connect.launch, commandBaseUrl) || null,
       verifiedWith: h.verifiedWith || [],
       docs: h.docs,
     };
@@ -164,8 +170,8 @@ export function routerSteps(data, sel, origin = SITE_URL) {
   const link = recipeLink(origin, data, sel);
   const recs = recommendations(data, sel.pack);
   const pack = data.packs[sel.pack];
-  const connectTo = (baseUrl) => {
-    const step = connectStep(data, sel, { baseUrl });
+  const connectTo = (baseUrl, commandBaseUrl) => {
+    const step = connectStep(data, sel, { baseUrl, commandBaseUrl });
     return step ? [{ id: "connect", ...step }] : [];
   };
   const ask = (baseUrl) => ({
@@ -220,7 +226,7 @@ export function routerSteps(data, sel, origin = SITE_URL) {
       code: "vllm-sr config validate --config config.yaml\nvllm-sr serve --target kubernetes --config config.yaml --namespace vllm-sr",
       recommendations: recs,
     },
-    ...connectTo(`http://<router-address>:${ROUTER_PORT}/v1`),
+    ...connectTo(`http://<router-address>:${ROUTER_PORT}/v1`, `http://<router-address>:${ROUTER_PORT}`),
     ask(`http://<router-address>:${ROUTER_PORT}`),
   ];
   return { link, docker, kubernetes };

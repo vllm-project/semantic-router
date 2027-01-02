@@ -32,6 +32,7 @@ const data = {
   hardware: { cpu: { id: "cpu", platform: "cpu" }, mi300x: { id: "mi300x", platform: "amd", perGpuGb: 192 } },
   harnesses: {
     "claude-code": { id: "claude-code", title: "Claude Code", connect: { command: "vllm-sr connect claude-code --check", undo: "vllm-sr connect claude-code --undo" } },
+    codex: { id: "codex", title: "Codex", connect: { command: "vllm-sr connect codex --check", undo: "vllm-sr connect codex --undo", launch: "vllm-sr connect codex --launch", then: "codex --profile vllm-sr" } },
     pi: { id: "pi", title: "Pi", connect: { command: "vllm-sr connect pi --check", then: "pi --provider vllm-sr --model vllm-sr/auto" } },
     opencode: { id: "opencode", title: "OpenCode", manual: { steps: ["Base URL {base_url}, model {model}."] } },
   },
@@ -58,16 +59,34 @@ test("the serve and export commands single-quote the link", () => {
 
 test("connect is one command for harnesses connect supports, settings for the others", () => {
   const sel = { pack: "frontier-api", dm: "vllm-sr/d3-turbo", hw: "mi300x", target: "docker" };
-  const connect = (harness) => routerSteps(data, { ...sel, harness }).docker.find((s) => s.id === "connect");
+  const connect = (harness, target = "docker") => routerSteps(data, { ...sel, harness })[target].find((s) => s.id === "connect");
   const command = connect("claude-code");
   assert.equal(command.tier, "command");
   assert.equal(command.code, "vllm-sr connect claude-code --check");
   assert.equal(command.undo, "vllm-sr connect claude-code --undo");
+  const codex = connect("codex");
+  assert.equal(codex.code, "vllm-sr connect codex --check\ncodex --profile vllm-sr");
+  assert.equal(codex.launch, "vllm-sr connect codex --launch");
   const pi = connect("pi");
   assert.equal(pi.code, "vllm-sr connect pi --check\npi --provider vllm-sr --model vllm-sr/auto");
   const manual = connect("opencode");
   assert.equal(manual.tier, "manual");
   assert.deepEqual(manual.steps, ["Base URL http://localhost:8899/v1, model vllm-sr/software-engineering."]);
+  assert.equal(manual.settings.baseUrl, "http://localhost:8899/v1");
+
+  // Kubernetes passes the cluster origin (without /v1) to connect commands and keeps follow-on commands and manual /v1 settings.
+  const k8sCodex = connect("codex", "kubernetes");
+  assert.equal(k8sCodex.tier, "command");
+  assert.equal(k8sCodex.code, "vllm-sr connect codex --check --base-url http://<router-address>:8899\ncodex --profile vllm-sr");
+  assert.equal(k8sCodex.launch, "vllm-sr connect codex --launch --base-url http://<router-address>:8899");
+  assert.equal(k8sCodex.undo, "vllm-sr connect codex --undo");
+  assert.doesNotMatch(k8sCodex.code, /--base-url\s+\S+\/v1/);
+  const k8sPi = connect("pi", "kubernetes");
+  assert.equal(k8sPi.code, "vllm-sr connect pi --check --base-url http://<router-address>:8899\npi --provider vllm-sr --model vllm-sr/auto");
+  const k8sManual = connect("opencode", "kubernetes");
+  assert.equal(k8sManual.tier, "manual");
+  assert.deepEqual(k8sManual.steps, ["Base URL http://<router-address>:8899/v1, model vllm-sr/software-engineering."]);
+  assert.equal(k8sManual.settings.baseUrl, "http://<router-address>:8899/v1");
 });
 
 test("no step asks for keys", () => {
