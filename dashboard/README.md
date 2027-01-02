@@ -84,15 +84,19 @@ The current installation and first-run workflow is documented in
 ```bash
 make dashboard-build
 make dashboard-check
+make dashboard-test-e2e-fixture
 make dashboard-test-e2e-evaluation
 make dashboard-test-backend
 ```
 
-The required `Dashboard` CI workflow runs `dashboard-check`, then the sr-bench
-and shell navigation browser acceptance target shown above. Both gates are
-available locally; run `dashboard-check` before every Dashboard change and the
-browser acceptance gate when changing sr-bench UI or workflows, or the shell's
-navigation. `dashboard-check` runs, in order:
+The required `Dashboard` CI workflow runs `dashboard-check`, then the full
+fixture browser acceptance target (`make dashboard-test-e2e-fixture`, which runs
+every non-live spec under `dashboard/frontend/e2e/` and requires Go on `PATH`
+for the Builder specs that spawn the production Go DSL compiler). Both gates are
+available locally; run `dashboard-check` before every Dashboard change,
+`dashboard-test-e2e-fixture` for full fixture browser coverage, or
+`dashboard-test-e2e-evaluation` for focused sr-bench and shell navigation runs.
+`dashboard-check` runs, in order:
 
 | Step | What it covers |
 | --- | --- |

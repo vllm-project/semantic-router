@@ -13,6 +13,15 @@ let compilerURL: string | undefined
 // One production Go compiler server per worker; configuration and authentication
 // remain explicit browser fixtures. No AST, diagnostics, or output is mocked.
 export const test = base.extend<object, { compilerServer: string }>({
+  // Requests can still be in flight when a test ends. Detach their handlers before
+  // the context closes and disposes the responses that route.fetch() returned.
+  page: async ({ page }, provide) => {
+    try {
+      await provide(page)
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    }
+  },
   compilerServer: [
     async ({ browserName }, use) => {
       const directory = await mkdtemp(path.join(os.tmpdir(), `dashboard-dsl-${browserName}-`))

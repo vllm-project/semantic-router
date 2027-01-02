@@ -36,6 +36,7 @@ test('opens the Breakdown on three cards of one family, with money in one curren
   await summary.getByRole('button', { name: 'How the estimate is made' }).focus()
   await expect(page.getByRole('tooltip')).toContainText('Priced: 1,322 of 1,464 requests')
   await summary.getByRole('button', { name: 'How the estimate is made' }).blur()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await summary.getByText('2,352 calls unpriced').hover()
   await expect(page.getByRole('tooltip')).toContainText('The total is in USD only')
   await page.mouse.move(0, 0)
@@ -202,7 +203,8 @@ test('scales the run timeline to many agents and calls', async ({ page }, info) 
   await page.screenshot({ path: info.outputPath('run-timeline-1440.png'), fullPage: true })
 
   const fitMarkers = await events.getByRole('listitem').count()
-  await page.getByRole('radio', { name: '4×' }).click()
+  const zoom = page.getByRole('radiogroup', { name: 'Timeline zoom' })
+  await zoom.getByRole('radio', { name: '4×' }).click()
   const overview = page.getByRole('slider', { name: 'Run overview' })
   await expect(overview).toBeVisible()
   // no marker is lost to the zoom: each keeps its size, and close ones part as the track widens
@@ -222,7 +224,7 @@ test('scales the run timeline to many agents and calls', async ({ page }, info) 
   await page.screenshot({ path: info.outputPath('run-timeline-zoom-1440.png'), fullPage: true })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('radio', { name: 'Fit' }).click()
+  await zoom.getByRole('radio', { name: 'Fit' }).click()
   await expect(overview).toHaveCount(0)
   await expect.poll(() => fitsWidth(page)).toBe(true)
   // on a phone every kind of event in view still has a marker of its own, none overlapping

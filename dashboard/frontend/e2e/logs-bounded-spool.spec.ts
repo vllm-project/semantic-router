@@ -69,7 +69,12 @@ test('explains when the deployment has no log source', async ({ page }) => {
 
   await page.goto('/observe/logs')
 
-  await expect(page.getByText('No log source')).toBeVisible()
-  await expect(page.getByText(/no bounded log spool is mounted/)).toBeVisible()
+  await expect(page.getByText('None', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No logs to show', exact: true })).toBeVisible()
+  await expect(
+    page.getByText('This deployment does not share the Router’s logs with the Dashboard.'),
+  ).toBeVisible()
+  await expect(page.getByText(/no bounded log spool is mounted/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Follow' })).toBeDisabled()
 })

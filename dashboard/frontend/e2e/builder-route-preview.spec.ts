@@ -72,11 +72,6 @@ const saveAndReadModels = async (page: Page, edited: string) => {
   return modelLines(((await compiled).postDataJSON() as { source: string }).source)
 }
 
-// A compiler request can still be in flight when a test ends.
-test.afterEach(async ({ page }) => {
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
-})
-
 test('previews the model attributes a Builder route is saved with', async ({ page }) => {
   await openRoute(page)
   await page.getByLabel('Priority').fill('150')

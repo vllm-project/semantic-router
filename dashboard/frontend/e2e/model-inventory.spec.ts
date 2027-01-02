@@ -442,8 +442,11 @@ test.describe('Router model inventory surfaces', () => {
     const overview = page.getByTestId('status-overview')
     const servicesSection = page.getByTestId('status-services-section')
     await expect(overview).toContainText('Healthy')
-    await expect(servicesSection.getByText('90-hour observed history')).toBeVisible()
+    await expect(servicesSection.getByText('90 of the last 90 hours observed')).toBeVisible()
     const routerRow = servicesSection.locator('article').filter({ hasText: 'Router' })
+    await expect(
+      routerRow.getByRole('group', { name: /Router, 90-hour observed history:/ }),
+    ).toBeVisible()
     const hours = routerRow.locator('[data-status-history-hour]')
     await expect(hours).toHaveCount(90)
     await hours.nth(89).focus()

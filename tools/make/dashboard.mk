@@ -107,6 +107,14 @@ dashboard-test-frontend: dashboard-frontend-deps ## Run dashboard frontend unit 
 		npm run test:unit -- --reporter=default --reporter=junit --reporter=../../tools/ci/vitest_evidence_reporter.mjs --outputFile.junit="$(DASHBOARD_TEST_REPORT_DIR)/frontend.xml"
 	@echo "dashboard/frontend unit tests passed"
 
+dashboard-test-e2e-fixture: dashboard-frontend-deps ## Run all fixture-based Dashboard browser acceptance specs in Chromium (requires Go for Builder DSL compiler specs)
+	@$(LOG_TARGET)
+	@mkdir -p "$(DASHBOARD_TEST_REPORT_DIR)"
+	cd $(DASHBOARD_FRONTEND_DIR) && \
+		npx playwright install --with-deps chromium && \
+		PLAYWRIGHT_JUNIT_OUTPUT_FILE="$(DASHBOARD_TEST_REPORT_DIR)/browser.xml" npm run test:e2e:fixture -- --reporter=html,junit
+	@echo "dashboard/frontend fixture browser acceptance passed"
+
 dashboard-test-e2e-evaluation: dashboard-frontend-deps ## Run sr-bench and shell navigation browser acceptance in Chromium
 	@$(LOG_TARGET)
 	@mkdir -p "$(DASHBOARD_TEST_REPORT_DIR)"
@@ -175,6 +183,6 @@ dashboard-clean: ## Clean dashboard build artifacts (frontend dist + backend bin
 
 .PHONY: dashboard-frontend-deps dashboard-install dashboard-dev-frontend dashboard-dev-backend \
 	dashboard-build dashboard-build-wasm dashboard-test-wasm dashboard-build-frontend dashboard-build-backend \
-	dashboard-test-backend dashboard-openapi-generate dashboard-test-frontend dashboard-test-e2e-evaluation \
+	dashboard-test-backend dashboard-openapi-generate dashboard-test-frontend dashboard-test-e2e-fixture dashboard-test-e2e-evaluation \
 	dashboard-lint dashboard-lint-fix dashboard-type-check dashboard-go-mod-tidy \
 	dashboard-check dashboard-clean decision-runtime-catalog-check decision-runtime-catalog-generate

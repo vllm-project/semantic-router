@@ -1,7 +1,7 @@
 """CI configuration tests for the canonical Dashboard gates (issue #2793).
 
-The required Dashboard workflow runs ``make dashboard-check`` plus the dedicated
-Evaluation browser target. Before #2793 the fast target gated lint, type-check,
+The required Dashboard workflow runs ``make dashboard-check`` plus the fixture
+browser acceptance target. Before #2793 the fast target gated lint, type-check,
 frontend unit tests and go mod tidy, but never ran ``go test`` on
 ``dashboard/backend`` -- so a backend regression could pass the required gate
 unnoticed. These tests assert both canonical entrypoints stay wired.
@@ -9,6 +9,7 @@ unnoticed. These tests assert both canonical entrypoints stay wired.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -178,6 +179,37 @@ class DashboardGateTest(unittest.TestCase):
             f"accurately. Found: {check.help_text!r}.",
         )
 
+    def test_fixture_browser_target_owns_install_and_acceptance(self) -> None:
+        browser = TARGETS.get("dashboard-test-e2e-fixture")
+        self.assertIsNotNone(
+            browser,
+            "dashboard.mk must define the repo-native fixture browser gate.",
+        )
+        recipe = _expand(" ".join(browser.recipe), VARIABLES)
+        self.assertIn("playwright install --with-deps chromium", recipe)
+        npm_commands = [
+            shlex.split(segment)
+            for line in browser.recipe
+            for segment in _expand(line, VARIABLES).split("&&")
+            if "npm" in shlex.split(segment)
+        ]
+        self.assertEqual(
+            len(npm_commands),
+            1,
+            f"Expected one npm invocation in dashboard-test-e2e-fixture recipe: {recipe!r}",
+        )
+        npm_index = npm_commands[0].index("npm")
+        self.assertEqual(
+            npm_commands[0][npm_index:],
+            ["npm", "run", "test:e2e:fixture", "--", "--reporter=html,junit"],
+            "dashboard-test-e2e-fixture must invoke the full unfiltered test:e2e:fixture "
+            "script without appending spec path filters.",
+        )
+        pkg = json.loads(
+            (REPO_ROOT / "dashboard/frontend/package.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(pkg["scripts"].get("test:e2e:fixture"), "playwright test")
+
     def test_evaluation_browser_target_owns_install_and_acceptance(self) -> None:
         browser = TARGETS.get("dashboard-test-e2e-evaluation")
         self.assertIsNotNone(
@@ -258,8 +290,9 @@ class DashboardGateTest(unittest.TestCase):
             if line.strip().startswith("make ")
         ]
         self.assertEqual(
-            sum("dashboard-test-e2e-evaluation" in command for command in commands), 1
+            sum("dashboard-test-e2e-fixture" in command for command in commands), 1
         )
+        self.assertNotIn("run: npm run test:e2e:fixture", workflow)
         self.assertNotIn("run: npm run test:e2e:evaluation", workflow)
         self.assertNotIn("run: npx playwright install", workflow)
 

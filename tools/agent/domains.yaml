@@ -591,8 +591,10 @@ domains:
       - src/semantic-router/pkg/startupstatus/**
       - src/vllm-sr/cli/sr_bench/**
       - tools/make/dashboard.mk
+      # Dashboard frontend unit tests and fixture Playwright specs read the bundled catalog directly.
+      - website/static/model-catalog/catalog.json
     checks: [make dashboard-check]
-    verify: [make dashboard-test-e2e-evaluation]
+    verify: [make dashboard-test-e2e-fixture]
     verifications: [dashboard]
 
   operator:
