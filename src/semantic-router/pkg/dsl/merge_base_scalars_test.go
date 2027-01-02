@@ -82,7 +82,7 @@ providers:
 recipes:
   - name: default
     decisions:
-      - name: yes
+      - name: "yes"
         priority: 1
         rules: {operator: AND}
         modelRefs: [{model: private-chat}]
