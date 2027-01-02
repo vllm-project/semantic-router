@@ -29,7 +29,7 @@ def _add_model_arguments(parser: argparse.ArgumentParser) -> None:
         "--attn_implementation",
         choices=["sdpa", "eager"],
         default="sdpa",
-        help="Flash Attention 2 bypasses config-driven ModernBERT YaRN",
+        help="Use SDPA or eager so ModernBERT consumes config-driven YaRN",
     )
 
 

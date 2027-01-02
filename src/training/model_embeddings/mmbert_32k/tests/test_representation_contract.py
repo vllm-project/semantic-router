@@ -19,6 +19,7 @@ try:
     from src.training.model_embeddings.mmbert_32k.representation_outputs import (
         PhysicalPrefixEncoder,
         masked_mean,
+        preserve_modernbert_pre_norm_hidden_states,
         select_hidden_state,
         truncate_and_normalize,
     )
@@ -81,6 +82,7 @@ class NativeRepresentationTest(unittest.TestCase):
             reference_compile=False,
             attention_dropout=0.0,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         self.encoder = ModernBertModel(config).eval()
         with torch.no_grad():
             self.encoder.final_norm.weight.fill_(2.0)

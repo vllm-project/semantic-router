@@ -2,7 +2,8 @@
 # training, loader and export tests. No checkpoint or dataset download is needed.
 -r ../../src/training/model_embeddings/mmbert_32k/requirements.txt
 torch==2.10.0
-peft==0.17.1
+# peft 0.22.0 is the first release that imports against Transformers 5.
+peft==0.22.0
 onnx==1.22.0
 onnxruntime==1.24.2
 onnxscript==0.5.7

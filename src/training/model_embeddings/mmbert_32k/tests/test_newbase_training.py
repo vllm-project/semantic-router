@@ -35,6 +35,9 @@ try:
         save_training_state,
         validate_config,
     )
+    from src.training.model_embeddings.mmbert_32k.representation_outputs import (
+        preserve_modernbert_pre_norm_hidden_states,
+    )
     from src.training.model_embeddings.mmbert_32k.tests import (
         test_newbase_batches as batch_fixtures,
     )
@@ -62,6 +65,7 @@ class NewBaseTrainingTest(unittest.TestCase):
             bos_token_id=1,
             eos_token_id=2,
         )
+        preserve_modernbert_pre_norm_hidden_states(config)
         config._attn_implementation = "sdpa"
         torch.manual_seed(77)
         model = NewBaseTask(
