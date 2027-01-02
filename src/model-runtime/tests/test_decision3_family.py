@@ -580,7 +580,7 @@ def test_approximate_text_passes_pad_to_a_bucket_only_when_a_graph_admits_it(
 
     monkeypatch.setattr(engine, "replays_shape", replays_shape)
     approximate = model.run_approximate(items)
-    graphs.stats["full"] += 1
+    graphs.eager_reasons["full"] += 1
     model.run_approximate(items)
     assert shapes == [(rows, widest), (rows, widest), (rows, bucketed), (rows, widest)]
     assert asked == [(rows, bucketed, True)] * 2

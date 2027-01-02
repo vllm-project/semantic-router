@@ -23,7 +23,12 @@ four scored panels), so it runs at the published precision by default:
   ``MAX_GRAPH_TOKENS`` padded tokens run eagerly: they are GPU-bound (on
   Eos-0.8B a graph saves 6% at 2,800 tokens and nothing from 11,000), and
   concurrent traffic forms many distinct large shapes whose captures would cost
-  several forwards each. Graphs are captured until there are ``MAX_GRAPHS`` of
+  several forwards each. Once graph count or captured bytes reaches three
+  quarters of its limit, an ordinary new shape must be observed
+  ``HOT_CAPTURE_AFTER`` times before capture, so early sparse traffic does not
+  immediately consume the remaining capacity. Shapes configured to capture on
+  first use keep that contract under pressure.
+  Graphs are captured until there are ``MAX_GRAPHS`` of
   them or the captures have taken ``MAX_GRAPH_BYTES`` of device memory or half
   of what was free at the first, whichever is less, or one ran out of memory; after that, new shapes run eagerly. A runner whose callers copy
   an output out before the next forward keeps the inputs and outputs of all its graphs in the same memory
@@ -43,6 +48,7 @@ from __future__ import annotations
 import itertools
 import math
 import types
+from collections import OrderedDict
 from collections.abc import Callable, Hashable, Sequence
 from contextlib import nullcontext
 from dataclasses import fields, is_dataclass, replace
@@ -101,11 +107,15 @@ FUSED_SLOTS: dict[str | None, tuple[str, ...]] = {
 }
 MAX_GRAPH_TOKENS = 4096
 MAX_GRAPHS = 512
+MAX_GRAPH_CANDIDATES = 1 << 16
 MAX_GRAPH_BYTES = 4 << 30
 # A capture runs its forward in memory the pool may not hold yet: with less than this free, or than an eighth of a
 # small device, it is left out.
 CAPTURE_ROOM = 2 << 30
 CAPTURE_AFTER = 2
+# After three quarters of capacity, require four times the reuse evidence.
+GRAPH_PRESSURE_DIVISOR = 4
+HOT_CAPTURE_AFTER = CAPTURE_AFTER * GRAPH_PRESSURE_DIVISOR
 MASK_ALIGN = 16
 
 
@@ -1004,6 +1014,7 @@ class Graphs:
         masks: Masks,
         *,
         capture_after: int = CAPTURE_AFTER,
+        hot_capture_after: int = HOT_CAPTURE_AFTER,
         max_graphs: int = MAX_GRAPHS,
         max_tokens: int = MAX_GRAPH_TOKENS,
         max_bytes: int = MAX_GRAPH_BYTES,
@@ -1013,7 +1024,8 @@ class Graphs:
         gate: Gate | None = None,
     ):
         """A shape of at most ``first_capture_tokens`` tokens is captured the first time it runs,
-        any other the ``capture_after``-th time. With ``shared`` the graphs have their inputs and outputs in the
+        others on use ``capture_after`` or, under pressure, ``hot_capture_after``.
+        With ``shared`` the graphs have their inputs and outputs in the
         same memory (``SharedBuffers``): an output holds until the next forward of any shape, not only of its own.
         ``share`` is the part of the memory free at the first capture that all of them may take.
         With ``gate``, forwards with the same adapters on as many rows replay graphs of their own, which read
@@ -1024,6 +1036,7 @@ class Graphs:
         self.first_capture_tokens = first_capture_tokens
         self.masks = masks
         self.capture_after = capture_after
+        self.hot_capture_after = max(capture_after, hot_capture_after)
         self.max_graphs = max_graphs
         self.max_tokens = max_tokens
         self.max_bytes = max_bytes
@@ -1031,7 +1044,7 @@ class Graphs:
         self.graphs: dict[Hashable, dict[str, Any]] = {}
         # Captures that failed midway: destroying a graph has led to memory access faults on ROCm.
         self.broken: list[Any] = []
-        self.seen: dict[Hashable, int] = {}
+        self.seen: OrderedDict[Hashable, int] = OrderedDict()
         self.failed: set[Hashable] = set()
         self.budget: int | None = None
         self.spent = 0
@@ -1039,11 +1052,20 @@ class Graphs:
         self.pool: Any = None
         self.stream: Any = None
         self.stats = {
+            "lookups": 0,
+            "misses": 0,
             "captures": 0,
             "replays": 0,
             "eager": 0,
-            "full": 0,
             "failed": 0,
+        }
+        self.eager_reasons = {
+            "warmup": 0,
+            "pressure": 0,
+            "too_large": 0,
+            "not_inference": 0,
+            "capture_failed": 0,
+            "full": 0,
         }
 
     def __call__(
@@ -1100,26 +1122,37 @@ class Graphs:
         tokens: int,
     ) -> _Out:
         """``body(*inputs)``, replayed from the graph of ``key`` once captured (the module docstring)."""
+        self.stats["lookups"] += 1
         entry = self.graphs.get(key)
         if entry is None:
-            if (
-                key in self.failed
-                or tokens > self.max_tokens
-                or not torch.is_inference_mode_enabled()
-            ):
-                self.stats["eager"] += 1
-                return body(*map(fresh, inputs))
-            if len(self.seen) > 1 << 16:
-                self.seen.clear()
-            self.seen[key] = self.seen.get(key, 0) + 1
-            needed = 1 if tokens <= self.first_capture_tokens else self.capture_after
-            if self.seen[key] < needed:
-                self.stats["eager"] += 1
-                return body(*map(fresh, inputs))
+            self.stats["misses"] += 1
+            if key in self.failed:
+                return self._run_eager("capture_failed", inputs, body)
+            if tokens > self.max_tokens:
+                return self._run_eager("too_large", inputs, body)
+            if not torch.is_inference_mode_enabled():
+                return self._run_eager("not_inference", inputs, body)
+            # Evict only the oldest candidate evidence, never a captured graph.
+            observed = self.seen.pop(key, 0) + 1
+            self.seen[key] = observed
+            if len(self.seen) > MAX_GRAPH_CANDIDATES:
+                self.seen.popitem(last=False)
+            pressure = self._under_pressure()
+            if tokens <= self.first_capture_tokens:
+                needed = 1
+            elif pressure:
+                needed = self.hot_capture_after
+            else:
+                needed = self.capture_after
+            if observed < needed:
+                reason = "pressure" if pressure else "warmup"
+                return self._run_eager(reason, inputs, body)
+            failures = self.stats["failed"]
             entry = self._capture(key, inputs, body)
+            self.seen.pop(key, None)
             if entry is None:
-                self.stats["eager"] += 1
-                return body(*map(fresh, inputs))
+                reason = "capture_failed" if self.stats["failed"] > failures else "full"
+                return self._run_eager(reason, inputs, body)
         for static, value in zip(entry["inputs"], inputs, strict=True):
             if isinstance(value, torch.Tensor):
                 static.copy_(value)
@@ -1136,8 +1169,33 @@ class Graphs:
             key not in self.failed
             and tokens <= self.max_tokens
             and len(self.graphs) < self.max_graphs
-            and not self.stats["full"]
+            and not self.eager_reasons["full"]
         )
+
+    def _under_pressure(self) -> bool:
+        """Whether ordinary captures have crossed three quarters of a hard limit.
+
+        Caches smaller than four graphs have no count-based reserve. The byte
+        budget is fixed from free memory at the first capture; until then only
+        graph count contributes to pressure.
+        """
+        graph_margin = self.max_graphs // GRAPH_PRESSURE_DIVISOR
+        if graph_margin and len(self.graphs) >= self.max_graphs - graph_margin:
+            return True
+        if self.budget is None:
+            return False
+        byte_margin = self.budget // GRAPH_PRESSURE_DIVISOR
+        return bool(byte_margin and self.spent >= self.budget - byte_margin)
+
+    def _run_eager(
+        self,
+        reason: str,
+        inputs: tuple[torch.Tensor | Filled, ...],
+        body: Callable[..., _Out],
+    ) -> _Out:
+        self.stats["eager"] += 1
+        self.eager_reasons[reason] += 1
+        return body(*map(fresh, inputs))
 
     def eager(
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor, padded: bool
@@ -1155,7 +1213,6 @@ class Graphs:
     ) -> dict[str, Any] | None:
         budget = self.max_bytes if self.budget is None else self.budget
         if len(self.graphs) >= self.max_graphs or self.spent >= budget:
-            self.stats["full"] += 1
             return None
         # A graph costs far more than its output. torch.cuda.graph empties the
         # allocator's cache when a capture begins, so with the cache emptied before
@@ -1172,7 +1229,6 @@ class Graphs:
             self.failed.add(
                 key
             )  # this shape stays eager; asking again each time would cost as much
-            self.stats["full"] += 1
             return None
         shared, graph = self.shared, None
         try:
@@ -1238,7 +1294,25 @@ class Graphs:
         return entry
 
     def receipt(self) -> dict[str, Any]:
-        return {**self.stats, "cached": len(self.graphs)}
+        """Fixed benchmark schema; ``full`` counts rejected capture attempts.
+
+        At capacity, other misses still wait in ``warmup`` or ``pressure`` before
+        attempting capture. ``full`` aliases ``eager_reasons["full"]``.
+        """
+        return {
+            "lookups": self.stats["lookups"],
+            "misses": self.stats["misses"],
+            "captures": self.stats["captures"],
+            "replays": self.stats["replays"],
+            "eager": self.stats["eager"],
+            "full": self.eager_reasons["full"],
+            "failed": self.stats["failed"],
+            "cached": len(self.graphs),
+            "candidates": len(self.seen),
+            "spent_bytes": self.spent,
+            "budget_bytes": self.budget,
+            "eager_reasons": dict(self.eager_reasons),
+        }
 
 
 class StageGraphs:

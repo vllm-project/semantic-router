@@ -454,8 +454,8 @@ class NativeEngineModel(EngineModel):
         if graphs and getattr(backbone, "state_once", False):
             # Branched forwards replay per bucket (``models/branch.py`` ``static_layout``). A short
             # bucket (``first_capture_tokens``) is captured the first time it runs: its capture
-            # costs a few short forwards, and such buckets (concurrent short requests) recur. A
-            # longer one is captured the second time, so a bucket seen once runs eager.
+            # costs a few short forwards, and such buckets (concurrent short requests) recur. Longer
+            # buckets normally capture on second use, or after more reuse under pressure.
             trees = self.supports_segments
             self.branch_graphs = fast.Graphs(
                 backbone,
