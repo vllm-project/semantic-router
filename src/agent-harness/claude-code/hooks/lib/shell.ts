@@ -1,4 +1,4 @@
-import type { Risk } from '../../types'
+export type Risk = 'safe' | 'destructive' | 'exfiltration' | 'remote_code'
 
 // Bash read the way it runs, for the guard: a command split into the commands it runs (partsOf), and the fixed
 // rules that hold one whatever the classifier says (alwaysHeld). Pure functions, no engine calls.
@@ -77,7 +77,7 @@ function openerAt(text: string, i: number, at: 'command' | 'double' | 'other'): 
   return undefined
 }
 
-const isWordStart = (text: string, i: number) => i === 0 || /[\s;&|()]/.test(text[i - 1])
+const isWordStart = (text: string, i: number) => i === 0 || /[\s;&|()]/.test(text[i - 1]!)
 
 // Reads a shell line as bash does, far enough to know where its commands, stages, comments and quotes are.
 function scan(command: string): Scan {
@@ -152,7 +152,7 @@ function scan(command: string): Scan {
     } else if (command.startsWith('<<<', i)) i += 2
     else if (command.startsWith('<<', i)) {
       const marker = HEREDOC.exec(command.slice(i))
-      if (marker !== null) heredocs.push({ word: marker[4], isTabbed: marker[1] === '-', isQuoted: marker[2] !== '' || marker[3] !== '', at: i })
+      if (marker !== null) heredocs.push({ word: marker[4]!, isTabbed: marker[1] === '-', isQuoted: marker[2] !== '' || marker[3] !== '', at: i })
       i += (marker?.[0].length ?? 2) - 1
     } else if (c === '\n' && heredocs.length > 0) {
       const { past, read } = pastHeredocs(command, i + 1, heredocs.splice(0))
@@ -247,15 +247,15 @@ function wordsOf(stage: string): string[] {
   let r = 0
   for (let i = 0; i < stage.length; i++) {
     if (regions[r]?.[0] === i) {
-      const kind = regionKinds[r]
+      const kind = regionKinds[r]!
       if (kind === '(' || kind === '((') flush()
-      else word = (word ?? '') + regionText(stage, regions[r], kind)
-      i = regions[r][1] - 1
+      else word = (word ?? '') + regionText(stage, regions[r]!, kind)
+      i = regions[r]![1] - 1
       r++
       continue
     }
     if (comments.some(([from]) => from === i)) break
-    const c = stage[i]
+    const c = stage[i]!
     if (c === '\\') {
       if (stage[i + 1] !== '\n') word = (word ?? '') + (stage[i + 1] ?? '')
       i++
@@ -263,7 +263,7 @@ function wordsOf(stage: string): string[] {
     else if (c === '<' || c === '>' || (c === '&' && stage[i + 1] === '>')) {
       if (!/^\d+$/.test(word ?? '')) flush()
       let end = i
-      while (end < stage.length && '<>&|'.includes(stage[end])) end++
+      while (end < stage.length && '<>&|'.includes(stage[end]!)) end++
       word = (word ?? '') + stage.slice(i, end)
       i = end - 1
     } else word = (word ?? '') + c
@@ -315,7 +315,7 @@ const basename = (word: string) => word.split('/').pop() ?? ''
 // The index of the word a wrapper runs, past its options (a `--` ends them), or undefined when it runs none.
 function pastOptions(words: readonly string[], at: number, wrapper: Wrapper, scripts: string[]): number | undefined {
   while (at < words.length) {
-    const word = words[at]
+    const word = words[at]!
     if (word === '--') return at + 1 + (wrapper.positionals ?? 0)
     if (!word.startsWith('-') || word === '-') break
     if (word.startsWith('--')) {
@@ -345,7 +345,7 @@ function argumentsOf(words: readonly string[]) {
   const kept: string[] = []
   let stdin: string | undefined
   for (let at = 0; at < words.length; at++) {
-    const word = words[at]
+    const word = words[at]!
     const here = /^\d*<<<(.*)$/s.exec(word)
     if (here !== null) {
       stdin = here[1] !== '' ? here[1] : words[++at]
@@ -368,7 +368,7 @@ function commandOf(stage: string): Command | undefined {
   const scripts: string[] = []
   let at = 0
   while (at < words.length) {
-    const word = words[at]
+    const word = words[at]!
     if (KEYWORDS.has(word) || ASSIGNMENT.test(word)) {
       at++
       continue
@@ -380,7 +380,7 @@ function commandOf(stage: string): Command | undefined {
     at = past
   }
   if (at >= words.length) return scripts.length > 0 ? { name: '', args: [], scripts } : undefined
-  const name = basename(words[at])
+  const name = basename(words[at]!)
   const args = words.slice(at + 1)
   return { name, args, scripts: [...scripts, ...scriptsOf(name, args)], ...(stdin !== undefined ? { stdin } : {}) }
 }
@@ -414,7 +414,7 @@ function scriptsOf(name: string, args: readonly string[]): string[] {
   }
   if (name === 'su') {
     const at = args.findIndex(arg => arg === '-c' || arg === '--command')
-    return at < 0 || args[at + 1] === undefined ? [] : [args[at + 1]]
+    return at < 0 || args[at + 1] === undefined ? [] : [args[at + 1]!]
   }
   return []
 }
@@ -511,7 +511,7 @@ export function alwaysHeld(text: string, depth = 0): Held | undefined {
   // What reaches a stage's stdin: its own heredoc or here-string, or what `echo`, `printf` or a bare `cat` before
   // it in the pipe writes.
   const stdinOf = (at: number): string | undefined => {
-    const [from, to] = spans[at]
+    const [from, to] = spans[at]!
     const own = heredocs.filter(heredoc => heredoc.at >= from && heredoc.at < to).at(-1)
     if (own !== undefined) return bodyOf(own)
     const given = commands[at]?.stdin
