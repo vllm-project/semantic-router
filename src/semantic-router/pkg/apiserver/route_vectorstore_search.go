@@ -80,6 +80,11 @@ func (s *ClassificationAPIServer) handleSearchVectorStore(w http.ResponseWriter,
 		return
 	}
 
+	if results == nil {
+		// The Milvus, Valkey and Llama Stack backends answer no hits with nil;
+		// the page's data is still a JSON array.
+		results = []vectorstore.SearchResult{}
+	}
 	response := objectListResponse[vectorstore.SearchResult]{
 		Object: "vector_store.search_results.page",
 		Data:   results,
