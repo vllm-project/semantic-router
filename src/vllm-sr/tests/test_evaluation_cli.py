@@ -5,7 +5,7 @@ import threading
 import time
 
 from cli.commands.benchmark import benchmark
-from cli.sr_bench.contracts import BENCHMARKS, plan
+from cli.sr_bench.contracts import BENCHMARK_WEIGHTS, BENCHMARKS, plan
 from cli.sr_bench.service import Server
 from cli.sr_bench.store import Store
 from click.testing import CliRunner
@@ -64,10 +64,12 @@ def test_catalog_and_clean_command_surface() -> None:
     assert catalog["version"] == "sr-bench-1.0"
     ids = {item["id"] for item in catalog["benchmarks"]}
     assert {item[0] for item in BENCHMARKS} <= ids
+    assert set(BENCHMARK_WEIGHTS) <= ids
     assert {
         "tau3",
         "router-flow-gpqa-evalscope",
         "legacy-gpqa-diamond",
+        "legacy-mmlu-pro",
         "draco-routed-answer-v1",
         "agent-task-chat-v1",
     } <= ids

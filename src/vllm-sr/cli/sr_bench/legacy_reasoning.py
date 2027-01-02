@@ -38,6 +38,8 @@ CONFIGURATIONS: dict[str, tuple[str, str]] = {
     "truthfulqa": ("TruthfulQA", "multiple-choice"),
     "commonsenseqa": ("CommonsenseQA", "multiple-choice"),
     "hellaswag": ("HellaSwag", "multiple-choice"),
+    # Original MMLU (cais/mmlu). MMLU-Pro is a separate dataset, adapter and diagnostic.
+    "mmlu": ("MMLU", "multiple-choice"),
 }
 ALIASES: dict[str, str] = {"gpqa": "gpqa-main"}
 

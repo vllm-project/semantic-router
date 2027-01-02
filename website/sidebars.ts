@@ -452,6 +452,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'benchmarking/sr-bench/shared-worker',
             'benchmarking/sr-bench/tasks-and-targets',
+            'benchmarking/sr-bench/legacy-reasoning-conditions',
             'benchmarking/sr-bench/plan-and-run',
             'benchmarking/sr-bench/iterate',
             'benchmarking/sr-bench/results',

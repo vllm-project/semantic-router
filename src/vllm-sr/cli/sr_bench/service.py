@@ -172,7 +172,10 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self):
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0 or length > MAX_REQUEST_BODY_BYTES:
-            raise ValueError("JSON body must be between 1 byte and 8 MiB")
+            raise ValueError(
+                "JSON body must be between 1 byte and "
+                f"{MAX_REQUEST_BODY_BYTES >> 20} MiB"
+            )
         value = json.loads(self.rfile.read(length))
         if not isinstance(value, dict):
             raise ValueError("JSON body must be an object")

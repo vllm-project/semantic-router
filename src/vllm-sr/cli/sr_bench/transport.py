@@ -309,6 +309,11 @@ def mom_usage(
     }
 
 
+def chat_endpoint(base_url: str) -> str:
+    """The chat completions URL that a target's calls go to."""
+    return base_url.rstrip("/") + "/chat/completions"
+
+
 def effective_request(target, messages, sampling, extra_body=None):
     extras = extra_body or {}
     if set(extras) - {
@@ -349,7 +354,7 @@ def chat(
     fault_call_index: int | None = None,
 ):
     started = time.monotonic()
-    endpoint = target["base_url"].rstrip("/") + "/chat/completions"
+    endpoint = chat_endpoint(target["base_url"])
     body = effective_request(target, messages, sampling, extra_body)
     if output_policy not in {"bounded", "native"}:
         raise CallFailure("Unknown output policy")
