@@ -141,6 +141,10 @@ func (memo *sessionMemo) putLocalIfCurrent(key sessionMemoKey, expected, value, 
 		memo.entries[key] = memo.order.PushFront(entry)
 		memo.bytes += entry.size()
 	}
+	memo.evictLocked(now)
+}
+
+func (memo *sessionMemo) evictLocked(now time.Time) {
 	for memo.order.Len() > memo.limit || memo.bytes > memo.budget {
 		memo.remove(memo.order.Back())
 	}
@@ -206,14 +210,26 @@ func (memo *sessionMemo) putShared(key sessionMemoKey, shared sharedSessionMemo,
 }
 
 // putAbsent remembers here that the shared state store has nothing for key,
-// for as long as an entry is kept.
+// for as long as an entry is kept, without displacing a live entry.
 func (memo *sessionMemo) putAbsent(key sessionMemoKey, ttl time.Duration, now time.Time) {
-	memo.putLocal(key, "", "", ttl, now)
 	memo.mu.Lock()
 	defer memo.mu.Unlock()
 	if element, ok := memo.entries[key]; ok {
-		element.Value.(*sessionMemoEntry).absent = true
+		entry := element.Value.(*sessionMemoEntry)
+		if !entry.absent && !entry.expires.Before(now) {
+			return
+		}
+		memo.bytes -= entry.size()
+		entry.value, entry.model, entry.absent, entry.unwritten = "", "", true, false
+		entry.expires, entry.since, entry.shared = now.Add(ttl), now, now
+		memo.bytes += entry.size()
+		memo.order.MoveToFront(element)
+	} else {
+		entry := &sessionMemoEntry{key: key, expires: now.Add(ttl), since: now, shared: now, absent: true}
+		memo.entries[key] = memo.order.PushFront(entry)
+		memo.bytes += entry.size()
 	}
+	memo.evictLocked(now)
 }
 
 // keepShared has the shared state store keep its copy of entry for another

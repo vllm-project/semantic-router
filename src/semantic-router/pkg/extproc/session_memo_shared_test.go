@@ -1,8 +1,10 @@
 package extproc
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -537,4 +539,160 @@ func TestAStoreThatDoesNotAnswerIsAskedAgain(t *testing.T) {
 	entry, ok := other.getHeld(key, false, ttl, now)
 	require.True(t, ok)
 	require.Equal(t, "provider id", entry.value)
+}
+
+type afterReadHook struct {
+	once sync.Once
+	fn   func()
+}
+
+func (h *afterReadHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *afterReadHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func (h *afterReadHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if cmd.Name() == "get" || cmd.Name() == "getex" {
+			h.once.Do(h.fn)
+		}
+		return err
+	}
+}
+
+// Caching a miss after a live reply was recorded leaves that reply intact,
+// including reasoning-signer entries whose value is empty and entries racing
+// an in-flight getHeld lookup, while an expired entry is replaced cleanly.
+func TestCachingAMissLeavesALiveEntryIntact(t *testing.T) {
+	const ttl = 30 * time.Minute
+	now := time.Now()
+	toolKey := sessionMemoKey{scope: "s", id: "call_1"}
+	signerKey := sessionMemoKey{scope: "s", id: "sig_1"}
+	midLookupKey := sessionMemoKey{scope: "s", id: "call_mid"}
+
+	memo := newSessionMemo("tool-call-ids", sessionMemoLimit, sessionMemoBytes)
+	hook := &afterReadHook{fn: func() {
+		memo.put(midLookupKey, "arrived mid-lookup", "model-c", ttl, now)
+	}}
+	server := publishSharedMemoStore(t, hook)
+
+	memo.put(toolKey, "known after all", "model-b", ttl, now)
+	memo.putAbsent(toolKey, ttl, now)
+	memo.putAbsent(toolKey, ttl, now.Add(ttl)) // exact expiry boundary is still live
+	entry, ok := memo.getHeld(toolKey, false, ttl, now)
+	require.True(t, ok, "a late miss must not hide a live reply")
+	require.Equal(t, "known after all", entry.value)
+	require.Equal(t, "model-b", entry.model)
+
+	memo.put(signerKey, "", "model-signer", ttl, now)
+	memo.putAbsent(signerKey, ttl, now)
+	entry, ok = memo.getHeld(signerKey, false, ttl, now)
+	require.True(t, ok, "a late miss must not hide a live entry with an empty value")
+	require.Equal(t, "model-signer", entry.model)
+
+	// Simulate a live reply recorded while getHeld's shared-store miss is in flight.
+	_, ok = memo.getHeld(midLookupKey, false, ttl, now)
+	require.False(t, ok)
+	entry, ok = memo.getHeld(midLookupKey, false, ttl, now)
+	require.True(t, ok, "getHeld caching its miss must not hide a reply recorded mid-lookup")
+	require.Equal(t, "arrived mid-lookup", entry.value)
+	require.Equal(t, "model-c", entry.model)
+
+	// Once expired, caching a miss replaces the stale entry and reclaims its bytes.
+	expiredAt := now.Add(ttl + time.Second)
+	memo.putAbsent(toolKey, ttl, expiredAt)
+	_, ok = memo.getHeld(toolKey, false, ttl, expiredAt)
+	require.False(t, ok)
+	asked := server.CommandCount()
+	_, ok = memo.getHeld(toolKey, false, ttl, expiredAt.Add(time.Minute))
+	require.False(t, ok)
+	require.Equal(t, asked, server.CommandCount(), "the replaced expired entry caches the miss")
+
+	memo.mu.Lock()
+	gotBytes := memo.bytes
+	memo.mu.Unlock()
+	require.Equal(t, len(toolKey.scope)+len(toolKey.id), gotBytes)
+}
+
+// Concurrent miss caching never exposes an empty non-absent placeholder to
+// readers, and never marks a concurrently written live reply as absent.
+func TestConcurrentMissCachingNeverExposesAnEmptyHit(t *testing.T) {
+	const ttl = 30 * time.Minute
+	now := time.Now()
+	key := sessionMemoKey{scope: "s", id: "unknown"}
+	memo := newSessionMemo("reasoning-signers", sessionMemoLimit, sessionMemoBytes)
+
+	var emptyHits atomic.Int64
+	var readers, writers sync.WaitGroup
+	start := make(chan struct{})
+	stop := make(chan struct{})
+
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			<-start
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if _, ok := memo.get(key, ttl, now); ok {
+						emptyHits.Add(1)
+					}
+					if local, ok := memo.peekLocal(key, now); ok && !local.absent {
+						emptyHits.Add(1)
+					}
+				}
+			}
+		}()
+	}
+	for range 2 {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			<-start
+			for range 2000 {
+				memo.putAbsent(key, ttl, now)
+			}
+		}()
+	}
+	close(start)
+	writers.Wait()
+	close(stop)
+	readers.Wait()
+	require.Zero(t, emptyHits.Load(), "readers must never observe an empty placeholder hit")
+
+	// A concurrent put wins over concurrent putAbsent calls and stays live.
+	publishSharedMemoStore(t)
+	liveKey := sessionMemoKey{scope: "s", id: "raced"}
+	var raceWG sync.WaitGroup
+	raceStop := make(chan struct{})
+	for range 2 {
+		raceWG.Add(1)
+		go func() {
+			defer raceWG.Done()
+			for {
+				select {
+				case <-raceStop:
+					return
+				default:
+					memo.putAbsent(liveKey, ttl, now)
+				}
+			}
+		}()
+	}
+	defer func() {
+		close(raceStop)
+		raceWG.Wait()
+	}()
+	memo.put(liveKey, "provider-id", "model-a", ttl, now)
+	for range 500 {
+		entry, ok := memo.get(liveKey, ttl, now)
+		require.True(t, ok, "a concurrent putAbsent must not hide a live reply")
+		require.Equal(t, "provider-id", entry.value)
+		require.Equal(t, "model-a", entry.model)
+	}
 }
