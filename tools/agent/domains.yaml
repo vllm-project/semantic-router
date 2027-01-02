@@ -310,6 +310,15 @@ domains:
       - python3 -m unittest discover -s src/agent-harness/copilot-cli/hooks
     verifications: [agent-plugins]
 
+  hermes-plugin:
+    owner: developer-experience
+    documentation_check: true
+    paths:
+      - src/agent-harness/hermes/**
+    checks:
+      - python3 -m unittest discover -s src/agent-harness/hermes/tests
+    verifications: [agent-plugins]
+
   vscode-extension:
     owner: developer-experience
     documentation_check: true
